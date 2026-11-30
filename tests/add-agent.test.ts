@@ -696,7 +696,7 @@ describe("Add agent", () => {
       throw new Error("Expected agent review");
     await controller.dispatch({
       kind: "viewport",
-      viewport: { rows: 7, columns: 40 },
+      viewport: { rows: 6, columns: 40 },
     });
     await controller.dispatch(
       parseRawTuiAction(controller.state, "y", {
@@ -979,8 +979,9 @@ describe("Add agent", () => {
       });
       const frame = () =>
         renderTui(controller.state, plainTuiTheme).trimEnd().split("\n");
-      expect(frame()[0]!.startsWith("Review agents")).toBe(true);
-      expect(frame().at(-1)).toContain("y confirm · esc back");
+      expect(frame()[0]).toMatch(/^Lampwright - Add a/u);
+      expect(frame().join("\n")).not.toContain("┌");
+      expect(frame().at(-1)).toContain("y confirm · Esc back");
       await controller.dispatch({ kind: "page", delta: 1 });
       expect(controller.state).toMatchObject({
         stage: "review",
@@ -993,8 +994,9 @@ describe("Add agent", () => {
       await controller.dispatch({ kind: "select" });
       await controller.dispatch({ kind: "confirm" });
       await controller.waitForAddAgentExecution();
-      expect(frame()[0]!.startsWith("Add agent results")).toBe(true);
-      expect(frame().at(-1)).toContain("esc inventory");
+      expect(frame()[0]).toMatch(/^Lampwright - Add a/u);
+      expect(frame().join("\n")).not.toContain("┌");
+      expect(frame().at(-1)).toMatch(/^Esc (refreshes )?Inventory/u);
       await controller.dispatch({ kind: "page", delta: 100 });
       expect(frame().join("\n")).toContain("Fixture failure");
       await controller.dispatch({ kind: "cancel" });

@@ -31,7 +31,7 @@ import {
   type TuiBrowseCommand,
 } from "./browse.js";
 import {
-  agentReviewLayout,
+  agentReviewScrollMetrics,
   resizeOnlyViewport,
   availabilityPlanScrollMetrics,
   availabilityReportScrollMetrics,
@@ -186,7 +186,7 @@ export class TuiController {
           resized.screen === "add-agent" &&
           (resized.stage === "review" || resized.stage === "result")
         ) {
-          const max = agentReviewLayout(resized).maximumOffset;
+          const max = agentReviewScrollMetrics(resized).maximumOffset;
           this.stateValue = {
             ...resized,
             scrollOffset: Math.min(resized.scrollOffset, max),
@@ -809,8 +809,9 @@ export class TuiController {
       return;
     }
     if (action.kind === "move" || action.kind === "page") {
-      const { pageRows: rows, maximumOffset } = agentReviewLayout(state);
-      const delta = action.delta * (action.kind === "page" ? rows : 1);
+      const { pageRows: rows, maximumOffset } = agentReviewScrollMetrics(state);
+      const delta =
+        action.delta * (action.kind === "page" ? Math.max(1, rows) : 1);
       this.stateValue = {
         ...state,
         scrollOffset: Math.max(

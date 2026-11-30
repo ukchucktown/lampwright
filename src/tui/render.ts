@@ -103,10 +103,14 @@ export function resizeOnlyViewport(
   if (!("browse" in state)) return null;
   const viewport = override ?? state.browse.model.viewport;
   switch (state.screen) {
-    case "add-agent":
-      return state.stage !== "execution" && searchLayout(viewport).compact
-        ? viewport
-        : null;
+    case "add-agent": {
+      if (state.stage === "execution") return null;
+      if (state.stage === "selection")
+        return searchLayout(viewport).compact ? viewport : null;
+      if (compactReview(viewport)) return viewport;
+      const footer = agentReviewFooterLines(state, createPaint(plainTuiTheme));
+      return reviewBodyFits(viewport, footer.length) ? null : viewport;
+    }
     case "add-agent-installation":
       return viewport.rows < 6 || viewport.columns < 18 ? viewport : null;
     case "theme": {
@@ -432,112 +436,176 @@ function renderHelp(
   return (footerRows ? [...lines, hint] : lines).join("\n") + "\n";
 }
 
-export function agentReviewLayout(
-  state: Extract<TuiAddAgentState, { stage: "result" | "review" }>,
-) {
-  const viewport = state.browse.model.viewport;
+type TuiAgentReviewState = Extract<
+  TuiAddAgentState,
+  { stage: "result" | "review" }
+>;
+
+function agentReviewBodyLines(
+  state: TuiAgentReviewState,
+  style: TuiPaint,
+): readonly string[] {
+  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const wrap = (text: string, paint: (text: string) => string) =>
+    wrapPlanLine(text, width).map(paint);
+  const plain = (text: string) => text;
+  const lines: string[] = [
+    style.title(
+      `Lampwright - ${state.stage === "result" ? "Add agent results" : "Add agents review"}`,
+    ),
+    "",
+    ...wrap(state.installation.skill.name, style.active),
+  ];
+  if (state.stage === "result") {
+    const { report } = state;
+    const paint =
+      report.status === "succeeded"
+        ? style.success
+        : report.status === "partial"
+          ? style.warning
+          : style.error;
+    lines.push(...wrap(report.message, paint));
+    for (const result of report.results) {
+      const resultPaint =
+        result.status === "added" || result.status === "unchanged"
+          ? style.success
+          : style.error;
+      lines.push(
+        "",
+        ...wrap(`${result.status} · ${result.agents.join(", ")}`, resultPaint),
+        ...(result.destination ? wrap(result.destination, plain) : []),
+        ...wrap(result.message, style.muted),
+      );
+    }
+    return lines;
+  }
   const scope = state.installation.scope;
-  const paragraphs =
-    state.stage === "result"
-      ? [
-          state.report.message,
-          ...state.report.results.flatMap((result) => [
-            "",
-            `${result.status} · ${result.agents.join(", ")}`,
-            result.destination ?? "",
-            result.message,
-          ]),
-        ]
-      : [
-          `Selected: ${state.plan.selectedAgents.join(", ")}`,
-          `Scope: ${scope.kind === "workspace" ? scope.workspacePath : scope.kind}`,
-          `Source: ${state.installation.location.path}`,
-          ...(state.plan.block ? [`Blocked: ${state.plan.block}`] : []),
-          ...state.plan.destinations.flatMap((item) => [
-            "",
-            `${item.action === "link" ? "Create link" : item.action} · ${item.agents.join(", ") || item.agent}`,
-            item.destination ?? "Destination unavailable",
-            ...item.directories.map((path) => `Create directory: ${path}`),
-            ...(item.reason ? [item.reason] : []),
-          ]),
-        ];
-  const inner = modalContentWidth(viewport, 70);
-  const preferred = wrapPlanLines(paragraphs, inner);
-  // Size the frame for the content before comparing it to the available rows.
-  const surface = modalSurface(
-    viewport,
-    70,
-    Math.min(18, preferred.length) + (preferred.length > 18 ? 1 : 0),
+  lines.push(
+    ...wrap(`Selected: ${state.plan.selectedAgents.join(", ")}`, plain),
+    ...wrap(
+      `Scope: ${scope.kind === "workspace" ? scope.workspacePath : scope.kind}`,
+      plain,
+    ),
+    ...wrap(`Source: ${state.installation.location.path}`, plain),
   );
-  const lines =
-    surface.kind === "pane"
-      ? wrapPlanLines(paragraphs, surface.width)
-      : preferred;
-  const pageRows =
-    lines.length > surface.bodyRows
-      ? Math.max(1, surface.bodyRows - 1)
-      : surface.bodyRows;
-  return {
-    surface,
-    lines,
-    pageRows,
-    maximumOffset: Math.max(0, lines.length - pageRows),
+  if (state.plan.block)
+    lines.push(...wrap(`Blocked: ${state.plan.block}`, style.error));
+  for (const item of state.plan.destinations)
+    lines.push(
+      "",
+      ...wrap(
+        `${item.action === "link" ? "Create link" : item.action} · ${item.agents.join(", ") || item.agent}`,
+        item.action === "blocked" ? style.error : plain,
+      ),
+      ...wrap(item.destination ?? "Destination unavailable", plain),
+      ...item.directories.flatMap((path) =>
+        wrap(`Create directory: ${path}`, style.muted),
+      ),
+      ...(item.reason ? wrap(item.reason, style.muted) : []),
+    );
+  return lines;
+}
+
+function agentReviewFooterLines(
+  state: TuiAgentReviewState,
+  style: TuiPaint,
+): readonly string[] {
+  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const segments = (
+    parts: readonly (readonly [key: string, label: string])[],
+  ) =>
+    parts.flatMap(([key, label], index) => [
+      { text: key, paint: style.title },
+      {
+        text: `${label}${index < parts.length - 1 ? " · " : ""}`,
+        paint: style.muted,
+      },
+    ]);
+  const choose = (
+    variants: readonly (readonly (readonly [key: string, label: string])[])[],
+  ) => {
+    const plainText = (parts: readonly (readonly [string, string])[]) =>
+      parts.map(([key, label]) => key + label).join(" · ");
+    const fitting =
+      variants.find((parts) => plainText(parts).length <= width) ??
+      variants.at(-1)!;
+    return fitStyledSegments(segments(fitting), width, style.muted);
   };
+  if (state.stage === "result")
+    return [
+      choose([
+        [
+          ["Esc", " refreshes Inventory"],
+          ["q", " quits"],
+        ],
+        [["Esc", " refreshes Inventory"]],
+        [["Esc", " Inventory"]],
+      ]),
+    ];
+  if (state.plan.block)
+    return [style.error("Blocked — Esc returns to agent selection.")];
+  return [
+    choose([
+      [
+        ["y", " confirm"],
+        ["Esc", " back"],
+        ["q", " quit"],
+      ],
+      [
+        ["y", " confirm"],
+        ["Esc", " back"],
+      ],
+      [
+        ["y", " yes"],
+        ["Esc", " back"],
+      ],
+    ]),
+  ];
+}
+
+export function agentReviewScrollMetrics(state: TuiAgentReviewState): {
+  readonly pageRows: number;
+  readonly maximumOffset: number;
+} {
+  if (compactReview(state.browse.model.viewport))
+    return { pageRows: 0, maximumOffset: 0 };
+  const style = createPaint(plainTuiTheme);
+  return scrollMetricsFor(
+    state.browse.model.viewport,
+    agentReviewBodyLines(state, style).length,
+    agentReviewFooterLines(state, style).length,
+  );
 }
 
 function renderAgentModal(state: TuiAddAgentState, theme: TuiTheme): string {
   const style = createPaint(theme);
-  const viewport = state.browse.model.viewport;
   if (state.stage === "selection") return renderAgentSearch(state, style);
-  if (state.stage === "execution" && searchLayout(viewport).compact)
-    return fit("Resize terminal", Math.max(0, viewport.columns - 1)) + "\n";
-  let surface: ReturnType<typeof modalSurface>;
-  let body: readonly string[];
-  let hint: string;
   if (state.stage === "execution") {
-    const message = "Applying and verifying agent links…";
-    surface = modalSurface(
-      viewport,
-      70,
-      wrapPlanLine(message, modalContentWidth(viewport, 70)).length,
-    );
-    body = wrapPlanLine(message, surface.width).map(style.info);
-    hint = "";
-  } else {
-    const layout = agentReviewLayout(state);
-    surface = layout.surface;
-    const offset = Math.min(state.scrollOffset, layout.maximumOffset);
-    body = layout.lines.slice(offset, offset + layout.pageRows);
-    if (layout.maximumOffset > 0)
-      body = [
-        ...body,
-        style.muted(
-          `${offset + 1}–${offset + body.length} of ${layout.lines.length} · ↑↓ scroll`,
-        ),
-      ];
-    hint =
-      state.stage === "result"
-        ? "esc inventory"
-        : state.plan.block
-          ? "esc back"
-          : surface.width >= 20
-            ? "y confirm · esc back"
-            : "y yes · esc back";
+    const viewport = state.browse.model.viewport;
+    const width = Math.max(1, viewport.columns - 1);
+    return `${[
+      style.title("Lampwright - Adding agents"),
+      "",
+      ...wrapPlanLine(
+        `Applying and verifying agent links for ${state.installation.skill.name}…`,
+        width,
+      ).map(style.info),
+      ...wrapPlanLine(
+        "The final Inventory scan and verification must finish before results appear.",
+        width,
+      ).map(style.muted),
+    ]
+      .slice(0, Math.max(0, viewport.rows - 1))
+      .map((line) => fit(line, width))
+      .join("\n")}\n`;
   }
-  const title = `${state.stage === "result" ? "Add agent results" : "Review agents"} · ${state.installation.skill.name}`;
-  const lines =
-    surface.kind === "pane"
-      ? fullPaneLines(title, body, hint, viewport, style)
-      : overlayPanel(
-          dimFrame(browseFrame(state.browse, theme), theme),
-          viewport,
-          title,
-          body,
-          hint,
-          surface.width,
-          style,
-        )!;
-  return lines.join("\n") + "\n";
+  return renderTrashScrollable(
+    agentReviewBodyLines(state, style),
+    agentReviewFooterLines(state, style),
+    state.scrollOffset,
+    state.browse.model.viewport,
+    state.stage === "result" ? "result" : "review",
+  );
 }
 
 function renderAddAgentInstallation(

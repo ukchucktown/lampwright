@@ -1597,7 +1597,7 @@ describe("terminal theme", () => {
     expect(controller.state.screen).toBe("help");
   });
   it.each([32, 80])(
-    "aligns Theme and every Add agents frame to the same content insets at %i columns",
+    "aligns Theme and Add agents modal frames to the same content insets at %i columns",
     (columns) => {
       const inventory = groupedInventory(["only"]);
       const browse = {
@@ -1652,6 +1652,9 @@ describe("terminal theme", () => {
           installations: [installation],
           index: 0,
         },
+      ];
+      const color = createNightfallTheme("truecolor");
+      const fullScreen: TuiState[] = [
         {
           ...modal,
           stage: "review",
@@ -1671,7 +1674,18 @@ describe("terminal theme", () => {
           },
         },
       ];
-      const color = createNightfallTheme("truecolor");
+      // Review, execution and results use the full-screen review layout of the other plans.
+      for (const state of fullScreen) {
+        const lines = renderTui(state, color)
+          .replace(ansi, "")
+          .trimEnd()
+          .split("\n");
+        expect(lines.join("\n"), state.screen).not.toMatch(/[┌└│]/u);
+        expect(lines[0]).toMatch(/^Lampwright - /u);
+        expect(lines.join("")).toContain("l".repeat(columns - 1));
+        for (const line of lines)
+          expect(visibleWidth(line)).toBeLessThanOrEqual(columns - 1);
+      }
       for (const state of states) {
         const colored = renderTui(state, color);
         const lines = colored.replace(ansi, "").split("\n");
