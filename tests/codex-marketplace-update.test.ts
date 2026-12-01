@@ -263,6 +263,12 @@ describe("Codex Git marketplace Update evidence", () => {
     expect((await scan())[0]!.update).toMatchObject({ kind: "managed" });
     await git(clone, "sparse-checkout", "reapply", "--sparse-index");
     expect((await scan())[0]!.update.kind).toBe("managed");
+    await git(clone, "config", "--worktree", "example.localnote", "keep me");
+    expect((await scan())[0]!.update).toMatchObject({
+      kind: "unresolved",
+      reason: expect.stringContaining("worktree configuration"),
+    });
+    await git(clone, "config", "--worktree", "--unset", "example.localnote");
     await writeFile(patterns, recorded + "/docs/\n");
     expect((await scan())[0]!.update.kind).toBe("unresolved");
     await writeFile(patterns, recorded);
