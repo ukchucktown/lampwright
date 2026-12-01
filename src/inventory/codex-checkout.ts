@@ -76,7 +76,7 @@ export async function codexCheckoutIssue(
       ],
       environment: {
         GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: devNull,
+        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : devNull,
         GIT_ATTR_NOSYSTEM: "1",
         GIT_NO_LAZY_FETCH: "1",
         GIT_TERMINAL_PROMPT: "0",
@@ -92,18 +92,22 @@ export async function codexCheckoutIssue(
     "--name-only",
     "--list",
   );
-  if (
-    configKeys === null ||
-    configKeys
-      .split(/\r?\n/)
-      .some(
-        (key) =>
-          !/^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|sparsecheckout|sparsecheckoutcone)|extensions\.worktreeconfig|remote\.origin\.(?:url|fetch)|branch\..+\.(?:remote|merge))$/.test(
-            key,
-          ),
-      )
-  )
-    return block("contains local Git configuration outside the clone defaults");
+  if (configKeys === null)
+    return block("has unreadable local Git configuration");
+  const unexpectedKey = configKeys
+    .split(/\r?\n/)
+    .find(
+      (key) =>
+        !/^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|sparsecheckout|sparsecheckoutcone|fscache)|extensions\.(?:worktreeconfig|refstorage|objectformat)|remote\.origin\.(?:url|fetch)|branch\..+\.(?:remote|merge))$/.test(
+          key,
+        ),
+    );
+  if (unexpectedKey) {
+    const field = unexpectedKey.split(".").at(-1) ?? "unknown";
+    return block(
+      `contains a local Git configuration field outside the clone defaults (${/^[a-z0-9-]+$/i.test(field) ? field : "unknown"})`,
+    );
+  }
   const hooks = await readdir(join(gitDir, "hooks")).catch(
     (err: NodeJS.ErrnoException) => (err.code === "ENOENT" ? [] : null),
   );
