@@ -4,13 +4,21 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   planUpdate,
+  plan,
+  createExecutionModule,
+  createQuarantineModule,
+  nodeQuarantineFileSystem,
+  type ExecutionProcessRequest,
   createInventoryScanner,
   type InventoryCommandRunner,
 } from "../src/index.js";
 import { createIsolatedTestEnvironmentFixture } from "./support/isolated-test-environment-fixture.js";
+
+import { formatCliOutput, runCli } from "../src/cli.js";
+import { inspectGitProtection } from "../src/inventory/git-protection.js";
 
 const fixture = createIsolatedTestEnvironmentFixture();
 const execute = promisify(execFile);
@@ -18,6 +26,8 @@ const execute = promisify(execFile);
 async function marketplaceFixture({
   autoCrlf = false,
   wholeRepository = false,
+  sparse = false,
+  reftable = false,
 } = {}) {
   const env = await fixture();
   if (autoCrlf)
@@ -35,7 +45,10 @@ async function marketplaceFixture({
   const git = async (cwd: string, ...args: string[]) =>
     (
       await execute("git", ["-C", cwd, ...args], {
-        env: env.environmentVariables,
+        env: {
+          ...env.environmentVariables,
+          ...(reftable ? { GIT_DEFAULT_REF_FORMAT: "reftable" } : {}),
+        },
       })
     ).stdout.trim();
   const json = async (path: string, data: unknown) => {
@@ -61,6 +74,7 @@ async function marketplaceFixture({
       },
     })),
   });
+  await json(join(source, "docs", "outside.json"), { excluded: true });
   await writeFile(join(source, ".gitignore"), "ignored.txt\n");
   await git(source, "init", "-q", "-b", "main");
   await git(source, "add", ".");
@@ -75,13 +89,26 @@ async function marketplaceFixture({
     "Fixture",
   );
   await mkdir(dirname(clone), { recursive: true });
-  await git(env.root, "clone", "-q", url, clone);
+  if (sparse) await git(source, "config", "uploadpack.allowFilter", "true");
+  const sparsePaths = sparse ? [".agents", "./plugins/"] : [];
+  await git(
+    env.root,
+    "clone",
+    "-q",
+    ...(sparse ? ["--filter=blob:none", "--no-checkout"] : []),
+    url,
+    clone,
+  );
+  if (sparse) {
+    await git(clone, "sparse-checkout", "set", ...sparsePaths);
+    await git(clone, "checkout", "-q", "HEAD");
+  }
   const revision = await git(clone, "rev-parse", "HEAD");
   await json(join(clone, ".codex-marketplace-install.json"), {
     source_type: "git",
     source: url,
     ref_name: null,
-    sparse_paths: [],
+    sparse_paths: sparsePaths,
     revision,
   });
   for (const name of plugins) {
@@ -90,7 +117,7 @@ async function marketplaceFixture({
     await cp(installedSource, join(cache, name, "1.0.0"), { recursive: true });
   }
   const configText =
-    `[marketplaces.diagram-design]\nsource_type = "git"\nsource = ${JSON.stringify(url)}\n` +
+    `[marketplaces.diagram-design]\nsource_type = "git"\nsource = ${JSON.stringify(url)}\nsparse_paths = ${JSON.stringify(sparsePaths)}\n` +
     plugins
       .map(
         (name) =>
@@ -124,6 +151,8 @@ async function marketplaceFixture({
   return {
     scan,
     scanner,
+    runner,
+    source,
     clone,
     cache,
     git,
@@ -183,6 +212,64 @@ describe("Codex Git marketplace Update evidence", () => {
         .status,
     ).toBe("disabled");
   });
+  it("blocks custom per-worktree config and duplicate origin URLs", async () => {
+    const { scan, clone, git, url } = await marketplaceFixture();
+    await git(clone, "config", "extensions.worktreeConfig", "true");
+    await git(clone, "config", "--worktree", "example.localnote", "keep me");
+    expect((await scan())[0]!.update).toMatchObject({
+      kind: "unresolved",
+      reason: expect.stringContaining("worktree configuration"),
+    });
+    await rm(join(clone, ".git", "config.worktree"));
+    await git(clone, "config", "--add", "remote.origin.url", url);
+    expect((await scan())[0]!.update).toMatchObject({
+      kind: "unresolved",
+      reason: expect.stringContaining("origin"),
+    });
+  });
+
+  it.each([false, true])(
+    "preserves local tags after Git packs refs (reftable requested: %s)",
+    async (reftable) => {
+      const { scan, clone, git } = await marketplaceFixture({ reftable });
+      expect((await scan())[0]!.update.kind).toBe("managed");
+      expect(await git(clone, "rev-parse", "--show-ref-format")).toBe(
+        reftable ? "reftable" : "files",
+      );
+      await git(
+        clone,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "tag",
+        "-a",
+        "local-note",
+        "-m",
+        "private release note",
+      );
+      await git(clone, "pack-refs", "--all");
+      expect((await scan())[0]!.update).toMatchObject({
+        kind: "unresolved",
+        reason: expect.stringContaining("tag"),
+      });
+    },
+  );
+
+  it("admits a verified sparse clone and rejects changes to its patterns or skip-worktree flags", async () => {
+    const { scan, clone, git } = await marketplaceFixture({ sparse: true });
+    const patterns = join(clone, ".git", "info", "sparse-checkout");
+    const recorded = await readFile(patterns, "utf8");
+    expect((await scan())[0]!.update).toMatchObject({ kind: "managed" });
+    await git(clone, "sparse-checkout", "reapply", "--sparse-index");
+    expect((await scan())[0]!.update.kind).toBe("managed");
+    await writeFile(patterns, recorded + "/docs/\n");
+    expect((await scan())[0]!.update.kind).toBe("unresolved");
+    await writeFile(patterns, recorded);
+    await git(clone, "update-index", "--skip-worktree", ".gitignore");
+    expect((await scan())[0]!.update.kind).toBe("unresolved");
+  });
+
   it("recognizes an unmodified CRLF checkout and still detects edits", async () => {
     const { scan, clone } = await marketplaceFixture({ autoCrlf: true });
     expect(await readFile(join(clone, ".gitignore"), "utf8")).toBe(
@@ -354,5 +441,198 @@ describe("Codex Git marketplace Update evidence", () => {
     expect(
       (await scan()).find((p) => p.pluginId === "icons@diagram-design")?.update,
     ).toMatchObject({ kind: "unresolved" });
+  });
+});
+
+describe("Whole-repository Codex marketplace review and execution", () => {
+  async function reviewedFixture() {
+    const setup = await marketplaceFixture({ wholeRepository: true });
+    const scan = () => setup.scanner.scan({});
+    const inventory = await scan();
+    const plugin = inventory.plugins.find(
+      (plugin) => plugin.pluginId === "diagram-design@diagram-design",
+    )!;
+    const review = planUpdate(inventory, {
+      target: { kind: "plugin", pluginBoundaryId: plugin.id },
+      force: false,
+    });
+    expect(review.blocks).toEqual([]);
+    expect(review.actions).toHaveLength(1);
+    const now = () => new Date(0);
+    const executeOwner = (
+      run: (
+        request: ExecutionProcessRequest,
+      ) => Promise<{ exitCode: number; stdout: string; stderr: string }>,
+    ) => {
+      const execution = createExecutionModule({
+        scan,
+        replan: plan,
+        replanUpdate: planUpdate,
+        processRunner: { run },
+        inspectGitProtection: (path, type) =>
+          inspectGitProtection(path, type?.kind === "directory", setup.runner),
+        now,
+        stateRoot: setup.env.state,
+        quarantine: createQuarantineModule({
+          stateRoot: setup.env.state,
+          createId: () => "unused",
+          now,
+          fileSystem: nodeQuarantineFileSystem,
+        }),
+        auditWriter: { write: vi.fn() },
+        updateAuditWriter: { write: vi.fn() },
+        packageTrustStore: {
+          isTrusted: vi.fn(async () => false),
+          trust: vi.fn(),
+        },
+      });
+      return execution.executeUpdate(review, {
+        grants: [{ kind: "confirmation" }],
+      });
+    };
+    return { ...setup, inventory, plugin, review, executeOwner };
+  }
+
+  it("blocks both copies when a supplemental managed configuration can supply unreviewed Plugins", async () => {
+    const { scanner, config, json, plugin } = await reviewedFixture();
+    await json(join(dirname(config), "cloud-config-bundle-cache.json"), {});
+    const inventory = await scanner.scan({});
+    const review = planUpdate(inventory, {
+      target: { kind: "plugin", pluginBoundaryId: plugin.id },
+      force: false,
+    });
+    expect(review.actions).toEqual([]);
+    for (const copy of inventory.plugins)
+      expect(review.blocks).toContainEqual(
+        expect.objectContaining({
+          target: { kind: "plugin", pluginBoundaryId: copy.id },
+          reason: expect.stringContaining(
+            "managed configuration can supply additional marketplace Plugins",
+          ),
+        }),
+      );
+  });
+
+  it("shows each copy's Owner, current revision, and verification under its own name while disclosing the command once", async () => {
+    const { inventory, plugin } = await reviewedFixture();
+    const output = await runCli(
+      ["update", `plugin:${plugin.id}`, "--dry-run"],
+      { scan: async () => inventory },
+    );
+    expect(output.exitCode).toBe(0);
+    const text = formatCliOutput(output.output, false);
+    expect(
+      text.match(/Owner invocation: codex plugin marketplace upgrade/g),
+    ).toHaveLength(1);
+    const sections = text.split("- Plugin: ").slice(1);
+    expect(sections).toHaveLength(inventory.plugins.length);
+    for (const copy of inventory.plugins) {
+      if (copy.update.kind !== "managed")
+        throw new Error("expected managed copy");
+      const revision = copy.update.operation.currentRevision[0];
+      if (revision.kind !== "content-hash")
+        throw new Error("expected a cache digest");
+      const section = sections.find((section) =>
+        section.startsWith(copy.pluginId + " ·"),
+      )!;
+      expect(section).toContain(`Owner: Plugin ${copy.pluginId}`);
+      expect(section).toContain(
+        `content digest ${revision.digest.digest} at ${revision.path}`,
+      );
+      expect(section).toContain(`owner-state-present ${copy.pluginId}`);
+      expect(section).toContain(`revision-content-hash ${revision.path}`);
+    }
+  });
+
+  it("rejects a reviewed plan when local work appears in the installed checkout", async () => {
+    const { cache, executeOwner } = await reviewedFixture();
+    const notes = join(cache, "diagram-design", "1.0.0", "ignored.txt");
+    await writeFile(notes, "my notes");
+    const run = vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" }));
+    const report = await executeOwner(run);
+    expect(report.status).toBe("blocked");
+    expect(run).not.toHaveBeenCalled();
+    expect(report.pluginResults?.map((result) => result.status)).toEqual([
+      "blocked",
+      "blocked",
+    ]);
+    expect(await readFile(notes, "utf8")).toBe("my notes");
+  });
+
+  it("executes one approved upgrade and rescans the refreshed checkout and the unchanged disabled sibling", async () => {
+    const {
+      cache,
+      clone,
+      config,
+      configText,
+      git,
+      source,
+      env,
+      json,
+      url,
+      executeOwner,
+    } = await reviewedFixture();
+    const manifest = join(".codex-plugin", "plugin.json");
+    await json(join(source, manifest), {
+      name: "diagram-design",
+      version: "2.0.0",
+    });
+    await git(source, "add", manifest);
+    await git(
+      source,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "-qm",
+      "Update the Plugin",
+    );
+    const run = vi.fn(async (request: ExecutionProcessRequest) => {
+      expect(request.command).toEqual({
+        executable: "codex",
+        arguments: [
+          "plugin",
+          "marketplace",
+          "upgrade",
+          "diagram-design",
+          "--json",
+        ],
+      });
+      // Simulate the Owner replacing its clone from the fixture's local Git origin.
+      await rm(clone, { recursive: true });
+      await git(env.root, "clone", "-q", url, clone);
+      await json(join(clone, ".codex-marketplace-install.json"), {
+        source_type: "git",
+        source: url,
+        ref_name: null,
+        sparse_paths: [],
+        revision: await git(clone, "rev-parse", "HEAD"),
+      });
+      await cp(clone, join(cache, "diagram-design", "2.0.0"), {
+        recursive: true,
+      });
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    const report = await executeOwner(run);
+    expect(run).toHaveBeenCalledOnce();
+    expect(report.actionResults).toMatchObject([{ status: "succeeded" }]);
+    expect(report.status).toBe("succeeded");
+    expect(report.pluginResults).toHaveLength(2);
+    expect(report.pluginResults).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          pluginId: "diagram-design@diagram-design",
+          status: "updated",
+          agents: ["codex"],
+        }),
+        expect.objectContaining({
+          pluginId: "icons@diagram-design",
+          status: "unchanged",
+          agents: ["codex"],
+        }),
+      ]),
+    );
+    expect(await readFile(config, "utf8")).toBe(configText);
   });
 });

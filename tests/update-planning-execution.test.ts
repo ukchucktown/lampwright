@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createExecutionModule,
+  createBrowseModel,
+  createTuiSections,
+  plainTuiTheme,
+  renderTui,
   parseUpdatePlan,
   parseUpdateReport,
   planUpdate,
@@ -1044,8 +1048,18 @@ describe("installed marketplace Plugin Update", () => {
     name: string,
     version = 1,
     source = market,
+    workspace?: { ownerScope: "project" | "local"; path: string },
   ) {
-    const id = `${agent}-${name}-${source}`;
+    const id = [
+      agent,
+      name,
+      source,
+      ...(workspace ? [workspace.ownerScope] : []),
+    ].join("-");
+    const scope = workspace
+      ? { kind: "workspace" as const, workspacePath: workspace.path }
+      : { kind: "user" as const };
+    const ownerScope = workspace?.ownerScope ?? "user";
     const pluginId = `${name}@design`;
     const adapterId =
       agent === "codex" ? "codex.plugins" : "claude-code.plugins";
@@ -1067,7 +1081,8 @@ describe("installed marketplace Plugin Update", () => {
         id: source,
         name: "design",
         pluginKey: name,
-        scope: { kind: "user" },
+        scope,
+        ownerScope,
       },
       update: {
         kind: "managed",
@@ -1076,18 +1091,30 @@ describe("installed marketplace Plugin Update", () => {
           adapterId,
           owner,
           operationId:
-            agent === "codex" ? "upgrade-marketplace" : "update-user-plugin",
+            agent === "codex"
+              ? "upgrade-marketplace"
+              : `update-${ownerScope}-plugin`,
           externalId: agent === "codex" ? "design" : pluginId,
-          scope: { kind: "user" },
+          scope,
           invocation: {
             kind: "direct",
-            workingDirectory: { kind: "exact", path: "/fixtures" },
+            workingDirectory: {
+              kind: "exact",
+              path: workspace?.path ?? "/fixtures",
+            },
             command: {
               executable: agent,
               arguments:
                 agent === "codex"
                   ? ["plugin", "marketplace", "upgrade", "design"]
-                  : ["plugin", "update", pluginId, "--scope", "user", "--yes"],
+                  : [
+                      "plugin",
+                      "update",
+                      pluginId,
+                      "--scope",
+                      ownerScope,
+                      "--yes",
+                    ],
             },
           },
         },
@@ -1126,6 +1153,74 @@ describe("installed marketplace Plugin Update", () => {
     const full = planUpdate(before, { force: false, target });
     expect(full.actions).toHaveLength(3);
     expect(full.verificationChecks).toHaveLength(4);
+  });
+
+  it("renders the Codex sibling and each Claude workspace scope in the review and per-copy report", async () => {
+    const project = copy("claude", "diagram-design", 1, market, {
+      ownerScope: "project",
+      path: "/fixtures/shared",
+    });
+    const local = copy("claude", "diagram-design", 1, market, {
+      ownerScope: "local",
+      path: "/fixtures/private",
+    });
+    const inventory = buildInventory({
+      installations: [],
+      plugins: [codex, icons, project, local],
+    });
+    const review = planUpdate(inventory, {
+      target: { kind: "marketplace-plugin", pluginBoundaryId: project.id },
+      force: false,
+    });
+    const sharedState = {
+      browse: {
+        inventory,
+        model: createBrowseModel(createTuiSections(inventory), {
+          rows: 100,
+          columns: 140,
+        }),
+        view: "inventory" as const,
+        disabledEntries: [],
+      },
+      label: "diagram-design",
+      technicalDetails: false,
+      scrollOffset: 0,
+    };
+    const reviewText = renderTui(
+      { ...sharedState, screen: "update-plan", plan: review },
+      plainTuiTheme,
+    );
+    const labels = [
+      "diagram-design@design · codex · user",
+      "icons@design · codex · user",
+      "diagram-design@design · claude · project /fixtures/shared",
+      "diagram-design@design · claude · local /fixtures/private",
+    ];
+    for (const label of labels) expect(reviewText).toContain(label);
+    expect(reviewText.match(/codex plugin marketplace upgrade/g)).toHaveLength(
+      1,
+    );
+    expect(reviewText).toContain("--scope project --yes from /fixtures/shared");
+    expect(reviewText).toContain("--scope local --yes from /fixtures/private");
+    const execution = options(inventory, inventory, review, {
+      run: async (request) => ({
+        exitCode: request.command.arguments.includes("local") ? 1 : 0,
+        stdout: "",
+        stderr: "",
+      }),
+    });
+    const report = await createExecutionModule(execution).executeUpdate(
+      review,
+      { grants: [{ kind: "confirmation" }] },
+    );
+    const reportText = renderTui(
+      { ...sharedState, screen: "update-report", report },
+      plainTuiTheme,
+    );
+    for (const label of labels)
+      expect(reportText).toContain(
+        `${label}: ${label.includes(" · local ") ? "failed" : "unchanged"}`,
+      );
   });
 
   it("blocks the whole review when a Codex sibling cannot be verified", () => {

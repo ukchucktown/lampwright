@@ -391,7 +391,10 @@ marketplace. Lampwright requires evidence of ownership, the recorded revision
 and a clean checkout before it grants that exception to Git protection.
 If the Plugin uses the entire marketplace repository, Codex can also replace
 its installed copy. Lampwright verifies each such checkout independently and
-includes its version directory in the reviewed effects.
+includes its version directory in the reviewed effects. The human CLI preview
+shows the Owner, current revision evidence, and verification for each copy
+that shares a marketplace command. A checkout with tags blocks the upgrade
+because Codex records no evidence that distinguishes local and upstream tags.
 [Codex checkout exception](./adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md).
 
 Filesystem-owned Installations remain unsupported because Lampwright lacks an

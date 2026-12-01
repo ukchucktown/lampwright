@@ -19,3 +19,14 @@ recorded commit and local work of each copy. Its own manifests must identify
 the same marketplace, Plugin, repository root and installed version. The plan
 lists each verified checkout that Codex can replace. Local changes in any copy
 block the entire marketplace upgrade.
+
+Lampwright requires exactly one origin URL that matches the recorded source.
+It inspects repository and worktree configuration before it checks the working
+files. For a sparse checkout, the worktree configuration may contain the
+settings Git uses for the recorded directories. The on-disk rules and the
+files Git omits must agree with those directories.
+
+Codex records the installed commit but does not record which tags came from
+the remote. Lampwright asks Git for the checkout's tags across all reference
+storage formats. A tag blocks replacement because the offline scan cannot
+establish that another copy exists.

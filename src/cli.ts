@@ -1465,15 +1465,29 @@ function humanUpdatePlan(plan: unknown): string {
   for (const action of actions) {
     const operation = isRecord(action.operation) ? action.operation : {};
     lines.push(`Action ${String(action.id)}:`);
-    for (const check of checks.filter(
-      (item) => item.actionId === action.id && isRecord(item.pluginMember),
-    )) {
+    const copies = checks.filter(
+      (check) => check.actionId === action.id && isRecord(check.pluginMember),
+    );
+    for (const check of copies) {
       const member = check.pluginMember as Record<string, unknown>;
+      const reviewed = isRecord(member.operation) ? member.operation : {};
       lines.push(
         `- Plugin: ${String(check.pluginId)} · ${Array.isArray(member.agents) ? member.agents.join(", ") : ""} · ${describeScope(check.scope, member.ownerScope)}`,
+        `  Owner: ${describeOwner(check.owner)}`,
+        ...reviewedEvidence(
+          "  Current local evidence:",
+          check.currentRevision,
+          describeRevision,
+        ),
+        ...reviewedEvidence(
+          "  Verification after execution:",
+          reviewed.verifications,
+          describeVerification,
+        ),
       );
     }
-    lines.push(`- Owner: ${describeOwner(operation.owner)}`);
+    if (!copies.length)
+      lines.push(`- Owner: ${describeOwner(operation.owner)}`);
     lines.push(
       `- Authority: Adapter ${String(operation.adapterId)}, operation ${String(operation.operationId)}, external selector ${String(operation.externalId)}`,
     );
@@ -1483,15 +1497,14 @@ function humanUpdatePlan(plan: unknown): string {
     lines.push(
       `- Source policy: ${describeSource(operation.source)}; ref ${operation.ref === null ? "not pinned" : String(operation.ref)}; ${describeScope(operation.scope)}`,
     );
-    const revisions = Array.isArray(operation.currentRevision)
-      ? operation.currentRevision.filter(isRecord)
-      : [];
-    lines.push("- Current local evidence:");
-    lines.push(
-      ...(revisions.length === 0
-        ? ["  - unavailable"]
-        : revisions.map((revision) => `  - ${describeRevision(revision)}`)),
-    );
+    if (!copies.length)
+      lines.push(
+        ...reviewedEvidence(
+          "- Current local evidence:",
+          operation.currentRevision,
+          describeRevision,
+        ),
+      );
     const effects = Array.isArray(operation.effects)
       ? operation.effects.filter(isRecord)
       : [];
@@ -1519,17 +1532,14 @@ function humanUpdatePlan(plan: unknown): string {
         : "- Ephemeral package: none",
     );
     lines.push(`- Adapter trust: ${describeTrust(operation.trust)}`);
-    const verifications = Array.isArray(operation.verifications)
-      ? operation.verifications.filter(isRecord)
-      : [];
-    lines.push("- Verification after execution:");
-    lines.push(
-      ...(verifications.length === 0
-        ? ["  - none declared"]
-        : verifications.map(
-            (verification) => `  - ${describeVerification(verification)}`,
-          )),
-    );
+    if (!copies.length)
+      lines.push(
+        ...reviewedEvidence(
+          "- Verification after execution:",
+          operation.verifications,
+          describeVerification,
+        ),
+      );
   }
   if (blocks.length > 0) {
     lines.push("Absolute blocks:");
@@ -1550,6 +1560,20 @@ function humanUpdatePlan(plan: unknown): string {
   const guidance = approvalGuidance(plan).trimEnd();
   if (guidance.length > 0) lines.push(guidance);
   return `${lines.join("\n")}\n`;
+}
+
+function reviewedEvidence(
+  heading: string,
+  values: unknown,
+  describe: (value: Record<string, unknown>) => string,
+): string[] {
+  const records = Array.isArray(values) ? values.filter(isRecord) : [];
+  return [
+    heading,
+    ...(records.length
+      ? records.map((record) => `    - ${describe(record)}`)
+      : ["    - none declared"]),
+  ];
 }
 
 function humanUpdateReport(report: Record<string, unknown>): string {
