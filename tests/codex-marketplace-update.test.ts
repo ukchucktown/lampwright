@@ -15,7 +15,10 @@ import { createIsolatedTestEnvironmentFixture } from "./support/isolated-test-en
 const fixture = createIsolatedTestEnvironmentFixture();
 const execute = promisify(execFile);
 
-async function marketplaceFixture(autoCrlf = false) {
+async function marketplaceFixture({
+  autoCrlf = false,
+  wholeRepository = false,
+} = {}) {
   const env = await fixture();
   if (autoCrlf)
     await writeFile(
@@ -40,20 +43,22 @@ async function marketplaceFixture(autoCrlf = false) {
     await writeFile(path, JSON.stringify(data));
   };
   const plugins = [plugin, "icons"];
+  const sourceRoot = (name: string) =>
+    wholeRepository && name === plugin ? source : join(source, "plugins", name);
   for (const name of plugins) {
-    await json(join(source, "plugins", name, ".codex-plugin", "plugin.json"), {
+    await json(join(sourceRoot(name), ".codex-plugin", "plugin.json"), {
       name,
       version: "1.0.0",
-    });
-    await cp(join(source, "plugins", name), join(cache, name, "1.0.0"), {
-      recursive: true,
     });
   }
   await json(join(source, ".agents", "plugins", "marketplace.json"), {
     name: plugin,
     plugins: plugins.map((name) => ({
       name,
-      source: { source: "local", path: "./plugins/" + name },
+      source: {
+        source: "local",
+        path: wholeRepository && name === plugin ? "./" : "./plugins/" + name,
+      },
     })),
   });
   await writeFile(join(source, ".gitignore"), "ignored.txt\n");
@@ -79,6 +84,11 @@ async function marketplaceFixture(autoCrlf = false) {
     sparse_paths: [],
     revision,
   });
+  for (const name of plugins) {
+    const installedSource =
+      wholeRepository && name === plugin ? clone : join(clone, "plugins", name);
+    await cp(installedSource, join(cache, name, "1.0.0"), { recursive: true });
+  }
   const configText =
     `[marketplaces.diagram-design]\nsource_type = "git"\nsource = ${JSON.stringify(url)}\n` +
     plugins
@@ -174,7 +184,7 @@ describe("Codex Git marketplace Update evidence", () => {
     ).toBe("disabled");
   });
   it("recognizes an unmodified CRLF checkout and still detects edits", async () => {
-    const { scan, clone } = await marketplaceFixture(true);
+    const { scan, clone } = await marketplaceFixture({ autoCrlf: true });
     expect(await readFile(join(clone, ".gitignore"), "utf8")).toBe(
       "ignored.txt\r\n",
     );
@@ -298,6 +308,43 @@ describe("Codex Git marketplace Update evidence", () => {
       kind: "unresolved",
       reason: expect.stringContaining("recorded origin"),
     });
+  });
+  it("reviews a whole-repository installation and blocks its siblings if the installed copy has local work", async () => {
+    const { scanner, clone, cache } = await marketplaceFixture({
+      wholeRepository: true,
+    });
+    const installed = join(cache, "diagram-design", "1.0.0");
+    async function review() {
+      const inventory = await scanner.scan({});
+      const sibling = inventory.plugins.find(
+        (p) => p.pluginId === "icons@diagram-design",
+      )!;
+      return planUpdate(inventory, {
+        target: { kind: "plugin", pluginBoundaryId: sibling.id },
+        force: false,
+      });
+    }
+    const clean = await review();
+    expect(clean.blocks).toEqual([]);
+    expect(clean.actions).toHaveLength(1);
+    expect(
+      clean.actions[0]!.operation.effects.filter(
+        (e) => e.kind === "codex-marketplace-checkout",
+      )
+        .map((e) => e.path)
+        .sort(),
+    ).toEqual([clone, installed].sort());
+    await writeFile(join(installed, "ignored.txt"), "local notes");
+    const dirty = await review();
+    expect(dirty.actions).toEqual([]);
+    expect(dirty.blocks).toContainEqual(
+      expect.objectContaining({
+        reason: expect.stringContaining("ignored.txt"),
+      }),
+    );
+    expect(await readFile(join(installed, "ignored.txt"), "utf8")).toBe(
+      "local notes",
+    );
   });
   it("blocks an unrelated Git checkout inside a version directory", async () => {
     const { scan, cache, git } = await marketplaceFixture();

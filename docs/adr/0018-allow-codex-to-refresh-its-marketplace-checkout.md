@@ -11,3 +11,11 @@ Git origin, and checked-out revision must corroborate its identity. Evidence
 of local work, an unexpected worktree, or incomplete ownership blocks the
 operation. The exception applies only to the reviewed Codex command.
 [General Git protection](./0003-treat-git-worktree-content-as-protected.md).
+
+When a Plugin declares the whole marketplace repository as its source, Codex
+also copies the checkout into the Plugin's version directory. The same
+exception applies to that installed copy. Lampwright checks the origin,
+recorded commit and local work of each copy. Its own manifests must identify
+the same marketplace, Plugin, repository root and installed version. The plan
+lists each verified checkout that Codex can replace. Local changes in any copy
+block the entire marketplace upgrade.

@@ -848,10 +848,45 @@ async function codexPluginUpdate(input: {
   };
   await addCheckout(marketplace.root);
   const nested = await nestedGitCheckouts(input.cacheBase).catch(() => null);
-  if (nested === null || nested.length > 0)
-    return unresolved(
-      "the Codex Plugin cache contains an unverified Git checkout or is unreadable",
+  if (nested === null)
+    return unresolved("the installed Codex Plugin cache is unreadable");
+  for (const copy of nested) {
+    const version = basename(copy);
+    if (
+      entry.source.kind !== "local" ||
+      entry.source.path !== marketplace.root ||
+      dirname(copy) !== input.cacheBase ||
+      !isSafeVersion(version)
+    )
+      return unresolved(
+        "the Codex Plugin cache contains a Git checkout outside the declared whole-repository installation",
+      );
+    const copyIssue = await checked(copy);
+    if (copyIssue) return unresolved(copyIssue);
+    // Older cached versions can record a different commit. Check the Plugin
+    // and its source in that installed revision before authorizing replacement.
+    const installedSource = await marketplacePluginSource(
+      copy,
+      entry.marketplaceName,
+      entry.name,
     );
+    const manifest =
+      copy === input.activeRoot
+        ? input.manifest
+        : await readPluginManifest(copy, commandRunner);
+    if (
+      installedSource.kind !== "local" ||
+      !installedSource.verified ||
+      installedSource.path !== copy ||
+      manifest.invalid ||
+      manifest.name !== entry.name ||
+      (manifest.version ?? "local") !== version
+    )
+      return unresolved(
+        "the installed checkout does not identify the same whole-repository Plugin and cache version",
+      );
+    await addCheckout(copy);
+  }
   const cache = input.managed.effects.find(
     (effect) => effect.path === input.cacheBase,
   );
@@ -863,7 +898,12 @@ async function codexPluginUpdate(input: {
     exists: true,
     protection: cache.protection,
   });
-  const hash = await hashSkillDirectory(input.activeRoot).catch(() => null);
+  const hash = await hashSkillDirectory(
+    input.activeRoot,
+    nested.includes(input.activeRoot)
+      ? [".git", ".codex-marketplace-install.json"]
+      : [],
+  ).catch(() => null);
   if (hash === null)
     return unresolved("the installed Codex Plugin content is unreadable");
   return {

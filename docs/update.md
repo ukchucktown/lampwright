@@ -389,6 +389,10 @@ again before mutation and verifies the result for each copy after the commands.
 The native Codex operation can replace the checkout it created for that
 marketplace. Lampwright requires evidence of ownership, the recorded revision
 and a clean checkout before it grants that exception to Git protection.
+If the Plugin uses the entire marketplace repository, Codex can also replace
+its installed copy. Lampwright verifies each such checkout independently and
+includes its version directory in the reviewed effects.
+[Codex checkout exception](./adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md).
 
 Filesystem-owned Installations remain unsupported because Lampwright lacks an
 Owner policy that defines a permitted revision and mutation boundary.

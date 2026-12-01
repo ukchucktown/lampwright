@@ -179,14 +179,15 @@ export async function codexCheckoutIssue(
       pathKey(canonical)
   )
     return block("has a linked or unexpected Git worktree");
-  if (status !== `?? ${metadataFile}\0` && status !== `!! ${metadataFile}\0`)
-    return block(
-      status === null
-        ? "has an unreadable Git status"
-        : "has local changes or unverified files (" +
-            status.split("\0")[0] +
-            ")",
-    );
+  if (status === null) return block("has an unreadable Git status");
+  const statusEntries = status.split("\0").filter(Boolean);
+  const localChange = statusEntries.find(
+    (entry) => entry !== `?? ${metadataFile}` && entry !== `!! ${metadataFile}`,
+  );
+  if (localChange)
+    return block(`has local changes or unverified files (${localChange})`);
+  if (statusEntries.length !== 1)
+    return block("has unexpected installation metadata in the Git index");
   if (
     files === null ||
     !files ||
