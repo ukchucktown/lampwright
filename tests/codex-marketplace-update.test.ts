@@ -15,8 +15,13 @@ import { createIsolatedTestEnvironmentFixture } from "./support/isolated-test-en
 const fixture = createIsolatedTestEnvironmentFixture();
 const execute = promisify(execFile);
 
-async function marketplaceFixture() {
+async function marketplaceFixture(autoCrlf = false) {
   const env = await fixture();
+  if (autoCrlf)
+    await writeFile(
+      join(env.home, ".gitconfig"),
+      "[core]\n  autocrlf = true\n",
+    );
   const home = join(env.home, ".codex");
   const source = join(env.root, "source");
   const clone = join(home, ".tmp", "marketplaces", "diagram-design");
@@ -168,6 +173,16 @@ describe("Codex Git marketplace Update evidence", () => {
         .status,
     ).toBe("disabled");
   });
+  it("recognizes an unmodified CRLF checkout and still detects edits", async () => {
+    const { scan, clone } = await marketplaceFixture(true);
+    expect(await readFile(join(clone, ".gitignore"), "utf8")).toBe(
+      "ignored.txt\r\n",
+    );
+    expect((await scan())[0]!.update.kind).toBe("managed");
+    await writeFile(join(clone, ".gitignore"), "my change\r\n");
+    expect((await scan())[0]!.update.kind).toBe("unresolved");
+  });
+
   it("matches the same marketplace and Plugin in native Codex and Claude records", async () => {
     const { scanner, clone, cache, config, configText, env, json, url, git } =
       await marketplaceFixture();

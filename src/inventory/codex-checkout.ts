@@ -61,11 +61,35 @@ export async function codexCheckoutIssue(
   )
     return block("disagrees with its configured source or revision policy");
 
+  // Use the same line-ending conversion as the clone without loading external
+  // filters or other executable settings for the read-only status check.
+  const lineEndings = await runner.run({
+    executable: "git",
+    arguments: [
+      "-C",
+      path,
+      "config",
+      "--get-regexp",
+      "^core\\.(autocrlf|eol)$",
+    ],
+  });
+  if (lineEndings.exitCode !== 0 && lineEndings.exitCode !== 1)
+    return block("has unreadable Git line-ending settings");
+  const conversion: string[] = [];
+  for (const line of lineEndings.stdout.split(/\r?\n/).filter(Boolean)) {
+    const match =
+      /^(core\.autocrlf) (true|false|input)$|^(core\.eol) (lf|crlf|native)$/i.exec(
+        line,
+      );
+    if (!match) return block("has unknown Git line-ending settings");
+    conversion.push("-c", `${match[1] ?? match[3]}=${match[2] ?? match[4]}`);
+  }
   const git = async (...args: string[]) => {
     const result = await runner.run({
       executable: "git",
       arguments: [
         "--no-optional-locks",
+        ...conversion,
         "-c",
         "core.fsmonitor=false",
         "-c",
@@ -156,7 +180,13 @@ export async function codexCheckoutIssue(
   )
     return block("has a linked or unexpected Git worktree");
   if (status !== `?? ${metadataFile}\0` && status !== `!! ${metadataFile}\0`)
-    return block("has local changes or unverified files");
+    return block(
+      status === null
+        ? "has an unreadable Git status"
+        : "has local changes or unverified files (" +
+            status.split("\0")[0] +
+            ")",
+    );
   if (
     files === null ||
     !files ||
