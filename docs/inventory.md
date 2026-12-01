@@ -510,6 +510,13 @@ Codex selects: `local` when that directory exists, otherwise the greatest
 name. Two names that are both semantic versions use semantic version order.
 All other pairs use string order. A file or a link is not a version directory.
 
+A Plugin boundary can include a `marketplace` record. Its `id` identifies the
+recorded marketplace source, and `name` is the owner's marketplace name.
+The `pluginKey` identifies a corroborated Plugin entry within that marketplace.
+A null key keeps the copy separate when the source is ambiguous. The `scope`
+field records the installation scope. Claude Code also supplies `ownerScope`
+to distinguish its project and local scopes in the same workspace.
+
 A `[marketplaces.<marketplace>]` table gives the marketplace source. For a
 `local` marketplace, the source tree of a Plugin comes from the marketplace
 manifest in the declared directory. For a `git` marketplace, the manifest comes

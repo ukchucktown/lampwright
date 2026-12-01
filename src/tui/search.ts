@@ -74,7 +74,7 @@ function projectResults(
     section.entries
       // Plugin boundaries are removable UI entries, but are not Skills and
       // therefore do not participate in a Skill-name search.
-      .filter((entry) => entry.target?.kind !== "plugin")
+      .filter((entry) => entry.target?.kind !== "plugin" && !entry.updateTarget)
       .filter((entry) => matches(entry.name))
       .map((entry) => ({
         entry,

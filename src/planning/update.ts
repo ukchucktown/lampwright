@@ -24,6 +24,12 @@ import type {
   UpdateVerificationCheck,
   UpdateWarning,
 } from "../update/types.js";
+import {
+  approvedCheckout,
+  effectGitBlock,
+  isMarketplaceUpgrade,
+  marketplaceMembers,
+} from "../update/marketplace.js";
 import { parseUpdateIntent, parseUpdatePlan } from "../update/validation.js";
 import { PlanningError } from "./types.js";
 
@@ -47,12 +53,33 @@ export function planUpdate(
 ): UpdatePlan {
   const inventory = parseInventory(inventoryInput);
   const intent = parseUpdateIntent(intentInput);
-  const resolved = resolveTarget(inventory, intent.target);
+  const members = marketplaceMembers(inventory, intent.target);
+  if (
+    intent.target.kind === "marketplace" ||
+    intent.target.kind === "marketplace-plugin" ||
+    members.some(
+      (plugin) => plugin.marketplace && plugin.adapterId === "codex.plugins",
+    )
+  )
+    return planMarketplace(inventory, intent, members);
+  return planResolved(
+    inventory,
+    intent,
+    resolveTarget(inventory, intent.target),
+  );
+}
+
+function planResolved(
+  inventory: Inventory,
+  intent: UpdateIntent,
+  resolved: ResolvedUpdateTarget,
+  siblings: readonly PluginBoundary[] = [],
+): UpdatePlan {
   const units = planningUnits(resolved);
   let blocks = sortUnique([
     ...units.flatMap((unit) => blocksForUnit(unit, resolved.target)),
     ...targetBoundaryBlocks(resolved),
-    ...authorityBoundaryBlocks(inventory, resolved, units),
+    ...authorityBoundaryBlocks(inventory, resolved, units, siblings),
     ...(resolved.plugin !== null &&
     resolved.installations.some((installation) =>
       installation.harnessExposures.some(
@@ -127,6 +154,171 @@ export function planUpdate(
   });
 }
 
+function planMarketplace(
+  inventory: Inventory,
+  intent: UpdateIntent,
+  members: readonly PluginBoundary[],
+): UpdatePlan {
+  if (!members.length) throw targetNotFound(intent.target);
+  const blocks: UpdateBlock[] = [];
+  const warnings: UpdateWarning[] = [];
+  const checks: UpdateVerificationCheck[] = [];
+  const operations = new Map<string, UpdateAction>();
+  for (const plugin of members) {
+    const target = { kind: "plugin" as const, pluginBoundaryId: plugin.id };
+    const siblings =
+      plugin.adapterId === "codex.plugins" && plugin.marketplace
+        ? members.filter(
+            (member) =>
+              member.adapterId === plugin.adapterId &&
+              member.marketplace?.name === plugin.marketplace?.name,
+          )
+        : [];
+    if (
+      siblings.some(
+        (member) => member.marketplace?.id !== plugin.marketplace?.id,
+      )
+    ) {
+      blocks.push({
+        kind: "ambiguous-owner",
+        target,
+        installationId: null,
+        path: null,
+        overridable: false,
+        reason: `The Codex marketplace name for ${plugin.pluginId} identifies multiple sources`,
+      });
+      continue;
+    }
+    const plan = planResolved(
+      inventory,
+      { target, force: intent.force },
+      resolveTarget(inventory, target),
+      siblings,
+    );
+    const member = plugin.marketplace;
+    for (const block of plan.blocks)
+      blocks.push({
+        ...block,
+        reason: `${plugin.pluginId} (${plugin.exposedTo.join(", ")}): ${block.reason}`,
+      });
+    if (!member && !plan.blocks.length)
+      blocks.push({
+        kind: "unresolved-update",
+        target,
+        installationId: null,
+        path: null,
+        overridable: false,
+        reason: `Marketplace source evidence is missing for ${plugin.pluginId}`,
+      });
+    if (!member || plan.blocks.length) continue;
+    const action = plan.actions[0]!;
+    const operation = action.operation;
+    const key = isMarketplaceUpgrade(operation)
+      ? `codex-marketplace:${member.name}`
+      : action.id;
+    const prior = operations.get(key);
+    if (
+      prior &&
+      (stringifyModel(prior.operation.invocation, 0) !==
+        stringifyModel(operation.invocation, 0) ||
+        stringifyModel(prior.operation.source, 0) !==
+          stringifyModel(operation.source, 0) ||
+        prior.operation.ref !== operation.ref ||
+        stringifyModel(prior.operation.scope, 0) !==
+          stringifyModel(operation.scope, 0))
+    ) {
+      blocks.push({
+        kind: "incomplete-authority",
+        target,
+        installationId: null,
+        path: null,
+        overridable: false,
+        reason: `The installed Plugins disagree on the source, ref, scope, or command for ${member.name}`,
+      });
+      continue;
+    }
+    const actionId = prior?.id ?? action.id;
+    operations.set(
+      key,
+      prior
+        ? {
+            ...prior,
+            affectedInstallationIds: [
+              ...prior.affectedInstallationIds,
+              ...action.affectedInstallationIds,
+            ],
+            selectedInstallations: [
+              ...prior.selectedInstallations,
+              ...action.selectedInstallations,
+            ],
+            operation: {
+              ...prior.operation,
+              effects: sortUnique([
+                ...prior.operation.effects,
+                ...operation.effects,
+              ]),
+            },
+          }
+        : { ...action, target: intent.target },
+    );
+    checks.push({
+      ...plan.verificationChecks[0]!,
+      target: intent.target,
+      actionId,
+      pluginMember: {
+        agents: plugin.exposedTo,
+        ...(member.ownerScope ? { ownerScope: member.ownerScope } : {}),
+        installedCopyIds: inventory.plugins
+          .filter(
+            (p) =>
+              p.id === plugin.id ||
+              (member.pluginKey !== null &&
+                p.marketplace?.id === member.id &&
+                p.marketplace.pluginKey === member.pluginKey),
+          )
+          .map((p) => p.id)
+          .sort(compare),
+        marketplaceId: member.id,
+        pluginKey: member.pluginKey,
+        selectedPlugin: action.selectedPlugin!,
+        operation,
+      },
+    });
+    for (const warning of plan.warnings)
+      warnings.push("actionId" in warning ? { ...warning, actionId } : warning);
+  }
+  const actions = addDependencyOrdering([...operations.values()], inventory);
+  const edges = new Map(
+    actions.map((action) => [action.id, new Set(action.dependsOn)]),
+  );
+  if (
+    stronglyConnected(
+      actions.map((action) => action.id),
+      edges,
+    ).some((component) => component.length > 1)
+  )
+    blocks.push({
+      kind: "dependency-cycle",
+      target: intent.target,
+      installationId: null,
+      path: null,
+      overridable: false,
+      reason: "selected Hard Dependencies contain a cycle",
+    });
+  return parseUpdatePlan({
+    schemaVersion: 1,
+    id: stableId("update-plan", inventory.id, stringifyModel(intent, 0)),
+    inventoryId: inventory.id,
+    createdAt: inventory.scannedAt,
+    intent,
+    targets: [intent.target],
+    actions: blocks.length ? [] : actions,
+    verificationChecks: blocks.length ? [] : checks,
+    blocks: sortUnique(blocks),
+    warnings: blocks.length ? [] : sortUnique(warnings),
+  });
+}
+
 function resolveTarget(
   inventory: Inventory,
   target: UpdateTarget,
@@ -162,6 +354,7 @@ function resolveTarget(
       plugin: null,
     };
   }
+  if (target.kind === "marketplace") throw targetNotFound(target);
   const plugin = inventory.plugins.find(
     (item) => item.id === target.pluginBoundaryId,
   );
@@ -282,12 +475,8 @@ function blocksForUnit(unit: Unit, target: UpdateTarget): UpdateBlock[] {
       operation.localChanges.path,
     );
   for (const effect of operation.effects) {
-    if (effect.protection.git.kind === "protected")
-      add(
-        "git-protection",
-        "declared Update effect is Git-protected",
-        effect.path,
-      );
+    const gitBlock = effectGitBlock(operation, effect, effect.protection.git);
+    if (gitBlock) add("git-protection", gitBlock, effect.path);
     if (effect.protection.system.kind === "system-skill")
       add(
         "system-skill",
@@ -311,7 +500,13 @@ function targetBoundaryBlocks(resolved: ResolvedUpdateTarget): UpdateBlock[] {
     path: string,
     protection: Installation["protection"],
   ): void => {
-    if (protection.git.kind === "protected")
+    if (
+      protection.git.kind === "protected" &&
+      !(
+        resolved.plugin?.update.kind === "managed" &&
+        approvedCheckout(resolved.plugin.update.operation, protection.git)
+      )
+    )
       blocks.push({
         kind: "git-protection",
         target: resolved.target,
@@ -361,27 +556,43 @@ function targetBoundaryBlocks(resolved: ResolvedUpdateTarget): UpdateBlock[] {
       ),
     );
   });
-  resolved.plugin?.resources.forEach((resource) => {
+  resourcesForUpdate(resolved.plugin).forEach((resource) => {
     if (resource.location !== null && resource.protection !== null)
       addProtection(null, resource.location.path, resource.protection);
   });
   return blocks;
 }
 
+function resourcesForUpdate(plugin: PluginBoundary | null) {
+  if (!plugin) return [];
+  if (
+    plugin.update.kind !== "managed" ||
+    !isMarketplaceUpgrade(plugin.update.operation)
+  )
+    return plugin.resources;
+  return plugin.resources.filter(
+    (resource) =>
+      resource.id !== "codex-config-state" &&
+      resource.id !== "persistent-data-retained",
+  );
+}
+
 function authorityBoundaryBlocks(
   inventory: Inventory,
   resolved: ResolvedUpdateTarget,
   units: readonly Unit[],
+  siblings: readonly PluginBoundary[],
 ): UpdateBlock[] {
   const blocks: UpdateBlock[] = [];
-  const selectedInstallationIds = new Set(
-    resolved.installations.map((installation) => installation.id),
-  );
+  const selectedInstallationIds = new Set([
+    ...resolved.installations.map((installation) => installation.id),
+    ...siblings.flatMap((plugin) => plugin.installationIds),
+  ]);
   const selectedPluginId = resolved.plugin?.id ?? null;
   for (const unit of units) {
     if (unit.update.kind !== "managed") continue;
     const roots = unit.update.operation.effects
-      .filter((effect) => effect.kind === "mutation-root")
+      .filter((effect) => effect.kind !== "configuration-path")
       .map((effect) => effect.path);
     const configurationPaths = unit.update.operation.effects
       .filter((effect) => effect.kind === "configuration-path")
@@ -390,9 +601,9 @@ function authorityBoundaryBlocks(
       unit.installation === null ? resolved.installations : [unit.installation];
     const affectedPaths = [
       ...affected.flatMap(installationArtifactPaths),
-      ...(unit.plugin?.resources.flatMap((resource) =>
+      ...resourcesForUpdate(unit.plugin).flatMap((resource) =>
         resource.location === null ? [] : [resource.location.path],
-      ) ?? []),
+      ),
     ];
     for (const path of affectedPaths) {
       if (
@@ -428,7 +639,11 @@ function authorityBoundaryBlocks(
         });
     }
     for (const plugin of inventory.plugins) {
-      if (plugin.id === selectedPluginId) continue;
+      if (
+        plugin.id === selectedPluginId ||
+        siblings.some((member) => member.id === plugin.id)
+      )
+        continue;
       const paths = pluginBoundaryPaths(plugin, inventory);
       const path = paths.find((candidate) =>
         roots.some((root) => pathContains(root, candidate)),
@@ -898,7 +1113,9 @@ function targetKey(target: UpdateTarget): string {
   if (target.kind === "logical-skill")
     return `logical-skill:${target.logicalSkillId}`;
   if (target.kind === "source-group") return `source-group:${target.groupId}`;
-  return `plugin:${target.pluginBoundaryId}`;
+  if (target.kind === "marketplace")
+    return `marketplace:${target.marketplaceId}`;
+  return `${target.kind}:${target.pluginBoundaryId}`;
 }
 
 function stableId(prefix: string, ...parts: readonly string[]): string {

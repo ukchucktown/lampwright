@@ -114,6 +114,22 @@ export function defaultInventoryScanEnvironment(): InventoryScanEnvironment {
       process.env.XDG_CONFIG_HOME || join(homeDirectory, ".config"),
     stateDirectory: process.env.XDG_STATE_HOME || null,
     cacheDirectory: process.env.XDG_CACHE_HOME || join(homeDirectory, ".cache"),
+    codexSystemConfigDirectory:
+      process.platform === "win32"
+        ? join(process.env.ProgramData || "C:\\ProgramData", "OpenAI", "Codex")
+        : "/etc/codex",
+    ...(process.platform === "darwin"
+      ? {
+          codexManagedPreferences: [
+            join("/Library/Managed Preferences", "com.openai.codex.plist"),
+            join(
+              "/Library/Managed Preferences",
+              basename(homeDirectory),
+              "com.openai.codex.plist",
+            ),
+          ],
+        }
+      : {}),
     nodeVersion: process.versions.node,
     agentHomeDirectories: Object.fromEntries(
       [
@@ -308,6 +324,7 @@ async function scanWithOptions(
   const codex = await scanCodexPlugins(
     options.environment,
     options.commandRunner,
+    isExecutablePresent,
   );
   const gemini = await scanGeminiCli(
     options.environment,

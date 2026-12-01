@@ -84,7 +84,7 @@ _Avoid_: Availability Target, active session
 The reviewable native availability changes, complete scope effects, blocks, and verification expectations for exact Session Setup Targets.
 
 **Update Target**:
-A selected Logical Skill, individual Installation, declared Installation Group, or complete Plugin boundary that the user intends the current Owner to update.
+A selected Logical Skill, Installation, Installation Group, complete Plugin boundary, marketplace, or Plugin across its installed agents that the user intends the current Owners to update.
 
 **Update Plan**:
 The ordered, reviewable set of Owner actions, warnings, blocked operations, and verification checks required to update one or more Update Targets.
@@ -139,7 +139,7 @@ A structured declaration that one installed capability requires another. Hard De
 Heuristic evidence that another Skill mentions, links to, or may invoke a Removal Target. Soft References warn but do not block.
 
 **Git-protected Artifact**:
-An artifact inside a Git worktree that Git does not classify as ignored. Git-protected Artifacts are visible but immutable to Lampwright.
+An artifact inside a Git worktree that Git does not classify as ignored. Lampwright blocks changes to these Artifacts. A named Codex marketplace upgrade can replace its verified checkout under [ADR 0018](docs/adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md).
 
 **Scope**:
 The availability boundary of an Installation, such as user-wide, workspace-local, or agent-specific.

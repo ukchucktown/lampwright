@@ -27,6 +27,11 @@ import {
   claudeCodePluginUpdateArguments,
 } from "../adapter/built-ins.js";
 import { parseWindowsReparseKind } from "../filesystem/windows-reparse.js";
+import {
+  externalPluginLocator,
+  localPluginLocator,
+  pluginMarketplace,
+} from "./plugin-marketplace.js";
 import { stringifyModel } from "../model/json.js";
 import type {
   ArtifactLocation,
@@ -133,9 +138,14 @@ interface MarketplacePluginEntry {
 }
 
 type MarketplaceUpdateEvidence =
-  | { readonly kind: "unresolved"; readonly reason: string }
+  | {
+      readonly kind: "unresolved";
+      readonly reason: string;
+      readonly source?: ClaudeMarketplaceSource;
+    }
   | {
       readonly kind: "managed";
+      readonly source: ClaudeMarketplaceSource;
       readonly knownMarketplaces: StableJsonDocument;
       readonly entry: MarketplacePluginEntry;
     };
@@ -198,6 +208,19 @@ export async function scanClaudeCodePlugins(
           registry: registryResult.document,
           entry,
           manager,
+          sharedUpdateRoot: (registryEntries ?? []).some(
+            (other) =>
+              other !== entry &&
+              other.boundaryId !== entry.boundaryId &&
+              (pathIsWithin(
+                dirname(other.record.installPath),
+                dirname(entry.record.installPath),
+              ) ||
+                pathIsWithin(
+                  dirname(entry.record.installPath),
+                  dirname(other.record.installPath),
+                )),
+          ),
           installPathUseCount:
             installPathUseCount.get(pathKey(entry.record.installPath)) ?? 0,
           pluginScopeCount: pluginScopeCount.get(entry.pluginKey) ?? 0,
@@ -238,6 +261,7 @@ async function materializePlugin(input: {
   readonly registry: StableJsonDocument;
   readonly entry: RegistryEntry;
   readonly manager: ManagerProbe;
+  readonly sharedUpdateRoot: boolean;
   readonly installPathUseCount: number;
   readonly pluginScopeCount: number;
 }): Promise<MaterializedPlugin> {
@@ -410,7 +434,7 @@ async function materializePlugin(input: {
     manager: input.manager,
     unsafeReason:
       removalSafetyReason ??
-      (input.installPathUseCount > 1 || input.pluginScopeCount > 1
+      (input.installPathUseCount > 1 || input.sharedUpdateRoot
         ? "the Claude Plugin cache boundary is shared or ambiguous"
         : null),
     registry: input.registry,
@@ -424,6 +448,23 @@ async function materializePlugin(input: {
     otherFindings: linkedSourceFindings,
     boundary: {
       id: input.entry.boundaryId,
+      ...(marketplace.source
+        ? {
+            marketplace: pluginMarketplace(
+              input.entry.marketplaceName,
+              marketplace.source.source.url ?? marketplace.source.source.id,
+              input.entry.pluginName,
+              marketplace.kind === "managed" &&
+                marketplace.entry.source !== null
+                ? typeof marketplace.entry.raw.source === "string"
+                  ? localPluginLocator(marketplace.entry.raw.source)
+                  : externalPluginLocator(marketplace.entry.raw.source)
+                : null,
+              modelScope(input.entry.record, input.environment),
+              input.entry.record.scope,
+            ),
+          }
+        : {}),
       pluginId: input.entry.pluginKey,
       version: input.entry.record.version ?? manifestResult.version,
       adapterId: CLAUDE_CODE_PLUGIN_ADAPTER_ID,
@@ -615,7 +656,8 @@ async function managedUpdate(input: {
       reason:
         "the installed Claude Plugin cache entry is absent, broken, or linked",
     };
-  if (input.marketplace.kind === "unresolved") return input.marketplace;
+  if (input.marketplace.kind === "unresolved")
+    return { kind: "unresolved", reason: input.marketplace.reason };
   if (input.marketplace.entry.blockedReason !== null)
     return {
       kind: "unresolved",
@@ -901,6 +943,7 @@ async function marketplaceUpdateEvidence(
   )
     return {
       kind: "unresolved",
+      source: marketplaceSource,
       reason: "the Claude marketplace manifest is absent or malformed",
     };
   const matches = manifest.document.value.plugins.filter(
@@ -909,6 +952,7 @@ async function marketplaceUpdateEvidence(
   if (matches.length !== 1)
     return {
       kind: "unresolved",
+      source: marketplaceSource,
       reason:
         "the Claude marketplace does not identify one exact Plugin source",
     };
@@ -919,6 +963,7 @@ async function marketplaceUpdateEvidence(
   );
   return {
     kind: "managed",
+    source: marketplaceSource,
     knownMarketplaces: known.document,
     entry: {
       raw: matches[0]!,

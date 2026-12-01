@@ -30,6 +30,7 @@ import type {
 } from "../disabled-storage/types.js";
 import type {
   UpdateIntent,
+  UpdateTarget,
   UpdatePlan,
   UpdateReport,
 } from "../update/types.js";
@@ -136,6 +137,9 @@ export interface TuiPaneView<Item> {
 
 /** One visible inventory row; informational rows have no Removal Target. */
 export interface TuiEntry {
+  readonly updateTarget?: UpdateTarget;
+  readonly expandable?: boolean;
+  readonly parentKey?: string;
   readonly key: string;
   /** Read-only child rows provide context for a selectable parent boundary. */
   readonly rowKind?: "plugin-skill";
@@ -165,6 +169,7 @@ export interface TuiEntry {
 }
 
 export interface TuiSection {
+  readonly updateTarget?: UpdateTarget;
   readonly key: string;
   readonly label: string;
   readonly detail: string;
@@ -175,6 +180,7 @@ export interface TuiSection {
 }
 
 export interface TuiBrowseModel {
+  readonly expandedPluginRows?: ReadonlySet<string>;
   readonly sections: readonly TuiSection[];
   readonly viewport: TuiViewport;
   readonly focus: "sections" | "entries" | "detail";

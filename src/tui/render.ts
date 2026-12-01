@@ -1697,6 +1697,20 @@ function updateActionGroupLines(
 ): readonly string[] {
   const action = group.actions[0];
   const operation = action.operation;
+  const members = state.plan.verificationChecks.filter(
+    (check) => check.actionId === action.id && check.pluginMember,
+  );
+  if (members.length)
+    return [
+      ...members.map(
+        (check) =>
+          `• ${check.pluginId} · ${check.pluginMember!.agents.join(", ")} · ${describeUpdateScope(check.scope, check.pluginMember!.ownerScope)}`,
+      ),
+      `  ${describeUpdateInvocation(operation.invocation)}`,
+      ...(operation.network.kind === "required"
+        ? [`  Network: ${operation.network.reason}`]
+        : []),
+    ];
   const skillCount = affectedUpdateSkillCount(state, group.actions);
   return [
     action.target.kind === "plugin"
@@ -2008,6 +2022,13 @@ function updateReportBodyLines(
       `${state.label}: ${String(updated)} updated, ${String(unchanged)} unchanged${report.status === "succeeded" ? "" : ` (${targetStatus})`}`,
     ),
   ];
+  for (const copy of report.pluginResults ?? [])
+    lines.push(
+      ...wrapPlanLine(
+        `${copy.pluginId} · ${copy.agents.join(", ")} · ${describeUpdateScope(copy.scope, copy.ownerScope)}: ${copy.status}${copy.reason ? " — " + copy.reason : ""}`,
+        width,
+      ).map(style.muted),
+    );
   if (state.technicalDetails)
     lines.push(
       "",
@@ -2138,10 +2159,12 @@ function describeUpdateInvocation(
 
 function describeUpdateScope(
   scope: UpdateAction["operation"]["scope"],
+  ownerScope?: string,
 ): string {
-  if (scope.kind === "workspace") return `workspace ${scope.workspacePath}`;
+  if (scope.kind === "workspace")
+    return `${ownerScope ?? "workspace"} ${scope.workspacePath}`;
   if (scope.kind === "agent") return `agent ${scope.agentId}`;
-  return scope.kind;
+  return ownerScope ?? scope.kind;
 }
 
 function describeUpdateRevision(
@@ -2195,6 +2218,8 @@ function describeUpdateTarget(target: UpdateTarget): string {
     return `Logical Skill ${target.logicalSkillId}`;
   if (target.kind === "source-group")
     return `Installation Group ${target.groupId}`;
+  if (target.kind === "marketplace")
+    return `Marketplace ${target.marketplaceId}`;
   return `Plugin ${target.pluginBoundaryId}`;
 }
 
@@ -2792,7 +2817,9 @@ function sectionCell(
   const index = view.offset + row;
   const focused = index === model.sectionIndex;
   const counted = item.entries.filter(
-    (entry) => entry.rowKind !== "plugin-skill",
+    (entry) =>
+      entry.rowKind !== "plugin-skill" &&
+      (!item.updateTarget || entry.expandable),
   );
   const selectable = counted.filter(
     (entry) => entry.selectable ?? entry.target !== null,
@@ -2870,7 +2897,9 @@ function entryCell(
   const displayName =
     entry.rowKind === "plugin-skill"
       ? `${entry.treeBranch === "last" ? "└─" : "├─"} ${entry.name}`
-      : entry.name;
+      : entry.expandable
+        ? `${model.expandedPluginRows?.has(entry.key) ? "▾" : "▸"} ${entry.name}`
+        : entry.name;
   if (width < 11) {
     const compact = fit(`${marker} ${displayName}`, width);
     if (focused) return style.focus(compact);

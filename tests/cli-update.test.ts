@@ -50,7 +50,16 @@ function selectorInventory(): Inventory {
         installationIds: [installation.id],
       },
     ],
-    plugins: [buildPluginBoundary()],
+    plugins: [
+      buildPluginBoundary({
+        marketplace: {
+          id: "design",
+          name: "design",
+          pluginKey: "plugin",
+          scope: { kind: "user" },
+        },
+      }),
+    ],
   });
 }
 
@@ -315,6 +324,11 @@ describe("Update CLI", () => {
         "plugin:fixture-plugin",
         { kind: "plugin", pluginBoundaryId: "fixture-plugin" },
       ],
+      ["marketplace:design", { kind: "marketplace", marketplaceId: "design" }],
+      [
+        "marketplace-plugin:fixture-plugin",
+        { kind: "marketplace-plugin", pluginBoundaryId: "fixture-plugin" },
+      ],
     ] as const;
     for (const [selector, target] of cases) {
       const output = await runCli(["update", selector, "--dry-run"], {
@@ -326,7 +340,7 @@ describe("Update CLI", () => {
         output: { kind: "update-plan", plan: { intent: { target } } },
       });
     }
-    expect(planner).toHaveBeenCalledTimes(4);
+    expect(planner).toHaveBeenCalledTimes(cases.length);
     for (const call of planner.mock.calls)
       expect(call[1]).toMatchObject({ force: false });
   });
