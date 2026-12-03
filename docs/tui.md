@@ -177,7 +177,7 @@ usable.
 
 ### Modal frames
 
-Theme and Add agents review use `modalSurface` to choose a frame or a
+The theme picker and the Add agents Installation choice use `modalSurface` to choose a frame or a
 full pane with space reserved for the title and footer. On a frame,
 `overlayPanel` places the muted title and footer hint two spaces inside the
 side borders. It adds a blank row above and below the body when both rows
@@ -369,14 +369,21 @@ checked agents. If all supported agents have the Skill, the picker shows that
 result and offers Esc to return.
 
 Press Enter to review the checked agents. If none are checked, Enter reviews
-the highlighted agent. The review shows each distinct destination and every
-agent that shares it. Press `y` to confirm all destinations. Esc returns to
-the picker, where Esc again closes it without a write.
+the highlighted agent. The review uses the full-screen layout of the removal,
+Update, and Disable reviews. Its title names the Skill. The review shows the Scope,
+the source, each distinct destination, and every agent that shares it.
+
+Press `y` to confirm all destinations. If the plan has a block, the review
+shows the reason and ignores confirmation. Use the Up and Down arrows or
+Page Up and Page Down to scroll. Esc or `n` returns to the picker with the
+search and checked agents. Press `q` in the review to quit. Esc in the picker
+closes it without a write.
 
 Lampwright checks the complete selection before it creates any link. After
-confirmation, the modal shows progress until verification finishes. If a
-write or verification fails, the report gives each destination and its result.
-Links that succeeded remain in place.
+confirmation, a full-screen progress view stays until verification finishes.
+The result screen gives each destination and its result. Links that succeeded
+remain in place when another write or verification fails. Esc or Enter on the
+result screen refreshes Inventory.
 
 ## Sections
 
