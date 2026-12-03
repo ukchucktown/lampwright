@@ -127,6 +127,7 @@ interface ClaudeMarketplaceSource {
   readonly source: NonNullable<Installation["source"]>;
   readonly ref: string | null;
   readonly local: boolean;
+  readonly directory?: string;
 }
 
 interface MarketplacePluginEntry {
@@ -146,7 +147,7 @@ type MarketplaceUpdateEvidence =
   | {
       readonly kind: "managed";
       readonly source: ClaudeMarketplaceSource;
-      readonly knownMarketplaces: StableJsonDocument;
+      readonly marketplacePolicy: Record<string, unknown>;
       readonly entry: MarketplacePluginEntry;
     };
 
@@ -452,7 +453,9 @@ async function materializePlugin(input: {
         ? {
             marketplace: pluginMarketplace(
               input.entry.marketplaceName,
-              marketplace.source.source.url ?? marketplace.source.source.id,
+              marketplace.source.directory ??
+                marketplace.source.source.url ??
+                marketplace.source.source.id,
               input.entry.pluginName,
               marketplace.kind === "managed" &&
                 marketplace.entry.source !== null
@@ -822,7 +825,7 @@ async function managedUpdate(input: {
         stringifyModel(
           [
             input.entry.record.raw,
-            input.marketplace.knownMarketplaces.value,
+            input.marketplace.marketplacePolicy,
             input.marketplace.entry.raw,
           ],
           0,
@@ -961,10 +964,12 @@ async function marketplaceUpdateEvidence(
     marketplaceRoot,
     marketplaceSource,
   );
+  const { lastUpdated, ...marketplacePolicy } = knownEntry;
+  void lastUpdated; // Refresh time does not change the selected source policy.
   return {
     kind: "managed",
     source: marketplaceSource,
-    knownMarketplaces: known.document,
+    marketplacePolicy,
     entry: {
       raw: matches[0]!,
       ...parsed,
@@ -1008,6 +1013,7 @@ function parseMarketplaceSource(
           source: { id: `${kind}:${resolve(path)}`, url: null },
           ref,
           local: true,
+          ...(kind === "directory" ? { directory: resolve(path) } : {}),
         };
   }
   return null;
@@ -1054,20 +1060,15 @@ async function parseMarketplacePluginSource(
         blockedReason:
           "the relative Claude marketplace Plugin source is absent, linked, or outside its checkout",
       };
-    if (marketplaceSource.local)
-      return {
-        source: null,
-        ref: null,
-        blockedReason:
-          "local Claude marketplace Plugin sources cannot grant Update authority",
-      };
     return {
       source: {
         id: `${marketplaceSource.source.id}:${portableRelativePath(marketplaceRoot, sourcePath)}`,
         url: marketplaceSource.source.url,
       },
       ref: marketplaceSource.ref,
-      blockedReason: null,
+      blockedReason: marketplaceSource.local
+        ? "local Claude marketplace Plugin sources cannot grant Update authority"
+        : null,
     };
   }
   if (!isRecord(value))

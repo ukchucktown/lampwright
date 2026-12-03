@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -18,6 +18,8 @@ import {
 import { createIsolatedTestEnvironmentFixture } from "./support/isolated-test-environment-fixture.js";
 
 import { formatCliOutput, runCli } from "../src/cli.js";
+import { effectGitBlock } from "../src/update/marketplace.js";
+import { hashSkillDirectory } from "../src/inventory/content-hash.js";
 import { inspectGitProtection } from "../src/inventory/git-protection.js";
 
 const fixture = createIsolatedTestEnvironmentFixture();
@@ -212,6 +214,56 @@ describe("Codex Git marketplace Update evidence", () => {
         .status,
     ).toBe("disabled");
   });
+  it("requires the exact checkout directory and accepts equivalent Windows drive and separator spellings", async () => {
+    const { scan } = await marketplaceFixture();
+    const update = (await scan())[0]!.update;
+    if (update.kind !== "managed")
+      throw new Error("expected a managed upgrade");
+    const checkout = update.operation.effects.find(
+      (effect) => effect.kind === "codex-marketplace-checkout",
+    )!;
+    const check = (worktreeRoot: string) =>
+      effectGitBlock(update.operation, checkout, {
+        kind: "protected",
+        worktreeRoot,
+      });
+    expect(check(checkout.path)).toBeNull();
+    expect(
+      check(checkout.path.replace("diagram-design", "Diagram-design")),
+    ).toBeTruthy();
+    if (process.platform === "win32") {
+      const alternate = checkout.path
+        .replace(/^[A-Za-z]:/, (drive) =>
+          drive === drive.toUpperCase()
+            ? drive.toLowerCase()
+            : drive.toUpperCase(),
+        )
+        .replaceAll("\\", "/");
+      expect(check(alternate)).toBeNull();
+    }
+  });
+
+  it("excludes reserved root entries only when the filesystem recognizes their spelling", async () => {
+    const { root } = await fixture();
+    const dir = join(root, "hash");
+    await mkdir(dir);
+    const reserved = [".git", ".codex-marketplace-install.json"];
+    const original = await hashSkillDirectory(dir, reserved);
+    await mkdir(join(dir, ".Git"));
+    await writeFile(join(dir, ".Git", "HEAD"), "metadata");
+    await writeFile(join(dir, ".Codex-Marketplace-Install.JSON"), "metadata");
+    const recognizesAlias = await lstat(join(dir, ".git"))
+      .then(() => true)
+      .catch(() => false);
+    expect((await hashSkillDirectory(dir, reserved)) === original).toBe(
+      recognizesAlias,
+    );
+    await mkdir(join(dir, "nested"));
+    const before = await hashSkillDirectory(dir, reserved);
+    await writeFile(join(dir, "nested", ".git"), "owned Plugin content");
+    expect(await hashSkillDirectory(dir, reserved)).not.toBe(before);
+  });
+
   it("blocks custom per-worktree config and duplicate origin URLs", async () => {
     const { scan, clone, git, url } = await marketplaceFixture();
     await git(clone, "config", "extensions.worktreeConfig", "true");
@@ -287,8 +339,18 @@ describe("Codex Git marketplace Update evidence", () => {
   });
 
   it("matches the same marketplace and Plugin in native Codex and Claude records", async () => {
-    const { scanner, clone, cache, config, configText, env, json, url, git } =
-      await marketplaceFixture();
+    const {
+      scanner,
+      source,
+      clone,
+      cache,
+      config,
+      configText,
+      env,
+      json,
+      url,
+      git,
+    } = await marketplaceFixture();
     const origin = "https://github.com/example/diagram-design.git";
     await git(clone, "remote", "set-url", "origin", origin);
     await writeFile(config, configText.replace(url, origin));
@@ -347,6 +409,25 @@ describe("Codex Git marketplace Update evidence", () => {
     expect(copies[0]!.marketplace?.pluginKey).toBe(
       copies[1]!.marketplace?.pluginKey,
     );
+    await writeFile(
+      config,
+      configText
+        .replace('source_type = "git"', 'source_type = "local"')
+        .replace(JSON.stringify(url), JSON.stringify(source)),
+    );
+    await json(known, {
+      design: {
+        source: { source: "directory", path: source },
+        installLocation: marketplace,
+      },
+    });
+    const local = await readCopies();
+    expect(local.map((copy) => copy.marketplace?.pluginKey)).toEqual([
+      expect.any(String),
+      local[0]!.marketplace!.pluginKey,
+    ]);
+    expect(local.every((copy) => copy.update.kind !== "managed")).toBe(true);
+    await writeFile(config, configText.replace(url, origin));
     await register("other/diagram-design");
     const unrelated = await readCopies();
     expect(unrelated[0]!.marketplace!.id).not.toBe(
@@ -499,25 +580,50 @@ describe("Whole-repository Codex marketplace review and execution", () => {
     return { ...setup, inventory, plugin, review, executeOwner };
   }
 
-  it("blocks both copies when a supplemental managed configuration can supply unreviewed Plugins", async () => {
-    const { scanner, config, json, plugin } = await reviewedFixture();
-    await json(join(dirname(config), "cloud-config-bundle-cache.json"), {});
-    const inventory = await scanner.scan({});
-    const review = planUpdate(inventory, {
-      target: { kind: "plugin", pluginBoundaryId: plugin.id },
-      force: false,
-    });
-    expect(review.actions).toEqual([]);
-    for (const copy of inventory.plugins)
-      expect(review.blocks).toContainEqual(
-        expect.objectContaining({
-          target: { kind: "plugin", pluginBoundaryId: copy.id },
-          reason: expect.stringContaining(
-            "managed configuration can supply additional marketplace Plugins",
-          ),
-        }),
-      );
-  });
+  it.each([
+    "cloud-config-bundle-cache.json",
+    "Cloud-Config-Bundle-Cache.JSON",
+    "Managed-Config-Override.JSON",
+  ])(
+    "blocks both copies when %s can supply unreviewed Plugins",
+    async (filename) => {
+      const { scanner, config, json, plugin } = await reviewedFixture();
+      const dir = dirname(config);
+      await json(join(dir, filename), {});
+      const canonical = filename
+        .replace(/^managed-config-/i, "managed-config-")
+        .replace(/\.json$/i, ".json");
+      const recognized = await lstat(
+        join(
+          dir,
+          filename.startsWith("Cloud")
+            ? "cloud-config-bundle-cache.json"
+            : canonical,
+        ),
+      )
+        .then(() => true)
+        .catch(() => false);
+      const inventory = await scanner.scan({});
+      const review = planUpdate(inventory, {
+        target: { kind: "plugin", pluginBoundaryId: plugin.id },
+        force: false,
+      });
+      if (!recognized) {
+        expect(review.blocks).toEqual([]);
+        return;
+      }
+      expect(review.actions).toEqual([]);
+      for (const copy of inventory.plugins)
+        expect(review.blocks).toContainEqual(
+          expect.objectContaining({
+            target: { kind: "plugin", pluginBoundaryId: copy.id },
+            reason: expect.stringContaining(
+              "managed configuration can supply additional marketplace Plugins",
+            ),
+          }),
+        );
+    },
+  );
 
   it("shows each copy's Owner, current revision, and verification under its own name while disclosing the command once", async () => {
     const { inventory, plugin } = await reviewedFixture();

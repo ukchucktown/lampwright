@@ -385,6 +385,9 @@ Plugin from that marketplace. The plan lists each additional Codex Plugin and
 the scope of every affected copy before confirmation. If Inventory cannot
 establish that set, Planning blocks the selection. Execution checks the set
 again before mutation and verifies the result for each copy after the commands.
+If one Owner fails, an independent command can proceed after a fresh scan
+confirms the reviewed Plugin membership, dependency order, and authority for
+that command.
 
 The native Codex operation can replace the checkout it created for that
 marketplace. Lampwright requires evidence of ownership, the recorded revision

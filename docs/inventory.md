@@ -595,3 +595,5 @@ whole unversioned cache boundary and the stable or safely absent
 Agent Plugins, is reported as orphanable collateral but is not an effect or
 absence verification. Because v1 cannot
 perform an exact declarative TOML edit, Codex Plugin fallback is unavailable.
+
+For a native Codex marketplace upgrade, Inventory marks each Plugin resource that Codex preserves with `retainedDuringMarketplaceUpgrade: true`. Planning checks the other resources against the declared effects.

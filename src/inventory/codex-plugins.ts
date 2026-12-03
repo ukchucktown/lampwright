@@ -226,15 +226,23 @@ async function supplementalConfigIssue(
   home: string,
 ): Promise<string | null> {
   const files = await readdir(home).catch(() => null);
-  if (
-    !files ||
-    files.some(
-      (name) =>
-        name === "cloud-config-bundle-cache.json" ||
-        /^managed-config-.*\.json$/.test(name),
+  const managedReason =
+    "Codex managed configuration can supply additional marketplace Plugins";
+  if (!files) return managedReason;
+  for (const name of files) {
+    const policy = /^managed-config-(.*)\.json$/i.exec(name);
+    const canonical = policy
+      ? `managed-config-${policy[1]}.json`
+      : "cloud-config-bundle-cache.json";
+    if (
+      name === canonical ||
+      (name.toLowerCase() === canonical.toLowerCase() &&
+        (await lstat(join(home, canonical))
+          .then(() => true)
+          .catch((error: unknown) => !isMissing(error))))
     )
-  )
-    return "Codex managed configuration can supply additional marketplace Plugins";
+      return managedReason;
+  }
   for (const path of environment.codexManagedPreferences ?? []) {
     if (
       await lstat(path)
@@ -1202,6 +1210,7 @@ async function pluginResources(input: {
     {
       kind: "configuration",
       id: "codex-config-state",
+      retainedDuringMarketplaceUpgrade: true,
       location: input.config.location,
       protection: input.config.protection,
       cleanupId: null,
@@ -1345,6 +1354,7 @@ async function pluginResources(input: {
     resources.push({
       kind: "configuration",
       id: "persistent-data-retained",
+      retainedDuringMarketplaceUpgrade: true,
       location: dataLocation,
       protection: await protectionFor(dataLocation, input.commandRunner),
       cleanupId: null,

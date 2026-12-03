@@ -1027,6 +1027,7 @@ const weakIdentityHintSchema = z.strictObject({
 });
 
 const pluginResourceSchema = z.strictObject({
+  retainedDuringMarketplaceUpgrade: z.literal(true).optional(),
   kind: z.enum(["agent", "command", "hook", "configuration", "other"]),
   id: nonEmptyString,
   location: artifactLocationSchema.nullable(),

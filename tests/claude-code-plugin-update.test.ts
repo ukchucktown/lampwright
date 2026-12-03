@@ -222,6 +222,66 @@ async function readJson(path: string): Promise<Record<string, unknown>> {
 }
 
 describe("Claude Code Plugin Managed Update", () => {
+  it.each([false, true])(
+    "rechecks the selected marketplace policy after a refresh (policy changed: %s)",
+    async (changePolicy) => {
+      const fixture = await createTestEnvironment();
+      const environment = scanEnvironment(fixture);
+      const { marketplace, installed } =
+        await createManagedFixture(environment);
+      const second = "icons@acme-marketplace";
+      const secondRoot = join(dirname(dirname(installed)), "icons", "1.2.3");
+      await writeJson(join(secondRoot, ".claude-plugin", "plugin.json"), {
+        name: "icons",
+        version: "1.2.3",
+      });
+      const registry = await readJson(registryPath(environment));
+      (registry.plugins as Record<string, unknown>)[second] = [
+        { scope: "user", installPath: secondRoot, version: "1.2.3" },
+      ];
+      await writeJson(registryPath(environment), registry);
+      const manifest = join(marketplace, ".claude-plugin", "marketplace.json");
+      const document = await readJson(manifest);
+      (document.plugins as unknown[]).push({
+        name: "icons",
+        source: { source: "github", repo: "acme/icons" },
+      });
+      await writeJson(manifest, document);
+      const inventoryScanner = scanner(environment);
+      const initial = await inventoryScanner.scan({});
+      const review = planUpdate(initial, {
+        target: {
+          kind: "marketplace",
+          marketplaceId: initial.plugins[0]!.marketplace!.id,
+        },
+        force: false,
+      });
+      expect(review.actions).toHaveLength(2);
+      const run = vi.fn(async () => {
+        const path = knownMarketplacesPath(environment);
+        const known = await readJson(path);
+        const entry = known["acme-marketplace"] as Record<string, unknown>;
+        entry.lastUpdated = "2026-09-01T00:00:00.000Z";
+        if (changePolicy)
+          (entry.source as Record<string, unknown>).ref = "another-branch";
+        known.unrelated = {
+          source: { source: "github", repo: "other/project" },
+        };
+        await writeJson(path, known);
+        return { exitCode: 0, stdout: "", stderr: "" };
+      });
+      const report = await executionModule(
+        environment,
+        inventoryScanner,
+        run,
+      ).executeUpdate(review, { grants: [{ kind: "confirmation" }] });
+      expect(report.actionResults.map((result) => result.status)).toEqual([
+        "succeeded",
+        changePolicy ? "skipped" : "succeeded",
+      ]);
+    },
+  );
+
   it("plans an exact qualified user Update from corroborated marketplace evidence", async () => {
     const fixture = await createTestEnvironment();
     const environment = scanEnvironment(fixture);

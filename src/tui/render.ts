@@ -1478,7 +1478,11 @@ function updatePlanBodyLines(
         ),
         "",
       );
-    for (const action of plan.actions)
+    for (const action of plan.actions) {
+      const hasPerCopyChecks = plan.verificationChecks.some(
+        (check) =>
+          check.actionId === action.id && check.pluginMember !== undefined,
+      );
       lines.push(
         style.title(`Action ID: ${action.id}`),
         ...updateActionLines(action).flatMap((line) =>
@@ -1494,13 +1498,12 @@ function updatePlanBodyLines(
             `  Lifecycle facts: ${JSON.stringify(installation.lifecycle)}`,
           ].flatMap((line) => wrapPlanLine(line, width).map(style.muted)),
         ),
-        ...(action.selectedPlugin === null
-          ? []
-          : [
-              `• Selected Plugin boundary: ${JSON.stringify(action.selectedPlugin)}`,
-            ].flatMap((line) => wrapPlanLine(line, width).map(style.muted))),
+        ...(hasPerCopyChecks ? [] : updateEvidenceLines(action)).flatMap(
+          (line) => wrapPlanLine(line, width).map(style.muted),
+        ),
         "",
       );
+    }
     for (const check of plan.verificationChecks)
       lines.push(
         style.title(`Check ID: ${check.id}`),
@@ -1518,6 +1521,9 @@ function updatePlanBodyLines(
           ...describeUpdateAvailabilityExpectation(
             check.availabilityExpectation,
           ),
+          ...(check.pluginMember
+            ? updateEvidenceLines(check.pluginMember)
+            : []),
         ].flatMap((line) => wrapPlanLine(line, width).map(style.muted)),
         "",
       );
@@ -1911,7 +1917,6 @@ function updateActionLines(action: UpdateAction): readonly string[] {
     ...operation.currentRevision.map(
       (revision) => `  - ${describeUpdateRevision(revision)}`,
     ),
-    `• Owner record digest: ${operation.ownerRecordDigest.algorithm}:${operation.ownerRecordDigest.digest}`,
     "• Affected lifecycle boundary:",
     ...operation.effects.map(
       (effect) =>
@@ -1923,6 +1928,18 @@ function updateActionLines(action: UpdateAction): readonly string[] {
     `• Local changes: ${operation.localChanges.kind}${operation.localChanges.kind === "unavailable" ? ` — ${operation.localChanges.reason}` : ` at ${operation.localChanges.path}`}`,
     "• Required approvals:",
     ...action.approvals.map((approval) => `  - ${describeApproval(approval)}`),
+  ];
+}
+
+function updateEvidenceLines({
+  operation,
+  selectedPlugin,
+}: Pick<UpdateAction, "operation" | "selectedPlugin">): readonly string[] {
+  return [
+    ...(selectedPlugin
+      ? [`• Selected Plugin boundary: ${JSON.stringify(selectedPlugin)}`]
+      : []),
+    `• Owner record digest: ${operation.ownerRecordDigest.algorithm}:${operation.ownerRecordDigest.digest}`,
     "• Approved verification evidence:",
     ...operation.verifications.map(
       (verification) => `  - ${describeUpdateVerification(verification)}`,

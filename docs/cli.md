@@ -62,9 +62,17 @@ or `add-agent-report`. The plan gives its action as `link`, `unchanged`, or
 `failed`, or `unresolved`. If a write succeeds but verification fails,
 `unresolved` tells the caller to inspect the destination.
 
-`update` accepts exactly one `installation:<id>`, `logical-skill:<id>`,
-`group:<group-id>`, or `plugin:<plugin-boundary-id>` selector. A Plugin selector
-names the complete Plugin boundary. Update does not accept `source:<source-id>`,
+`update` accepts one explicit selector. Use `installation:<id>`,
+`logical-skill:<id>`, or `group:<group-id>` to select Skills. The following selectors
+identify installed Plugins.
+
+- `plugin:<plugin-boundary-id>` selects one installed Plugin boundary.
+- `marketplace-plugin:<plugin-boundary-id>` selects the matching copies of
+  that Plugin across agents. Use the boundary ID of any copy in the row.
+- `marketplace:<id>` selects all installed Plugins from that marketplace.
+
+If a Codex marketplace upgrade can change other Plugins, the review lists
+each affected copy. Update does not accept `source:<source-id>`,
 `disabled-entry:<id>`, multiple selectors, or a name inferred from metadata.
 
 ```console
@@ -72,6 +80,8 @@ lampwright update installation:<installation-id> --dry-run --json
 lampwright update logical-skill:<logical-skill-id> --yes
 lampwright update group:<group-id> --yes
 lampwright update plugin:<plugin-boundary-id> --yes
+lampwright update marketplace-plugin:<plugin-boundary-id> --dry-run
+lampwright update marketplace:<id> --dry-run
 ```
 
 Update asks the current Owner to update the selected installed boundary. It

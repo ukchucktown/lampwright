@@ -1,3 +1,4 @@
+import { CODEX_PLUGIN_ADAPTER_ID } from "../adapter/built-ins.js";
 import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 
@@ -28,6 +29,7 @@ import {
   approvedCheckout,
   effectGitBlock,
   isMarketplaceUpgrade,
+  installedCopyIds,
   marketplaceMembers,
 } from "../update/marketplace.js";
 import { parseUpdateIntent, parseUpdatePlan } from "../update/validation.js";
@@ -58,7 +60,8 @@ export function planUpdate(
     intent.target.kind === "marketplace" ||
     intent.target.kind === "marketplace-plugin" ||
     members.some(
-      (plugin) => plugin.marketplace && plugin.adapterId === "codex.plugins",
+      (plugin) =>
+        plugin.marketplace && plugin.adapterId === CODEX_PLUGIN_ADAPTER_ID,
     )
   )
     return planMarketplace(inventory, intent, members);
@@ -167,7 +170,7 @@ function planMarketplace(
   for (const plugin of members) {
     const target = { kind: "plugin" as const, pluginBoundaryId: plugin.id };
     const siblings =
-      plugin.adapterId === "codex.plugins" && plugin.marketplace
+      plugin.adapterId === CODEX_PLUGIN_ADAPTER_ID && plugin.marketplace
         ? members.filter(
             (member) =>
               member.adapterId === plugin.adapterId &&
@@ -268,16 +271,7 @@ function planMarketplace(
       pluginMember: {
         agents: plugin.exposedTo,
         ...(member.ownerScope ? { ownerScope: member.ownerScope } : {}),
-        installedCopyIds: inventory.plugins
-          .filter(
-            (p) =>
-              p.id === plugin.id ||
-              (member.pluginKey !== null &&
-                p.marketplace?.id === member.id &&
-                p.marketplace.pluginKey === member.pluginKey),
-          )
-          .map((p) => p.id)
-          .sort(compare),
+        installedCopyIds: installedCopyIds(inventory, plugin),
         marketplaceId: member.id,
         pluginKey: member.pluginKey,
         selectedPlugin: action.selectedPlugin!,
@@ -571,9 +565,7 @@ function resourcesForUpdate(plugin: PluginBoundary | null) {
   )
     return plugin.resources;
   return plugin.resources.filter(
-    (resource) =>
-      resource.id !== "codex-config-state" &&
-      resource.id !== "persistent-data-retained",
+    (resource) => !resource.retainedDuringMarketplaceUpgrade,
   );
 }
 
@@ -728,7 +720,7 @@ function installationBoundaryFacts(
   };
 }
 
-function lifecycleFacts(
+export function lifecycleFacts(
   operation: import("../model/types.js").ManagedUpdateEvidence,
 ): UpdateLifecycleFacts {
   return {
@@ -861,7 +853,7 @@ function availabilityExpectation(
   };
 }
 
-function addDependencyOrdering(
+export function addDependencyOrdering(
   actions: readonly UpdateAction[],
   inventory: Inventory,
 ): UpdateAction[] {

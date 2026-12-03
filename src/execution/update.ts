@@ -7,6 +7,7 @@ import type {
   ExecutionApprovals,
   Inventory,
   ManagedUpdateEvidence,
+  PluginBoundary,
 } from "../model/types.js";
 import { parseExecutionApprovals } from "../model/validation.js";
 import type {
@@ -19,7 +20,12 @@ import type {
   UpdateVerificationCheck,
   UpdateVerificationResult,
 } from "../update/types.js";
-import { effectGitBlock, marketplaceMembers } from "../update/marketplace.js";
+import { addDependencyOrdering, lifecycleFacts } from "../planning/update.js";
+import {
+  effectGitBlock,
+  installedCopyIds,
+  marketplaceMembers,
+} from "../update/marketplace.js";
 import { parseUpdatePlan, parseUpdateReport } from "../update/validation.js";
 import {
   prepareEphemeralExecutionState,
@@ -56,6 +62,7 @@ export async function executeUpdatePlan(
     plan,
     approvals,
     options,
+    freshInventory,
     attempted,
   );
   if (attempted.size === 0)
@@ -152,6 +159,7 @@ async function executeActions(
   plan: UpdatePlan,
   approvals: ExecutionApprovals,
   options: ExecutionModuleOptions,
+  baseline: Inventory,
   attempted: Set<string>,
 ): Promise<UpdateActionResult[]> {
   const results = new Map<string, UpdateActionResult>();
@@ -182,8 +190,16 @@ async function executeActions(
           const startedAt = timestamp(options.now());
           try {
             const current = await scan(options, "freshness");
-            const fresh = options.replanUpdate!(current, plan.intent);
-            if (!remainingPluginEvidenceMatches(plan, fresh, results))
+            if (
+              !remainingPluginEvidenceMatches(
+                plan,
+                action,
+                baseline,
+                current,
+                results,
+                options.replanUpdate!,
+              )
+            )
               throw new Error(
                 "the reviewed Plugin membership or operation evidence changed",
               );
@@ -208,61 +224,124 @@ async function executeActions(
   return plan.actions.map((action) => results.get(action.id)!);
 }
 
-/** A completed command may change versions and owned resources, but not membership,
- * settings, availability, or source policy. Pending commands retain every reviewed fact. */
+/** Reprove the installed set and dependency graph before reviewing the next Owner
+ * command. An attempted command can lose its own Update authority after a failure. */
 function remainingPluginEvidenceMatches(
   approved: UpdatePlan,
-  fresh: UpdatePlan,
+  next: UpdateAction,
+  baseline: Inventory,
+  current: Inventory,
   results: ReadonlyMap<string, UpdateActionResult>,
+  replan: NonNullable<ExecutionModuleOptions["replanUpdate"]>,
 ): boolean {
-  if (
-    fresh.blocks.length ||
-    approved.verificationChecks.length !== fresh.verificationChecks.length
-  )
-    return false;
-  const freshByPlugin = new Map(
-    fresh.verificationChecks.map((check) => [check.pluginBoundaryId, check]),
-  );
-  for (const check of approved.verificationChecks) {
-    const current = freshByPlugin.get(check.pluginBoundaryId);
-    if (!current?.pluginMember || !check.pluginMember) return false;
-    const completed = results.get(check.actionId)?.status === "succeeded";
-    const evidence = (value: UpdateVerificationCheck) => {
-      const member = value.pluginMember!;
-      if (completed)
-        return {
-          plugin: member.selectedPlugin.id,
-          agents: member.agents,
-          installedCopyIds: member.installedCopyIds,
-          marketplaceId: member.marketplaceId,
-          pluginKey: member.pluginKey,
-          status: value.availabilityExpectation.pluginStatus,
-          settings: member.selectedPlugin.settingsRecords,
-          policy: member.selectedPlugin.policy,
-          lifecycle: member.selectedPlugin.lifecycle,
-        };
-      return { member, availability: value.availabilityExpectation };
-    };
+  const checks = approved.verificationChecks;
+  const members = marketplaceMembers(current, approved.intent.target);
+  if (members.length !== checks.length) return false;
+  const currentMembers = new Map(members.map((plugin) => [plugin.id, plugin]));
+  const copiesByAction = new Map<string, PluginBoundary[]>();
+  for (const check of checks) {
+    const member = check.pluginMember!;
+    const plugin = currentMembers.get(member.selectedPlugin.id);
+    const prior = baseline.plugins.find(
+      (item) => item.id === member.selectedPlugin.id,
+    );
     if (
-      stringifyModel(evidence(check), 0) !==
-      stringifyModel(evidence(current), 0)
+      !plugin ||
+      !prior ||
+      !equalFacts(installedCopyIds(current, plugin), member.installedCopyIds) ||
+      !equalFacts(stablePluginFacts(plugin), stablePluginFacts(prior))
     )
       return false;
-    if (!completed) {
-      const previouslySelected = approved.actions.find(
-        (action) => action.id === check.actionId,
-      )!.selectedInstallations;
-      const currentlySelected = fresh.actions.find(
-        (action) => action.id === current.actionId,
-      )!.selectedInstallations;
+    const result = results.get(check.actionId);
+    if (plugin.update.kind === "managed") {
       if (
-        stringifyModel(previouslySelected, 0) !==
-        stringifyModel(currentlySelected, 0)
+        !equalFacts(
+          lifecycleFacts(plugin.update.operation),
+          member.selectedPlugin.lifecycle,
+        )
       )
         return false;
-    }
+    } else if (!result || result.status === "succeeded") return false;
+    const copies = copiesByAction.get(check.actionId) ?? [];
+    copies.push(plugin);
+    copiesByAction.set(check.actionId, copies);
   }
-  return true;
+  const graph = addDependencyOrdering(
+    approved.actions.map((action) => ({
+      ...action,
+      affectedInstallationIds: copiesByAction
+        .get(action.id)!
+        .flatMap((copy) => copy.installationIds),
+    })),
+    current,
+  );
+  if (
+    graph.some(
+      (action) =>
+        !equalFacts(
+          action.dependsOn,
+          approved.actions.find((prior) => prior.id === action.id)!.dependsOn,
+        ),
+    )
+  )
+    return false;
+
+  // A single-Plugin replan still includes every copy a native Codex command can
+  // refresh, and it checks authority against all boundaries in the live Inventory.
+  const pluginBoundaryId = copiesByAction.get(next.id)![0]!.id;
+  const fresh = replan(current, {
+    target: { kind: "plugin", pluginBoundaryId },
+    force: approved.intent.force,
+  });
+  const action = fresh.actions[0];
+  if (fresh.blocks.length || fresh.actions.length !== 1 || !action)
+    return false;
+  const commandFacts = (value: UpdateAction) => ({
+    operation: value.operation,
+    selectedInstallations: value.selectedInstallations,
+    selectedPlugin: value.selectedPlugin,
+    availabilityExpectation: value.availabilityExpectation,
+    affectedInstallationIds: value.affectedInstallationIds,
+    approvals: value.approvals,
+  });
+  if (!equalFacts(commandFacts(next), commandFacts(action))) return false;
+  const reviewed = checks.filter((check) => check.actionId === next.id);
+  return (
+    reviewed.length === fresh.verificationChecks.length &&
+    reviewed.every((check) => {
+      const live = fresh.verificationChecks.find(
+        (item) => item.pluginBoundaryId === check.pluginBoundaryId,
+      );
+      return (
+        !!live &&
+        equalFacts(
+          live.availabilityExpectation,
+          check.availabilityExpectation,
+        ) &&
+        (!live.pluginMember ||
+          equalFacts(live.pluginMember, check.pluginMember))
+      );
+    })
+  );
+}
+
+function stablePluginFacts(plugin: PluginBoundary) {
+  return {
+    id: plugin.id,
+    pluginId: plugin.pluginId,
+    marketplace: plugin.marketplace,
+    agents: plugin.exposedTo,
+    ownership: plugin.ownership,
+    adapterId: plugin.adapterId,
+    runtimeDefault: plugin.runtimeDefault,
+    status: plugin.availability.status,
+    settings: plugin.settingsRecords ?? [],
+    policy: plugin.updatePolicy ?? null,
+  };
+}
+
+function equalFacts(left: unknown, right: unknown): boolean {
+  return stringifyModel(left, 0) === stringifyModel(right, 0);
 }
 
 async function executeAction(
@@ -567,16 +646,7 @@ async function verify(
               check.id,
               "the installed Plugin, marketplace source, or agents changed",
             );
-          const copies = inventory.plugins
-            .filter(
-              (plugin) =>
-                plugin.id === current.id ||
-                (member.pluginKey !== null &&
-                  plugin.marketplace?.id === member.marketplaceId &&
-                  plugin.marketplace.pluginKey === member.pluginKey),
-            )
-            .map((plugin) => plugin.id)
-            .sort();
+          const copies = installedCopyIds(inventory, current);
           if (
             stringifyModel(copies, 0) !==
             stringifyModel(member.installedCopyIds, 0)
@@ -933,15 +1003,7 @@ function sameInstallationBoundary(
 ): boolean {
   const lifecycle =
     installation.update.kind === "managed"
-      ? {
-          adapterId: installation.update.operation.adapterId,
-          operationId: installation.update.operation.operationId,
-          source: installation.update.operation.source,
-          ref: installation.update.operation.ref,
-          scope: installation.update.operation.scope,
-          owner: installation.update.operation.owner,
-          externalId: installation.update.operation.externalId,
-        }
+      ? lifecycleFacts(installation.update.operation)
       : null;
   return (
     stringifyModel(selected.location, 0) ===

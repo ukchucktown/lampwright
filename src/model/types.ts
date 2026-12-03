@@ -746,6 +746,7 @@ export type PluginResourceKind =
   "agent" | "command" | "hook" | "configuration" | "other";
 
 export interface PluginResource {
+  readonly retainedDuringMarketplaceUpgrade?: true;
   readonly kind: PluginResourceKind;
   readonly id: string;
   readonly location: ArtifactLocation | null;
