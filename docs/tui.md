@@ -370,11 +370,14 @@ result and offers Esc to return.
 
 Press Enter to review the checked agents. If none are checked, Enter reviews
 the highlighted agent. The review uses the full-screen layout of the removal,
-Update, and Disable reviews. It shows the Skill, the Scope, the source, each
-distinct destination, and every agent that shares it. Press `y` to confirm all
-destinations. Esc returns to the picker with the search and the checked agents,
-and Esc in the picker closes it without a write. A blocked review accepts only
-Esc.
+Update, and Disable reviews. Its title names the Skill. The review shows the Scope,
+the source, each distinct destination, and every agent that shares it.
+
+Press `y` to confirm all destinations. If the plan has a block, the review
+shows the reason and ignores confirmation. Use the Up and Down arrows or
+Page Up and Page Down to scroll. Esc or `n` returns to the picker with the
+search and checked agents. Press `q` in the review to quit. Esc in the picker
+closes it without a write.
 
 Lampwright checks the complete selection before it creates any link. After
 confirmation, a full-screen progress view stays until verification finishes.

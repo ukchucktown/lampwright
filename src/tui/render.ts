@@ -172,7 +172,7 @@ export function renderTui(
   if (state.screen === "search") return renderSearch(state, theme);
   if (state.screen === "add-agent-installation")
     return renderAddAgentInstallation(state, theme);
-  if (state.screen === "add-agent") return renderAgentModal(state, theme);
+  if (state.screen === "add-agent") return renderAddAgent(state, theme);
   if (state.screen === "theme") return renderThemePicker(state, theme);
   if (state.screen === "help") return renderHelp(state, theme);
   if (state.screen === "plan") return renderPlan(state, style);
@@ -448,13 +448,14 @@ function agentReviewBodyLines(
   const width = Math.max(1, state.browse.model.viewport.columns - 1);
   const wrap = (text: string, paint: (text: string) => string) =>
     wrapPlanLine(text, width).map(paint);
-  const plain = (text: string) => text;
+  const stageTitle =
+    state.stage === "result" ? "Add agent results" : "Add agents review";
   const lines: string[] = [
-    style.title(
-      `Lampwright - ${state.stage === "result" ? "Add agent results" : "Add agents review"}`,
+    ...wrap(
+      `Lampwright - ${stageTitle} · ${state.installation.skill.name}`,
+      style.title,
     ),
     "",
-    ...wrap(state.installation.skill.name, style.active),
   ];
   if (state.stage === "result") {
     const { report } = state;
@@ -543,7 +544,14 @@ function agentReviewFooterLines(
       ]),
     ];
   if (state.plan.block)
-    return [style.error("Blocked — Esc returns to agent selection.")];
+    return [
+      choose([
+        [
+          ["Esc", " back"],
+          ["q", " quit"],
+        ],
+      ]),
+    ];
   return [
     choose([
       [
@@ -577,19 +585,21 @@ export function agentReviewScrollMetrics(state: TuiAgentReviewState): {
   );
 }
 
-function renderAgentModal(state: TuiAddAgentState, theme: TuiTheme): string {
+function renderAddAgent(state: TuiAddAgentState, theme: TuiTheme): string {
   const style = createPaint(theme);
   if (state.stage === "selection") return renderAgentSearch(state, style);
   if (state.stage === "execution") {
     const viewport = state.browse.model.viewport;
     const width = Math.max(1, viewport.columns - 1);
     return `${[
-      style.title("Lampwright - Adding agents"),
-      "",
       ...wrapPlanLine(
-        `Applying and verifying agent links for ${state.installation.skill.name}…`,
+        `Lampwright - Adding agents · ${state.installation.skill.name}`,
         width,
-      ).map(style.info),
+      ).map(style.title),
+      "",
+      ...wrapPlanLine("Applying and verifying agent links…", width).map(
+        style.info,
+      ),
       ...wrapPlanLine(
         "The final Inventory scan and verification must finish before results appear.",
         width,

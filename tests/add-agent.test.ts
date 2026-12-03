@@ -170,6 +170,9 @@ describe("Add agent", () => {
         stage: "review",
         plan: { selectedAgents: ["antigravity-cli", "claude-code"] },
       });
+      expect(
+        renderTui(controller.state, plainTuiTheme).split("\n")[0]?.trimEnd(),
+      ).toBe(`Lampwright - Add agents review · ${f.installation.skill.name}`);
       await controller.dispatch({ kind: "cancel" });
       expect(controller.state).toEqual(selection);
       expect(controller.state).not.toHaveProperty("plan");
@@ -180,12 +183,18 @@ describe("Add agent", () => {
         plan: { selectedAgents: ["antigravity-cli", "claude-code"] },
       });
       await controller.dispatch({ kind: "confirm" });
+      expect(
+        renderTui(controller.state, plainTuiTheme).split("\n")[0]?.trimEnd(),
+      ).toBe(`Lampwright - Adding agents · ${f.installation.skill.name}`);
       await Promise.all([
         controller.waitForAddAgentExecution(),
         controller.waitForAddAgentExecution(),
       ]);
       expect(executeBatch).toHaveBeenCalledTimes(1);
       expect(controller.state).toMatchObject({ stage: "result", report });
+      expect(
+        renderTui(controller.state, plainTuiTheme).split("\n")[0]?.trimEnd(),
+      ).toBe(`Lampwright - Add agent results · ${f.installation.skill.name}`);
       expect(controller.state).not.toHaveProperty("plan");
       expect(renderTui(controller.state, plainTuiTheme)).toContain(
         "Fixture result",
@@ -843,6 +852,18 @@ describe("Add agent", () => {
       stage: "review",
       plan: { destinations: [{ action: "blocked" }] },
     });
+    expect(renderTui(controller.state, plainTuiTheme)).toContain("Blocked:");
+    await controller.dispatch({
+      kind: "viewport",
+      viewport: { rows: 8, columns: 20 },
+    });
+    const footer = renderTui(controller.state, plainTuiTheme)
+      .trimEnd()
+      .split("\n")
+      .at(-1);
+    expect(footer).toBe("Esc back · q quit");
+    await controller.dispatch({ kind: "confirm" });
+    expect(controller.state).toMatchObject({ stage: "review" });
     expect(await readFile(join(occupied, "private.txt"), "utf8")).toBe(
       "from another installation",
     );
@@ -979,7 +1000,13 @@ describe("Add agent", () => {
       });
       const frame = () =>
         renderTui(controller.state, plainTuiTheme).trimEnd().split("\n");
-      expect(frame()[0]).toMatch(/^Lampwright - Add a/u);
+      expect(
+        frame()
+          .map((line) => line.trimEnd())
+          .join(" "),
+      ).toContain(
+        `Lampwright - Add agents review · ${f.installation.skill.name}`,
+      );
       expect(frame().join("\n")).not.toContain("┌");
       expect(frame().at(-1)).toContain("y confirm · Esc back");
       await controller.dispatch({ kind: "page", delta: 1 });
@@ -994,7 +1021,13 @@ describe("Add agent", () => {
       await controller.dispatch({ kind: "select" });
       await controller.dispatch({ kind: "confirm" });
       await controller.waitForAddAgentExecution();
-      expect(frame()[0]).toMatch(/^Lampwright - Add a/u);
+      expect(
+        frame()
+          .map((line) => line.trimEnd())
+          .join(" "),
+      ).toContain(
+        `Lampwright - Add agent results · ${f.installation.skill.name}`,
+      );
       expect(frame().join("\n")).not.toContain("┌");
       expect(frame().at(-1)).toMatch(/^Esc (refreshes )?Inventory/u);
       await controller.dispatch({ kind: "page", delta: 100 });
