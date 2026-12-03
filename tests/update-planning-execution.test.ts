@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createExecutionModule,
+  createBrowseModel,
+  createTuiSections,
+  plainTuiTheme,
+  renderTui,
   parseUpdatePlan,
   parseUpdateReport,
   planUpdate,
@@ -30,6 +34,7 @@ const protection = {
 function operation(
   version: number,
   installationName = "example-skill",
+  recordPointer = "/skills/fixture/version",
 ): ManagedUpdateEvidence {
   return {
     adapterId: "fixture-adapter",
@@ -58,7 +63,7 @@ function operation(
         kind: "owner-value",
         path: "/fixtures/manager.json",
         format: "json",
-        recordPointer: "/skills/fixture/version",
+        recordPointer,
         value: version,
       },
     ],
@@ -85,7 +90,7 @@ function operation(
         kind: "revision-manifest-value",
         path: "/fixtures/manager.json",
         format: "json",
-        recordPointer: "/skills/fixture/version",
+        recordPointer,
         value: version,
       },
     ],
@@ -1033,5 +1038,474 @@ describe("managed Update execution", () => {
       status: "partially-updated",
       reason: "only some Update actions were verified",
     });
+  });
+});
+
+describe("installed marketplace Plugin Update", () => {
+  const market = "design-source";
+  const target = { kind: "marketplace" as const, marketplaceId: market };
+  function copy(
+    agent: "codex" | "claude",
+    name: string,
+    version = 1,
+    source = market,
+    workspace?: { ownerScope: "project" | "local"; path: string },
+  ) {
+    const id = [
+      agent,
+      name,
+      source,
+      ...(workspace ? [workspace.ownerScope] : []),
+    ].join("-");
+    const scope = workspace
+      ? { kind: "workspace" as const, workspacePath: workspace.path }
+      : { kind: "user" as const };
+    const ownerScope = workspace?.ownerScope ?? "user";
+    const pluginId = `${name}@design`;
+    const adapterId =
+      agent === "codex" ? "codex.plugins" : "claude-code.plugins";
+    const owner = {
+      kind: "plugin" as const,
+      pluginId,
+      independentlySelectable: false,
+      confidence: "declared" as const,
+    };
+    return buildPluginBoundary({
+      id,
+      pluginId,
+      version: String(version),
+      adapterId,
+      exposedTo: [agent],
+      removal: { ...buildPluginBoundary().removal, managed: null },
+      ownership: owner,
+      marketplace: {
+        id: source,
+        name: "design",
+        pluginKey: name,
+        scope,
+        ownerScope,
+      },
+      update: {
+        kind: "managed",
+        operation: {
+          ...operation(version, id, `/plugins/${id}/version`),
+          adapterId,
+          owner,
+          operationId:
+            agent === "codex"
+              ? "upgrade-marketplace"
+              : `update-${ownerScope}-plugin`,
+          externalId: agent === "codex" ? "design" : pluginId,
+          scope,
+          invocation: {
+            kind: "direct",
+            workingDirectory: {
+              kind: "exact",
+              path: workspace?.path ?? "/fixtures",
+            },
+            command: {
+              executable: agent,
+              arguments:
+                agent === "codex"
+                  ? ["plugin", "marketplace", "upgrade", "design"]
+                  : [
+                      "plugin",
+                      "update",
+                      pluginId,
+                      "--scope",
+                      ownerScope,
+                      "--yes",
+                    ],
+            },
+          },
+        },
+      },
+    });
+  }
+
+  const codex = copy("codex", "diagram-design");
+  const icons = copy("codex", "icons");
+  const claude = copy("claude", "diagram-design");
+  const claudeIcons = copy("claude", "icons");
+  const unrelated = copy("claude", "diagram-design", 1, "another-source");
+  const before = buildInventory({
+    installations: [],
+    plugins: [codex, icons, claude, claudeIcons, unrelated],
+  });
+
+  it("includes Codex siblings in individual reviews and excludes matching names from unrelated sources", () => {
+    const single = planUpdate(before, {
+      force: false,
+      target: { kind: "marketplace-plugin", pluginBoundaryId: claude.id },
+    });
+    expect(single.blocks).toEqual([]);
+    expect(single.actions).toHaveLength(2);
+    expect(
+      single.verificationChecks.map((check) => check.pluginBoundaryId).sort(),
+    ).toEqual([codex.id, icons.id, claude.id].sort());
+    const legacy = planUpdate(before, {
+      force: false,
+      target: { kind: "plugin", pluginBoundaryId: codex.id },
+    });
+    expect(legacy.actions).toHaveLength(1);
+    expect(
+      legacy.verificationChecks.map((check) => check.pluginBoundaryId).sort(),
+    ).toEqual([codex.id, icons.id].sort());
+    const full = planUpdate(before, { force: false, target });
+    expect(full.actions).toHaveLength(3);
+    expect(full.verificationChecks).toHaveLength(4);
+  });
+
+  it("renders the Codex sibling and each Claude workspace scope in the review and per-copy report", async () => {
+    const project = copy("claude", "diagram-design", 1, market, {
+      ownerScope: "project",
+      path: "/fixtures/shared",
+    });
+    const local = copy("claude", "diagram-design", 1, market, {
+      ownerScope: "local",
+      path: "/fixtures/private",
+    });
+    const inventory = buildInventory({
+      installations: [],
+      plugins: [codex, icons, project, local],
+    });
+    const review = planUpdate(inventory, {
+      target: { kind: "marketplace-plugin", pluginBoundaryId: project.id },
+      force: false,
+    });
+    const sharedState = {
+      browse: {
+        inventory,
+        model: createBrowseModel(createTuiSections(inventory), {
+          rows: 500,
+          columns: 140,
+        }),
+        view: "inventory" as const,
+        disabledEntries: [],
+      },
+      label: "diagram-design",
+      technicalDetails: false,
+      scrollOffset: 0,
+    };
+    const reviewText = renderTui(
+      { ...sharedState, screen: "update-plan", plan: review },
+      plainTuiTheme,
+    );
+    const labels = [
+      "diagram-design@design · codex · user",
+      "icons@design · codex · user",
+      "diagram-design@design · claude · project /fixtures/shared",
+      "diagram-design@design · claude · local /fixtures/private",
+    ];
+    for (const label of labels) expect(reviewText).toContain(label);
+    const details = renderTui(
+      {
+        ...sharedState,
+        screen: "update-plan",
+        plan: review,
+        technicalDetails: true,
+      },
+      plainTuiTheme,
+    );
+    for (const check of review.verificationChecks) {
+      const member = check.pluginMember!;
+      const checkDetails = details
+        .split(`Check ID: ${check.id}`)[1]
+        ?.split("Check ID:")[0];
+      expect(checkDetails).toContain(`"id":"${member.selectedPlugin.id}"`);
+      expect(checkDetails).toContain(
+        `Owner record digest: sha256:${member.operation.ownerRecordDigest.digest}`,
+      );
+      expect(checkDetails).toContain(
+        `revision manifest value: json 1 at /fixtures/manager.json /plugins/${member.selectedPlugin.id}/version`,
+      );
+    }
+    expect(reviewText.match(/codex plugin marketplace upgrade/g)).toHaveLength(
+      1,
+    );
+    expect(reviewText).toContain("--scope project --yes from /fixtures/shared");
+    expect(reviewText).toContain("--scope local --yes from /fixtures/private");
+    const execution = options(inventory, inventory, review, {
+      run: async (request) => ({
+        exitCode: request.command.arguments.includes("local") ? 1 : 0,
+        stdout: "",
+        stderr: "",
+      }),
+    });
+    const report = await createExecutionModule(execution).executeUpdate(
+      review,
+      { grants: [{ kind: "confirmation" }] },
+    );
+    const reportText = renderTui(
+      { ...sharedState, screen: "update-report", report },
+      plainTuiTheme,
+    );
+    for (const label of labels)
+      expect(reportText).toContain(
+        `${label}: ${label.includes(" · local ") ? "failed" : "unchanged"}`,
+      );
+  });
+
+  it("blocks the whole review when a Codex sibling cannot be verified", () => {
+    const missing = buildInventory({
+      plugins: [
+        codex,
+        {
+          ...icons,
+          update: {
+            kind: "unresolved",
+            reason: "missing marketplace manifest entry",
+          },
+        },
+      ],
+    });
+    const plan = planUpdate(missing, {
+      force: false,
+      target: { kind: "plugin", pluginBoundaryId: codex.id },
+    });
+    expect(plan.actions).toEqual([]);
+    expect(plan.blocks.map((block) => block.reason).join(" ")).toContain(
+      "icons@design (codex): missing marketplace manifest entry",
+    );
+  });
+
+  it("rejects a stale reviewed set before an Owner command runs", async () => {
+    const planned = planUpdate(before, { target, force: false });
+    const fresh = buildInventory({
+      ...before,
+      plugins: [...before.plugins, copy("codex", "new")],
+    });
+    const execution = options(fresh, fresh, planned);
+    const report = await createExecutionModule(execution).executeUpdate(
+      planned,
+      { grants: [{ kind: "confirmation" }] },
+    );
+    expect(report.status).toBe("blocked");
+    expect(execution.processRunner.run).not.toHaveBeenCalled();
+  });
+
+  it("skips the next Owner command when the installed set changes between commands", async () => {
+    const planned = planUpdate(before, { target, force: false });
+    let current = before;
+    const runner: ExecutionModuleOptions["processRunner"] = {
+      run: vi.fn(async () => {
+        current = buildInventory({
+          ...before,
+          plugins: [...before.plugins, copy("codex", "unexpected")],
+        });
+        return { exitCode: 0, stdout: "", stderr: "" };
+      }),
+    };
+    const execution = {
+      ...options(before, before, planned, runner),
+      scan: async () => current,
+    };
+    const report = await createExecutionModule(execution).executeUpdate(
+      planned,
+      { grants: [{ kind: "confirmation" }] },
+    );
+    expect(runner.run).toHaveBeenCalledOnce();
+    expect(
+      report.actionResults.filter((action) => action.status === "skipped"),
+    ).toHaveLength(planned.actions.length - 1);
+    expect(
+      report.pluginResults?.some((result) => result.status === "unresolved"),
+    ).toBe(true);
+  });
+
+  it("blocks a later marketplace command when the selected Plugins acquire a new Hard Dependency", async () => {
+    const plugins = [claude, claudeIcons];
+    const children = plugins.map((plugin) =>
+      buildInstallation({
+        id: plugin.id,
+        classification: "managed-plugin-resource",
+        ownership: plugin.ownership,
+        exposedTo: plugin.exposedTo,
+        plugin: { id: plugin.pluginId, version: plugin.version },
+        adapterId: plugin.adapterId,
+        pluginBoundaryId: plugin.id,
+        location: {
+          path: "/fixtures/skills/" + plugin.id,
+          canonicalPath: "/fixtures/skills/" + plugin.id,
+          artifactType: { kind: "directory" },
+        },
+      }),
+    );
+    const prior = buildInventory({
+      installations: children,
+      plugins: plugins.map((plugin, i) => ({
+        ...plugin,
+        installationIds: [children[i]!.id],
+      })),
+    });
+    const review = planUpdate(prior, { target, force: false });
+    expect(review.actions).toHaveLength(2);
+    let current = prior;
+    const run = vi.fn(async () => {
+      current = buildInventory({
+        ...prior,
+        dependencies: [
+          {
+            kind: "hard",
+            dependentInstallationId: children[0]!.id,
+            target: { kind: "plugin", pluginBoundaryId: claudeIcons.id },
+            source: { kind: "manifest", path: "/fixtures/manifest.json" },
+            reason: "new dependency",
+          },
+        ],
+      });
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    const report = await createExecutionModule({
+      ...options(prior, prior, review, { run }),
+      scan: async () => current,
+    }).executeUpdate(review, { grants: [{ kind: "confirmation" }] });
+    expect(report.actionResults.map((result) => result.status)).toEqual([
+      "succeeded",
+      "skipped",
+    ]);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("runs the independent Claude command after a failed Codex upgrade leaves a blocked checkout", async () => {
+    const prior = buildInventory({
+      id: "dirty-codex",
+      installations: [],
+      plugins: [codex, icons, claudeIcons],
+    });
+    const planned = planUpdate(prior, { target, force: false });
+    let current = prior;
+    const run = vi.fn(
+      async (request: import("../src/index.js").ExecutionProcessRequest) => {
+        if (request.command.executable === "codex") {
+          current = buildInventory({
+            ...prior,
+            plugins: prior.plugins.map((plugin) =>
+              plugin.adapterId === "codex.plugins"
+                ? {
+                    ...plugin,
+                    update: { kind: "unresolved", reason: "dirty checkout" },
+                  }
+                : plugin,
+            ),
+          });
+          return { exitCode: 1, stderr: "dirty checkout", stdout: "" };
+        }
+        current = buildInventory({
+          ...current,
+          plugins: current.plugins.map((plugin) =>
+            plugin.id === claudeIcons.id ? copy("claude", "icons", 2) : plugin,
+          ),
+        });
+        return { exitCode: 0, stderr: "", stdout: "" };
+      },
+    );
+    const execution = {
+      ...options(prior, prior, planned, { run }),
+      scan: async () => current,
+    };
+    const report = await createExecutionModule(execution).executeUpdate(
+      planned,
+      { grants: [{ kind: "confirmation" }] },
+    );
+    expect(
+      run.mock.calls.map(([request]) => request.command.executable),
+    ).toEqual(["codex", "claude"]);
+    expect(report.status).toBe("partial");
+    expect(report.pluginResults).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          pluginBoundaryId: icons.id,
+          status: "failed",
+        }),
+        expect.objectContaining({
+          pluginBoundaryId: claudeIcons.id,
+          status: "updated",
+        }),
+      ]),
+    );
+  });
+
+  it("detects a changed disabled state in a sibling of an otherwise successful Codex command", async () => {
+    const prior = buildInventory({
+      installations: [],
+      plugins: [
+        codex,
+        {
+          ...icons,
+          availability: { ...icons.availability, status: "disabled" },
+        },
+      ],
+    });
+    const after = buildInventory({
+      installations: [],
+      plugins: [copy("codex", "diagram-design", 2), icons],
+    });
+    const planned = planUpdate(prior, {
+      target: { kind: "plugin", pluginBoundaryId: codex.id },
+      force: false,
+    });
+    const report = await createExecutionModule(
+      options(prior, after, planned),
+    ).executeUpdate(planned, { grants: [{ kind: "confirmation" }] });
+    expect(report.status).toBe("partial");
+    expect(report.pluginResults).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          pluginBoundaryId: codex.id,
+          status: "updated",
+        }),
+        expect.objectContaining({
+          pluginBoundaryId: icons.id,
+          status: "unresolved",
+          reason: expect.stringContaining("availability"),
+        }),
+      ]),
+    );
+  });
+  it("reports both Codex copies independently when the targeted Claude command fails", async () => {
+    const planned = planUpdate(before, {
+      target: { kind: "marketplace-plugin", pluginBoundaryId: claude.id },
+      force: false,
+    });
+    let current = before;
+    const runner: ExecutionModuleOptions["processRunner"] = {
+      run: vi.fn(async (request) => {
+        if (request.command.executable === "claude")
+          return { exitCode: 1, stdout: "", stderr: "Owner failure" };
+        current = buildInventory({
+          ...before,
+          plugins: [
+            copy("codex", "diagram-design", 2),
+            icons,
+            claude,
+            claudeIcons,
+            unrelated,
+          ],
+        });
+        return { exitCode: 0, stdout: "", stderr: "" };
+      }),
+    };
+    const execution = {
+      ...options(before, before, planned, runner),
+      scan: async () => current,
+    };
+    const report = await createExecutionModule(execution).executeUpdate(
+      planned,
+      { grants: [{ kind: "confirmation" }] },
+    );
+    expect(runner.run).toHaveBeenCalledTimes(2);
+    expect(report.status).toBe("partial");
+    expect(
+      report.pluginResults
+        ?.map((copy) => [copy.pluginBoundaryId, copy.status])
+        .sort(),
+    ).toEqual(
+      [
+        [codex.id, "updated"],
+        [icons.id, "unchanged"],
+        [claude.id, "failed"],
+      ].sort(),
+    );
   });
 });

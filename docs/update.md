@@ -372,8 +372,33 @@ Skill Update operation.
 
 ### Codex Plugins and filesystem ownership
 
-Codex Plugins remain unsupported until Codex provides an installed-Plugin
-Update operation. A marketplace refresh does not update one installed Plugin.
+A marketplace groups Plugins by their recorded source. A Plugin row combines
+copies across agents when local marketplace records identify the same Plugin
+entry and source. Expanding the row shows the agent, version and scope of each
+copy. Ambiguous entries retain their individual boundaries.
+
+Update on a marketplace selects its installed Plugins across agents. Update
+on a Plugin selects the existing copies in that row. Claude Code receives a
+separate qualified update for each applicable Plugin and scope. Codex receives
+one named Git marketplace upgrade because Codex can refresh every configured
+Plugin from that marketplace. The plan lists each additional Codex Plugin and
+the scope of every affected copy before confirmation. If Inventory cannot
+establish that set, Planning blocks the selection. Execution checks the set
+again before mutation and verifies the result for each copy after the commands.
+If one Owner fails, an independent command can proceed after a fresh scan
+confirms the reviewed Plugin membership, dependency order, and authority for
+that command.
+
+The native Codex operation can replace the checkout it created for that
+marketplace. Lampwright requires evidence of ownership, the recorded revision
+and a clean checkout before it grants that exception to Git protection.
+If the Plugin uses the entire marketplace repository, Codex can also replace
+its installed copy. Lampwright verifies each such checkout independently and
+includes its version directory in the reviewed effects. The human CLI preview
+shows the Owner, current revision evidence, and verification for each copy
+that shares a marketplace command. A checkout with tags blocks the upgrade
+because Codex records no evidence that distinguishes local and upstream tags.
+[Codex checkout exception](./adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md).
 
 Filesystem-owned Installations remain unsupported because Lampwright lacks an
 Owner policy that defines a permitted revision and mutation boundary.
@@ -388,8 +413,10 @@ lampwright update <target>
 
 The command accepts `--json`, `--dry-run`, `--yes`, `--adapter`,
 `--trust-adapter`, and `--trust-package`. The first version requires exactly one
-explicit Installation, Logical Skill, Installation Group, or complete Plugin
-selector. It does not accept `--all`, `--force`, `--brute-force`, or
+explicit selector. In addition to Installation, Logical Skill, Installation Group,
+and complete Plugin selectors, it accepts `marketplace:<id>` and
+`marketplace-plugin:<plugin-boundary-id>`. The latter uses the named installed
+copy to identify the Plugin across agents. It does not accept `--all`, `--force`, `--brute-force`, or
 `--include-plugins`.
 
 Press `u` in the terminal UI to review Update for exactly one staged or focused
@@ -409,7 +436,9 @@ Neither presentation module invokes an Owner or interprets Update evidence.
 
 The stable JSON schema adds `update-plan` and `update-report` envelopes. The schema
 uses deterministic target, action, warning, block, approval, and verification
-ordering. A dry-run returns a complete Update Plan and creates no local state.
+ordering. A marketplace report includes `pluginResults`, one entry for each
+affected copy with its Plugin, agents, scope, status and reason. The action and
+verification identifiers link each result to the reviewed operation. A dry-run returns a complete Update Plan and creates no local state.
 An Update confirmation uses the existing `confirmation-required` envelope with
 `operation: "update"`.
 

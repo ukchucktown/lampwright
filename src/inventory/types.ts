@@ -95,6 +95,9 @@ export interface InventoryScanEnvironment {
   >;
   /** Durable Gemini folder-trust evidence for this workspace, when available. */
   readonly geminiWorkspaceTrusted?: boolean | null;
+  /** Machine-level Codex configuration that can supply additional Plugin records. */
+  readonly codexSystemConfigDirectory?: string;
+  readonly codexManagedPreferences?: readonly string[];
 }
 
 export interface InventoryCommand {

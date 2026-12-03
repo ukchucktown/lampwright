@@ -136,13 +136,21 @@ export function matches(
 }
 
 export function visibleSections(model: TuiBrowseModel): readonly TuiSection[] {
-  if (model.query.trim() === "") return model.sections;
-  return model.sections.map((section) => ({
-    ...section,
-    entries: section.entries.filter((entry) =>
-      matches(entry, section, model.query),
-    ),
-  }));
+  return model.sections.map((section) => {
+    const searching = model.query.trim() !== "";
+    const matching = searching
+      ? section.entries.filter((entry) => matches(entry, section, model.query))
+      : [];
+    const parents = new Set(matching.map((entry) => entry.parentKey));
+    return {
+      ...section,
+      entries: section.entries.filter((entry) =>
+        searching
+          ? matching.includes(entry) || parents.has(entry.key)
+          : !entry.parentKey || model.expandedPluginRows?.has(entry.parentKey),
+      ),
+    };
+  });
 }
 
 export function currentSection(model: TuiBrowseModel): TuiSection | null {
@@ -157,6 +165,16 @@ export function currentEntries(model: TuiBrowseModel): readonly TuiEntry[] {
 export function currentEntry(model: TuiBrowseModel): TuiEntry | null {
   const entries = currentEntries(model);
   return entries[Math.min(model.entryIndex, entries.length - 1)] ?? null;
+}
+
+/** Expand or collapse the installed copies under a marketplace Plugin row. */
+export function togglePluginRow(model: TuiBrowseModel): TuiBrowseModel {
+  const entry = currentEntry(model);
+  if (!entry?.expandable) return model;
+  const expandedPluginRows = new Set(model.expandedPluginRows);
+  if (expandedPluginRows.has(entry.key)) expandedPluginRows.delete(entry.key);
+  else expandedPluginRows.add(entry.key);
+  return settle({ ...model, focus: "entries", expandedPluginRows });
 }
 
 export interface TuiDetailLine {
@@ -349,7 +367,9 @@ export function reduceBrowse(
               detailScroll: 0,
             },
       );
-      return toggleSelect(pointed);
+      return command.pane === "entries" && currentEntry(pointed)?.expandable
+        ? togglePluginRow(pointed)
+        : toggleSelect(pointed);
     }
     case "resize-panes":
       return settle({
@@ -437,6 +457,7 @@ function toggleSelect(model: TuiBrowseModel): TuiBrowseModel {
   const keys =
     model.focus === "sections"
       ? section.entries
+          .filter((entry) => !section.updateTarget || entry.expandable)
           .filter((entry) => entry.selectable ?? entry.target !== null)
           .map((entry) => entry.key)
       : [currentEntry(model)]

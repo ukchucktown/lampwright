@@ -27,6 +27,8 @@ import type {
 import {
   createBrowseModel,
   currentEntry,
+  currentSection,
+  togglePluginRow,
   reduceBrowse,
   type TuiBrowseCommand,
 } from "./browse.js";
@@ -645,6 +647,14 @@ export class TuiController {
     }
     if (state.view !== "inventory") return;
     if (action.kind !== "select" && action.kind !== "confirm") return;
+    const entry = currentEntry(state.model);
+    if (
+      entry?.expandable &&
+      (state.model.selected.size === 0 || state.model.selected.has(entry.key))
+    ) {
+      this.stateValue = { ...state, model: togglePluginRow(state.model) };
+      return;
+    }
     const targets = this.targetsFor(state);
     if (targets.length === 0) {
       this.stateValue = {
@@ -1044,7 +1054,7 @@ export class TuiController {
       state.model.sections,
       state.model.selected,
     );
-    if (selected.length > 0) return selected;
+    if (state.model.selected.size > 0) return selected;
     const entry = currentEntry(state.model);
     return entry === null ? [] : entryTargets(entry);
   }
@@ -2054,6 +2064,22 @@ function updateSelection(state: TuiBrowseState): {
       notice: "Enable a Suspended target before Update.",
     };
   if (selectedEntries.length > 0) {
+    if (selectedEntries.some((entry) => entry.expandable)) {
+      const marketplace = state.model.sections.find(
+        (section) =>
+          section.updateTarget &&
+          section.entries.filter((entry) => entry.expandable).length ===
+            selectedEntries.length &&
+          selectedEntries.every(
+            (entry) => entry.expandable && section.entries.includes(entry),
+          ),
+      );
+      if (marketplace?.updateTarget)
+        return { target: marketplace.updateTarget, notice: "" };
+      return selectedEntries.length === 1 && selectedEntries[0]!.updateTarget
+        ? { target: selectedEntries[0]!.updateTarget!, notice: "" }
+        : { target: null, notice: "Update requires exactly one target." };
+    }
     const targets =
       state.view === "disabled"
         ? disabledSelectionTargets(state.model.sections, state.model.selected)
@@ -2072,7 +2098,11 @@ function updateSelection(state: TuiBrowseState): {
       notice: "",
     };
   }
+  const section = currentSection(state.model);
+  if (state.model.focus === "sections" && section?.updateTarget)
+    return { target: section.updateTarget, notice: "" };
   const entry = currentEntry(state.model);
+  if (entry?.updateTarget) return { target: entry.updateTarget, notice: "" };
   if (entry === null)
     return { target: null, notice: "Nothing eligible is focused." };
   if (entry.key.startsWith("disabled-entry:"))
@@ -2132,6 +2162,12 @@ function updateTargetLabel(inventory: Inventory, target: UpdateTarget): string {
     return (
       inventory.groups.find((item) => item.id === target.groupId)?.label ??
       "selected Installation Group"
+    );
+  if (target.kind === "marketplace")
+    return (
+      inventory.plugins.find(
+        (plugin) => plugin.marketplace?.id === target.marketplaceId,
+      )?.marketplace?.name ?? target.marketplaceId
     );
   return (
     inventory.plugins.find((item) => item.id === target.pluginBoundaryId)

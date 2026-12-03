@@ -407,7 +407,11 @@ const updateLocalChangeEvidenceSchema = z.discriminatedUnion("kind", [
 ]);
 
 const managedUpdateEffectSchema = z.strictObject({
-  kind: z.enum(["mutation-root", "configuration-path"]),
+  kind: z.enum([
+    "mutation-root",
+    "configuration-path",
+    "codex-marketplace-checkout",
+  ]),
   path: absoluteFilesystemPath,
   exists: z.boolean(),
   protection: protectionStatusSchema,
@@ -1023,6 +1027,7 @@ const weakIdentityHintSchema = z.strictObject({
 });
 
 const pluginResourceSchema = z.strictObject({
+  retainedDuringMarketplaceUpgrade: z.literal(true).optional(),
   kind: z.enum(["agent", "command", "hook", "configuration", "other"]),
   id: nonEmptyString,
   location: artifactLocationSchema.nullable(),
@@ -1076,6 +1081,15 @@ export const pluginSettingsRecordSnapshotSchema = z.discriminatedUnion(
 );
 
 const pluginBoundarySchema = z.strictObject({
+  marketplace: z
+    .strictObject({
+      id: nonEmptyString,
+      name: nonEmptyString,
+      pluginKey: nonEmptyString.nullable(),
+      ownerScope: nonEmptyString.optional(),
+      scope: scopeSchema,
+    })
+    .optional(),
   id: nonEmptyString,
   pluginId: nonEmptyString,
   version: nonEmptyString.nullable(),

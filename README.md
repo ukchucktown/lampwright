@@ -61,7 +61,7 @@ controls that the harness has and on the directory that holds the Skill.
 
 | Level | Harnesses | What Lampwright can do |
 | --- | --- | --- |
-| Native controls | Codex, Claude Code, and Gemini CLI | Disable and enable a Skill or a complete Plugin through the configuration of the harness. Lampwright also finds and removes the Plugins of these harnesses, and it updates a Plugin when the Owner has an update operation. |
+| Native controls | Codex, Claude Code, and Gemini CLI | Disable and enable a Skill or a complete Plugin through the configuration of the harness. Lampwright also finds and removes the Plugins of these harnesses, and it updates a Plugin through its Owner. For Codex Git marketplaces, the review lists every installed Plugin the upgrade can refresh. |
 | Shared directory | Each harness that reads `~/.agents/skills` or `<workspace>/.agents/skills`. The path registry of `skills@1.9.0` lists 22 agents that read the project directory, for example Cursor, GitHub Copilot, OpenCode, and Pi. | Find each Skill, disable it through Disabled Storage, and remove it. |
 | Vercel `skills` Manager | The 76 agents in the path registry of `skills@1.9.0`, for example Junie, Windsurf, and Continue | Find a Skill that the Manager owns in the directory of each agent, update it and remove it through the Manager, and disable it through Disabled Storage. |
 

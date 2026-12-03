@@ -4,9 +4,10 @@ import { join, relative, sep } from "node:path";
 
 export async function hashSkillDirectory(
   directoryPath: string,
+  excludedRootEntries: readonly string[] = [],
 ): Promise<string> {
   const hash = createHash("sha256");
-  await hashDirectory(directoryPath, directoryPath, hash);
+  await hashDirectory(directoryPath, directoryPath, hash, excludedRootEntries);
   return hash.digest("hex");
 }
 
@@ -14,11 +15,38 @@ async function hashDirectory(
   rootPath: string,
   directoryPath: string,
   hash: ReturnType<typeof createHash>,
+  excludedEntries: readonly string[] = [],
 ): Promise<void> {
   const entries = await readdir(directoryPath, { withFileTypes: true });
   entries.sort((left, right) => compareText(left.name, right.name));
 
   for (const entry of entries) {
+    if (excludedEntries.includes(entry.name)) continue;
+    // Accept a different spelling only if the filesystem resolves the reserved
+    // name to this entry. A distinct case-sensitive sibling remains content.
+    const reserved = excludedEntries.find(
+      (name) =>
+        name.toLowerCase() === entry.name.toLowerCase() &&
+        !entries.some((candidate) => candidate.name === name),
+    );
+    if (reserved) {
+      const [actual, expected] = await Promise.all([
+        lstat(join(directoryPath, entry.name), { bigint: true }),
+        lstat(join(directoryPath, reserved), { bigint: true }).catch(
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return null;
+            throw error;
+          },
+        ),
+      ]);
+      if (
+        expected &&
+        actual.ino !== 0n &&
+        actual.dev === expected.dev &&
+        actual.ino === expected.ino
+      )
+        continue;
+    }
     const entryPath = join(directoryPath, entry.name);
     const relativePath = relative(rootPath, entryPath).split(sep).join("/");
     const stats = await lstat(entryPath);

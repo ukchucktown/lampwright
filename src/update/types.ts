@@ -24,6 +24,8 @@ export type UpdateTarget =
   | { readonly kind: "installation"; readonly installationId: InstallationId }
   | { readonly kind: "logical-skill"; readonly logicalSkillId: LogicalSkillId }
   | { readonly kind: "source-group"; readonly groupId: InstallationGroupId }
+  | { readonly kind: "marketplace"; readonly marketplaceId: string }
+  | { readonly kind: "marketplace-plugin"; readonly pluginBoundaryId: string }
   | { readonly kind: "plugin"; readonly pluginBoundaryId: string };
 
 /** One explicit target. Bulk or remote-discovery Update is not representable. */
@@ -172,6 +174,16 @@ export interface UpdateVerificationCheck {
     ...UpdateRevisionEvidence[],
   ];
   readonly availabilityExpectation: UpdateAvailabilityExpectation;
+  /** Per-copy evidence for marketplace reviews, including copies sharing one command. */
+  readonly pluginMember?: {
+    readonly agents: readonly string[];
+    readonly ownerScope?: string;
+    readonly marketplaceId: string;
+    readonly installedCopyIds: readonly string[];
+    readonly pluginKey: string | null;
+    readonly selectedPlugin: UpdatePluginBoundaryFacts;
+    readonly operation: ManagedUpdateEvidence;
+  };
 }
 
 export interface UpdatePlan {
@@ -264,6 +276,17 @@ export interface UpdateReport {
   readonly planId: string;
   readonly inventoryId: InventoryId;
   readonly finalInventoryId: InventoryId | null;
+  readonly pluginResults?: readonly {
+    readonly checkId: string;
+    readonly pluginBoundaryId: string;
+    readonly pluginId: string;
+    readonly agents: readonly string[];
+    readonly ownerScope?: string;
+    readonly scope: Scope;
+    readonly actionId: string;
+    readonly status: UpdateTargetResult["status"];
+    readonly reason: string | null;
+  }[];
   readonly rescanError: UpdateExecutionError | null;
   readonly startedAt: string;
   readonly completedAt: string;

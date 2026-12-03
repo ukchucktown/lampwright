@@ -37,10 +37,11 @@ all disabled harnesses for that Installation; the row and review say so.
 Selecting one Suspended row restores its complete stored artifact set and may
 cover all recorded Installation targets. Press `e` to review enabling selected
 rows.
-An enabled custom Plugin appears in Inventory. Select its parent and press `d`
-to review Native Disable of the complete Plugin; Enter still reviews complete
-Plugin removal. A disabled Plugin appears once in Disabled and can be enabled
-with `e`. Its child Skill rows remain read-only in both views. Runtime-default,
+For an enabled custom Plugin, focus the installed copy in Inventory. In a
+marketplace section, press Enter on the Plugin row to reveal its copies.
+On the installed copy, `d` reviews Native Disable and Enter reviews removal.
+A disabled Plugin appears once in Disabled. Press `e` to review Enable. Its
+child Skill rows remain read-only in both views. Runtime-default,
 unsupported, unresolved, managed-policy, and protected Plugins cannot be
 disabled or enabled. System Skills remain protected in every view.
 The same name-only regular-expression search is available in Disabled; results
@@ -51,8 +52,7 @@ Press `u` in Inventory or Disabled to review Update for exactly one staged
 target. With no staged target, `u` uses the focused row. A fully staged Group is
 one complete target. Planning must prove that Update preserves a Native Disable
 target's availability state. A Suspended entry directs the operator to Enable
-it first. Plugin child rows and System Skills remain
-read-only. Select a complete supported Plugin boundary to review Plugin Update.
+it first. Plugin-owned Skills and System Skills remain read-only.
 Update adds no Updates view, remote check, or update-available badge.
 
 Availability review distinguishes **Native** configuration control from
@@ -395,17 +395,18 @@ Sections come from declared evidence, never from a name or a path:
   content of one copy changes, that copy shows as a separate row again. A
   Plugin-owned Skill, a System Skill, and a Skill in an Installation Group never
   join a combined row.
-- `Plugins`, listing each Plugin boundary, its owned Skill names and resources,
-  and the agent harness tied to it. A custom Plugin boundary can be selected
-  for complete Plugin removal with Enter or whole-Plugin Native Disable with
-  `d`. Press `u` to review Update of the complete supported Plugin. A Plugin the
-  agent runtime ships with itself is marked and cannot be
-  selected. Each boundary is followed by read-only Skill rows; focusing one
-  shows only that Skill's description and paths in the bottom pane. This keeps
-  large Plugins navigable through the ordinary entry scrollbar without turning
-  detail into one oversized catalog. The entry list stays name-first; harness,
-  ownership, protection, and view-only context appear in the focused detail
-  pane instead of being repeated beside every row.
+- One section per identified Plugin marketplace. With nothing staged, press
+  `u` on the section to review Update for all its installed Plugins. Each
+  Plugin row lists the agents that have it. Press `u` on that row to review
+  Update across those agents. Enter expands the row to show each installed
+  copy, its version, Scope, and availability. If a Codex upgrade can affect
+  other Plugins, the review names them before confirmation. Press `d` to
+  inspect the Owner record hash and the verification checks for each copy.
+- `Plugins` lists visible Plugin boundaries without an identified marketplace.
+  An installed copy shows its owned Skills and resources. On a custom,
+  enabled copy, Enter reviews removal, `d` reviews Native Disable, and `u`
+  reviews Update. The runtime protects its default Plugins. Skill rows under
+  a Plugin are read-only. Focus one to see its description and paths.
 - `System skills`, present but not selectable. The section lists the Skills
   that an agent runtime supplies and the Skills that the account service of an
   agent supplies. For a Claude synced Skill, the owner shows `account sync` and
@@ -452,14 +453,14 @@ Skills from several bundles can be reviewed together.
 Selection resolves to Removal Targets through the same rule the command line
 uses. A fully selected Group collapses into one `source-group` target rather
 than a list of its members; a partial selection stays a list of Logical Skill
-targets. Custom Plugin rows resolve to their complete Plugin boundary; their
-detail and review name the owned Skills and other known resources that removal
-affects. Their indented Skill rows are for inspection and never select the
-whole Plugin. The same parent row resolves to a complete Plugin Availability
-Target for `d` and a complete Plugin Update Target for `u`. Enter remains
-Removal. Runtime-default Plugin and System Skill rows remain visible but have
-no mutable target. With nothing selected, `enter` reviews the removable row
-under the cursor and does nothing on an informational row.
+targets. Each custom Plugin copy resolves to its complete Plugin boundary.
+Its detail and review name the owned Skills and other known resources that
+removal affects. Its indented Skill rows are for inspection and never select
+the whole Plugin. On an enabled copy, `d` reviews Availability and `u` reviews
+Update. Enter reviews Removal on the copy and expands or collapses its
+marketplace Plugin row. Runtime-default Plugin and System Skill rows remain
+visible but have no mutable target. With nothing selected, `enter` reviews
+the removable row under the cursor and does nothing on an informational row.
 
 `q` exits the TUI immediately from every screen except search, where it is valid
 regex input; Ctrl+C remains an alternate exit everywhere. In the inventory,

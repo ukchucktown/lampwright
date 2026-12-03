@@ -159,8 +159,99 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       ),
     });
 
+  const marketplaces = new Map<string, PluginBoundary[]>();
+  for (const plugin of inventory.plugins) {
+    if (!plugin.marketplace) continue;
+    const members = marketplaces.get(plugin.marketplace.id) ?? [];
+    members.push(plugin);
+    marketplaces.set(plugin.marketplace.id, members);
+  }
+  for (const [id, members] of [...marketplaces].sort(([a], [b]) =>
+    compare(a, b),
+  )) {
+    const names = [
+      ...new Set(members.map((member) => member.marketplace!.name)),
+    ].sort(compare);
+    const rows = new Map<string, PluginBoundary[]>();
+    for (const member of members) {
+      const key =
+        member.marketplace!.pluginKey === null
+          ? `boundary:${member.id}`
+          : `plugin:${member.marketplace!.pluginKey}`;
+      const copies = rows.get(key) ?? [];
+      copies.push(member);
+      rows.set(key, copies);
+    }
+    const entries = [...rows.values()]
+      .map((copies) => {
+        copies.sort((a, b) => compare(a.id, b.id));
+        const anchor = copies[0]!;
+        const key = `marketplace-plugin:${anchor.id}`;
+        const agents = [
+          ...new Set(copies.flatMap((copy) => copy.exposedTo)),
+        ].sort(compare);
+        const parent: TuiEntry = {
+          key,
+          name: anchor.pluginId,
+          description:
+            "Enter expands the installed copies. Press u to review Update across agents.",
+          paths: [],
+          exposedTo: agents,
+          note: null,
+          owner: names.join(", "),
+          target: null,
+          selectable: true,
+          expandable: true,
+          updateTarget: {
+            kind: "marketplace-plugin",
+            pluginBoundaryId: anchor.id,
+          },
+        };
+        const children = copies.flatMap((copy) => {
+          const scope = copy.marketplace!.scope;
+          const scopeLabel =
+            scope.kind === "workspace"
+              ? `${copy.marketplace!.ownerScope ?? scope.kind} ${scope.workspacePath}`
+              : (copy.marketplace!.ownerScope ?? scope.kind);
+          const [boundary, ...skills] = pluginEntries(copy, installations);
+          const enabled = copy.availability.status !== "disabled";
+          return [
+            {
+              ...boundary!,
+              parentKey: key,
+              name: `  ${copy.exposedTo.join(", ")} · ${copy.version ?? "unknown version"} · ${scopeLabel} · ${copy.availability.status}`,
+              target: enabled ? boundary!.target : null,
+              availabilityTargets: enabled
+                ? (boundary!.availabilityTargets ?? [])
+                : [],
+              updateTarget: {
+                kind: "plugin" as const,
+                pluginBoundaryId: copy.id,
+              },
+            },
+            ...skills.map((skill) => ({ ...skill, parentKey: key })),
+          ];
+        });
+        return { parent, children };
+      })
+      .sort(
+        (a, b) =>
+          compare(a.parent.name, b.parent.name) ||
+          compare(a.parent.key, b.parent.key),
+      );
+    sections.push({
+      key: `marketplace:${id}`,
+      label: names.join(" / "),
+      detail: `Plugin marketplace · ${id}`,
+      selectable: true,
+      target: null,
+      updateTarget: { kind: "marketplace", marketplaceId: id },
+      entries: entries.flatMap(({ parent, children }) => [parent, ...children]),
+    });
+  }
   const inventoryPlugins = inventory.plugins.filter(
-    (plugin) => plugin.availability.status !== "disabled",
+    (plugin) =>
+      !plugin.marketplace && plugin.availability.status !== "disabled",
   );
   if (inventoryPlugins.length > 0)
     sections.push({

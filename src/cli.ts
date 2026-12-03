@@ -151,7 +151,7 @@ Selectors:
   Availability: installation:<installation-id>  logical-skill:<logical-skill-id>
                 group:<group-id>  plugin:<plugin-boundary-id>
   Add agent:    one installation selector or a logical-skill selector with one Installation
-  Update:       exactly one installation, logical-skill, group, or plugin selector
+  Update:       one installation, logical-skill, group, plugin, marketplace:<id>, or marketplace-plugin:<plugin-boundary-id> selector
   Enable only:  disabled-entry:<entry-id>
   Removal also: source:<source-id>  plugin:<plugin-boundary-id>
 
@@ -444,10 +444,10 @@ async function addAgent(
     throw new Error("Inject addAgent with a custom scan.");
   const module = dependencies.addAgent ?? productionAddAgent(scanInventory);
   const inventory = await scanInventory();
-  const installation = addAgentInstallation(
-    inventory,
-    resolveUpdateSelector(inventory, args.values[0]!),
-  );
+  const target = resolveUpdateSelector(inventory, args.values[0]!);
+  if (target.kind === "marketplace" || target.kind === "marketplace-plugin")
+    throw new Error("add-agent requires a Skill selector");
+  const installation = addAgentInstallation(inventory, target);
   const plan = await module.preview(inventory, installation, args.values[1]!);
   if (args.dryRun || plan.action === "blocked")
     return result(
@@ -1465,7 +1465,29 @@ function humanUpdatePlan(plan: unknown): string {
   for (const action of actions) {
     const operation = isRecord(action.operation) ? action.operation : {};
     lines.push(`Action ${String(action.id)}:`);
-    lines.push(`- Owner: ${describeOwner(operation.owner)}`);
+    const copies = checks.filter(
+      (check) => check.actionId === action.id && isRecord(check.pluginMember),
+    );
+    for (const check of copies) {
+      const member = check.pluginMember as Record<string, unknown>;
+      const reviewed = isRecord(member.operation) ? member.operation : {};
+      lines.push(
+        `- Plugin: ${String(check.pluginId)} · ${Array.isArray(member.agents) ? member.agents.join(", ") : ""} · ${describeScope(check.scope, member.ownerScope)}`,
+        `  Owner: ${describeOwner(check.owner)}`,
+        ...reviewedEvidence(
+          "  Current local evidence:",
+          check.currentRevision,
+          describeRevision,
+        ),
+        ...reviewedEvidence(
+          "  Verification after execution:",
+          reviewed.verifications,
+          describeVerification,
+        ),
+      );
+    }
+    if (!copies.length)
+      lines.push(`- Owner: ${describeOwner(operation.owner)}`);
     lines.push(
       `- Authority: Adapter ${String(operation.adapterId)}, operation ${String(operation.operationId)}, external selector ${String(operation.externalId)}`,
     );
@@ -1475,15 +1497,14 @@ function humanUpdatePlan(plan: unknown): string {
     lines.push(
       `- Source policy: ${describeSource(operation.source)}; ref ${operation.ref === null ? "not pinned" : String(operation.ref)}; ${describeScope(operation.scope)}`,
     );
-    const revisions = Array.isArray(operation.currentRevision)
-      ? operation.currentRevision.filter(isRecord)
-      : [];
-    lines.push("- Current local evidence:");
-    lines.push(
-      ...(revisions.length === 0
-        ? ["  - unavailable"]
-        : revisions.map((revision) => `  - ${describeRevision(revision)}`)),
-    );
+    if (!copies.length)
+      lines.push(
+        ...reviewedEvidence(
+          "- Current local evidence:",
+          operation.currentRevision,
+          describeRevision,
+        ),
+      );
     const effects = Array.isArray(operation.effects)
       ? operation.effects.filter(isRecord)
       : [];
@@ -1511,17 +1532,14 @@ function humanUpdatePlan(plan: unknown): string {
         : "- Ephemeral package: none",
     );
     lines.push(`- Adapter trust: ${describeTrust(operation.trust)}`);
-    const verifications = Array.isArray(operation.verifications)
-      ? operation.verifications.filter(isRecord)
-      : [];
-    lines.push("- Verification after execution:");
-    lines.push(
-      ...(verifications.length === 0
-        ? ["  - none declared"]
-        : verifications.map(
-            (verification) => `  - ${describeVerification(verification)}`,
-          )),
-    );
+    if (!copies.length)
+      lines.push(
+        ...reviewedEvidence(
+          "- Verification after execution:",
+          operation.verifications,
+          describeVerification,
+        ),
+      );
   }
   if (blocks.length > 0) {
     lines.push("Absolute blocks:");
@@ -1544,6 +1562,20 @@ function humanUpdatePlan(plan: unknown): string {
   return `${lines.join("\n")}\n`;
 }
 
+function reviewedEvidence(
+  heading: string,
+  values: unknown,
+  describe: (value: Record<string, unknown>) => string,
+): string[] {
+  const records = Array.isArray(values) ? values.filter(isRecord) : [];
+  return [
+    heading,
+    ...(records.length
+      ? records.map((record) => `    - ${describe(record)}`)
+      : ["    - none declared"]),
+  ];
+}
+
 function humanUpdateReport(report: Record<string, unknown>): string {
   const targets = Array.isArray(report.targetResults)
     ? report.targetResults.filter(isRecord)
@@ -1557,6 +1589,11 @@ function humanUpdateReport(report: Record<string, unknown>): string {
       `Target ${describeTarget(target.target)}: ${String(target.status)}${typeof target.reason === "string" ? `; ${target.reason}` : ""}.`,
     );
   }
+  if (Array.isArray(report.pluginResults))
+    for (const copy of report.pluginResults.filter(isRecord))
+      lines.push(
+        `${String(copy.pluginId)} · ${Array.isArray(copy.agents) ? copy.agents.join(", ") : ""} · ${describeScope(copy.scope, copy.ownerScope)}: ${String(copy.status)}${copy.reason ? " — " + String(copy.reason) : ""}`,
+      );
   const successfulTarget = targets.every(
     (target) => target.status === "updated" || target.status === "unchanged",
   );
@@ -1594,7 +1631,9 @@ function describeTarget(value: unknown): string {
     return `Logical Skill ${String(value.logicalSkillId)}`;
   if (value.kind === "source-group")
     return `Installation Group ${String(value.groupId)}`;
-  if (value.kind === "plugin")
+  if (value.kind === "marketplace")
+    return `Marketplace ${String(value.marketplaceId)}`;
+  if (value.kind === "plugin" || value.kind === "marketplace-plugin")
     return `Plugin ${String(value.pluginBoundaryId)}`;
   return `unknown target ${String(value.kind)}`;
 }
@@ -1625,12 +1664,12 @@ function describeInvocation(value: unknown): string {
   return "unresolved";
 }
 
-function describeScope(value: unknown): string {
+function describeScope(value: unknown, ownerScope?: unknown): string {
   if (!isRecord(value)) return "Scope unresolved";
   if (value.kind === "workspace")
-    return `workspace Scope ${String(value.workspacePath)}`;
+    return `${typeof ownerScope === "string" ? ownerScope : "workspace"} Scope ${String(value.workspacePath)}`;
   if (value.kind === "agent") return `agent Scope ${String(value.agentId)}`;
-  return `${String(value.kind)} Scope`;
+  return `${String(ownerScope ?? value.kind)} Scope`;
 }
 
 function describeRevision(value: Record<string, unknown>): string {

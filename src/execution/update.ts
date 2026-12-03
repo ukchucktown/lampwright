@@ -7,6 +7,7 @@ import type {
   ExecutionApprovals,
   Inventory,
   ManagedUpdateEvidence,
+  PluginBoundary,
 } from "../model/types.js";
 import { parseExecutionApprovals } from "../model/validation.js";
 import type {
@@ -19,6 +20,12 @@ import type {
   UpdateVerificationCheck,
   UpdateVerificationResult,
 } from "../update/types.js";
+import { addDependencyOrdering, lifecycleFacts } from "../planning/update.js";
+import {
+  effectGitBlock,
+  installedCopyIds,
+  marketplaceMembers,
+} from "../update/marketplace.js";
 import { parseUpdatePlan, parseUpdateReport } from "../update/validation.js";
 import {
   prepareEphemeralExecutionState,
@@ -55,6 +62,7 @@ export async function executeUpdatePlan(
     plan,
     approvals,
     options,
+    freshInventory,
     attempted,
   );
   if (attempted.size === 0)
@@ -91,6 +99,7 @@ export async function executeUpdatePlan(
     verificationResults,
   );
   const report = parseUpdateReport({
+    ...pluginOutcomes(plan, actionResults, verificationResults),
     schemaVersion: 1,
     planId: plan.id,
     inventoryId: plan.inventoryId,
@@ -150,11 +159,18 @@ async function executeActions(
   plan: UpdatePlan,
   approvals: ExecutionApprovals,
   options: ExecutionModuleOptions,
+  baseline: Inventory,
   attempted: Set<string>,
 ): Promise<UpdateActionResult[]> {
   const results = new Map<string, UpdateActionResult>();
   const remaining = new Set(plan.actions.map((action) => action.id));
-  const concurrency = options.maxConcurrency ?? 4;
+  const marketplaceChecks = plan.verificationChecks.filter(
+    (check) => check.pluginMember,
+  );
+  // Owner commands can share a settings file even when their Plugin caches differ.
+  const concurrency = marketplaceChecks.length
+    ? 1
+    : (options.maxConcurrency ?? 4);
   while (remaining.size > 0) {
     const ready = plan.actions
       .filter(
@@ -169,9 +185,36 @@ async function executeActions(
         "fresh Update Plan contains an unschedulable action graph",
       );
     const completed = await Promise.all(
-      ready.map((action) =>
-        executeAction(action, approvals, results, options, attempted),
-      ),
+      ready.map(async (action) => {
+        if (marketplaceChecks.length && attempted.size) {
+          const startedAt = timestamp(options.now());
+          try {
+            const current = await scan(options, "freshness");
+            if (
+              !remainingPluginEvidenceMatches(
+                plan,
+                action,
+                baseline,
+                current,
+                results,
+                options.replanUpdate!,
+              )
+            )
+              throw new Error(
+                "the reviewed Plugin membership or operation evidence changed",
+              );
+          } catch (error) {
+            return {
+              actionId: action.id,
+              status: "skipped" as const,
+              startedAt,
+              completedAt: timestamp(options.now()),
+              reason: `Plugin review is stale: ${error instanceof Error ? error.message : String(error)}`,
+            };
+          }
+        }
+        return executeAction(action, approvals, results, options, attempted);
+      }),
     );
     completed.forEach((result) => {
       results.set(result.actionId, result);
@@ -179,6 +222,126 @@ async function executeActions(
     });
   }
   return plan.actions.map((action) => results.get(action.id)!);
+}
+
+/** Reprove the installed set and dependency graph before reviewing the next Owner
+ * command. An attempted command can lose its own Update authority after a failure. */
+function remainingPluginEvidenceMatches(
+  approved: UpdatePlan,
+  next: UpdateAction,
+  baseline: Inventory,
+  current: Inventory,
+  results: ReadonlyMap<string, UpdateActionResult>,
+  replan: NonNullable<ExecutionModuleOptions["replanUpdate"]>,
+): boolean {
+  const checks = approved.verificationChecks;
+  const members = marketplaceMembers(current, approved.intent.target);
+  if (members.length !== checks.length) return false;
+  const currentMembers = new Map(members.map((plugin) => [plugin.id, plugin]));
+  const copiesByAction = new Map<string, PluginBoundary[]>();
+  for (const check of checks) {
+    const member = check.pluginMember!;
+    const plugin = currentMembers.get(member.selectedPlugin.id);
+    const prior = baseline.plugins.find(
+      (item) => item.id === member.selectedPlugin.id,
+    );
+    if (
+      !plugin ||
+      !prior ||
+      !equalFacts(installedCopyIds(current, plugin), member.installedCopyIds) ||
+      !equalFacts(stablePluginFacts(plugin), stablePluginFacts(prior))
+    )
+      return false;
+    const result = results.get(check.actionId);
+    if (plugin.update.kind === "managed") {
+      if (
+        !equalFacts(
+          lifecycleFacts(plugin.update.operation),
+          member.selectedPlugin.lifecycle,
+        )
+      )
+        return false;
+    } else if (!result || result.status === "succeeded") return false;
+    const copies = copiesByAction.get(check.actionId) ?? [];
+    copies.push(plugin);
+    copiesByAction.set(check.actionId, copies);
+  }
+  const graph = addDependencyOrdering(
+    approved.actions.map((action) => ({
+      ...action,
+      affectedInstallationIds: copiesByAction
+        .get(action.id)!
+        .flatMap((copy) => copy.installationIds),
+    })),
+    current,
+  );
+  if (
+    graph.some(
+      (action) =>
+        !equalFacts(
+          action.dependsOn,
+          approved.actions.find((prior) => prior.id === action.id)!.dependsOn,
+        ),
+    )
+  )
+    return false;
+
+  // A single-Plugin replan still includes every copy a native Codex command can
+  // refresh, and it checks authority against all boundaries in the live Inventory.
+  const pluginBoundaryId = copiesByAction.get(next.id)![0]!.id;
+  const fresh = replan(current, {
+    target: { kind: "plugin", pluginBoundaryId },
+    force: approved.intent.force,
+  });
+  const action = fresh.actions[0];
+  if (fresh.blocks.length || fresh.actions.length !== 1 || !action)
+    return false;
+  const commandFacts = (value: UpdateAction) => ({
+    operation: value.operation,
+    selectedInstallations: value.selectedInstallations,
+    selectedPlugin: value.selectedPlugin,
+    availabilityExpectation: value.availabilityExpectation,
+    affectedInstallationIds: value.affectedInstallationIds,
+    approvals: value.approvals,
+  });
+  if (!equalFacts(commandFacts(next), commandFacts(action))) return false;
+  const reviewed = checks.filter((check) => check.actionId === next.id);
+  return (
+    reviewed.length === fresh.verificationChecks.length &&
+    reviewed.every((check) => {
+      const live = fresh.verificationChecks.find(
+        (item) => item.pluginBoundaryId === check.pluginBoundaryId,
+      );
+      return (
+        !!live &&
+        equalFacts(
+          live.availabilityExpectation,
+          check.availabilityExpectation,
+        ) &&
+        (!live.pluginMember ||
+          equalFacts(live.pluginMember, check.pluginMember))
+      );
+    })
+  );
+}
+
+function stablePluginFacts(plugin: PluginBoundary) {
+  return {
+    id: plugin.id,
+    pluginId: plugin.pluginId,
+    marketplace: plugin.marketplace,
+    agents: plugin.exposedTo,
+    ownership: plugin.ownership,
+    adapterId: plugin.adapterId,
+    runtimeDefault: plugin.runtimeDefault,
+    status: plugin.availability.status,
+    settings: plugin.settingsRecords ?? [],
+    policy: plugin.updatePolicy ?? null,
+  };
+}
+
+function equalFacts(left: unknown, right: unknown): boolean {
+  return stringifyModel(left, 0) === stringifyModel(right, 0);
 }
 
 async function executeAction(
@@ -217,14 +380,23 @@ async function executeAction(
         reason: `required approval was not granted: ${missing.map((item) => item.kind).join(", ")}`,
       };
     for (const effect of action.operation.effects) {
-      const protection = await options.inspectGitProtection(effect.path);
-      if (protection.kind === "protected")
+      const protection = await options.inspectGitProtection(
+        effect.path,
+        effect.kind === "codex-marketplace-checkout"
+          ? { kind: "directory" }
+          : undefined,
+      );
+      const gitBlock = effectGitBlock(action.operation, effect, protection);
+      if (gitBlock)
         return {
           actionId: action.id,
           status: "skipped",
           startedAt,
           completedAt: timestamp(options.now()),
-          reason: `declared Update effect became Git-protected: ${effect.path}`,
+          reason:
+            effect.kind === "codex-marketplace-checkout"
+              ? `${gitBlock}: ${effect.path}`
+              : `declared Update effect became Git-protected: ${effect.path}`,
         };
     }
     const absentBefore = await absentMutationRoots(action.operation);
@@ -457,9 +629,67 @@ async function verify(
           reason: "owning Update action did not complete successfully",
         };
       try {
+        const action = plan.actions.find((item) => item.id === check.actionId)!;
+        const member = check.pluginMember;
+        if (member) {
+          const current = inventory.plugins.find(
+            (plugin) => plugin.id === check.pluginBoundaryId,
+          );
+          if (
+            !current ||
+            current.marketplace?.id !== member.marketplaceId ||
+            current.marketplace.pluginKey !== member.pluginKey ||
+            stringifyModel(current.exposedTo, 0) !==
+              stringifyModel(member.agents, 0)
+          )
+            return failedCheck(
+              check.id,
+              "the installed Plugin, marketplace source, or agents changed",
+            );
+          const copies = installedCopyIds(inventory, current);
+          if (
+            stringifyModel(copies, 0) !==
+            stringifyModel(member.installedCopyIds, 0)
+          )
+            return failedCheck(
+              check.id,
+              "the set of installed Plugin copies changed",
+            );
+          const known = new Set(
+            plan.verificationChecks.map((item) => item.pluginBoundaryId),
+          );
+          const newMember = marketplaceMembers(
+            inventory,
+            plan.intent.target,
+          ).find(
+            (plugin) =>
+              !known.has(plugin.id) &&
+              (plan.intent.target.kind === "marketplace" ||
+                (plugin.adapterId === current.adapterId &&
+                  plugin.marketplace?.name === current.marketplace?.name)),
+          );
+          if (newMember)
+            return failedCheck(
+              check.id,
+              `the update included an unreviewed Plugin: ${newMember.pluginId}`,
+            );
+        }
+        const selectedPlugins = plan.verificationChecks
+          .filter(
+            (item) =>
+              item.actionId === action.id && item.pluginBoundaryId !== null,
+          )
+          .map((item) => item.pluginBoundaryId!);
         return await verifyCheck(
           check,
-          plan.actions.find((action) => action.id === check.actionId)!,
+          member
+            ? {
+                ...action,
+                operation: member.operation,
+                selectedPlugin: member.selectedPlugin,
+              }
+            : action,
+          selectedPlugins,
           inventory,
           options,
         );
@@ -477,6 +707,7 @@ async function verify(
 async function verifyCheck(
   check: UpdateVerificationCheck,
   action: UpdateAction,
+  selectedPlugins: readonly string[],
   inventory: Inventory,
   options: ExecutionModuleOptions,
 ): Promise<UpdateVerificationResult> {
@@ -627,7 +858,11 @@ async function verifyCheck(
     record.availability.status !== check.availabilityExpectation.pluginStatus
   )
     return failedCheck(check.id, "the prior Plugin availability state changed");
-  const boundaryFailure = newBoundaryFailure(action, inventory);
+  const boundaryFailure = newBoundaryFailure(
+    action,
+    selectedPlugins,
+    inventory,
+  );
   if (boundaryFailure !== null) return failedCheck(check.id, boundaryFailure);
   for (const verification of action.operation.verifications) {
     if (verification.kind !== "command-succeeds") continue;
@@ -730,16 +965,16 @@ function pluginResourceKeys(
 
 function newBoundaryFailure(
   action: UpdateAction,
+  selectedPlugins: readonly string[],
   inventory: Inventory,
 ): string | null {
   const paths = action.operation.effects
-    .filter((effect) => effect.kind === "mutation-root")
+    .filter((effect) => effect.kind !== "configuration-path")
     .map((effect) => effect.path);
-  const selectedPlugin =
-    action.target.kind === "plugin" ? action.target.pluginBoundaryId : null;
+
   const newPlugin = inventory.plugins.find(
     (plugin) =>
-      plugin.id !== selectedPlugin &&
+      !selectedPlugins.includes(plugin.id) &&
       pluginBoundaryPaths(plugin, inventory).some((candidate) =>
         paths.some((path) => pathContains(path, candidate)),
       ),
@@ -748,7 +983,8 @@ function newBoundaryFailure(
     return "the Update created an independent Plugin inside a declared effect";
   const newInstallation = inventory.installations.find(
     (item) =>
-      (selectedPlugin === null || item.pluginBoundaryId !== selectedPlugin) &&
+      (item.pluginBoundaryId === null ||
+        !selectedPlugins.includes(item.pluginBoundaryId)) &&
       locationPaths(item.location).some((candidate) =>
         paths.some((path) => pathContains(path, candidate)),
       ) &&
@@ -767,15 +1003,7 @@ function sameInstallationBoundary(
 ): boolean {
   const lifecycle =
     installation.update.kind === "managed"
-      ? {
-          adapterId: installation.update.operation.adapterId,
-          operationId: installation.update.operation.operationId,
-          source: installation.update.operation.source,
-          ref: installation.update.operation.ref,
-          scope: installation.update.operation.scope,
-          owner: installation.update.operation.owner,
-          externalId: installation.update.operation.externalId,
-        }
+      ? lifecycleFacts(installation.update.operation)
       : null;
   return (
     stringifyModel(selected.location, 0) ===
@@ -908,7 +1136,7 @@ function targetResultFor(
       actionIds,
       reason: "one or more Update actions did not receive authority",
     };
-  if (passed.length !== actions.length)
+  if (passed.length !== plan.verificationChecks.length)
     return {
       target: plan.intent.target,
       status: "unresolved",
@@ -921,6 +1149,52 @@ function targetResultFor(
     actionIds,
     reason: null,
   };
+}
+
+function pluginOutcomes(
+  plan: UpdatePlan,
+  actions: readonly UpdateActionResult[],
+  checks: readonly UpdateVerificationResult[],
+  reason: string | null = null,
+  rescanFailed = false,
+): Pick<UpdateReport, "pluginResults"> {
+  const pluginResults = plan.verificationChecks.flatMap((check) => {
+    const member = check.pluginMember;
+    if (!member) return [];
+    const action = actions.find((item) => item.actionId === check.actionId);
+    const result = checks.find((item) => item.checkId === check.id);
+    const status: UpdateTargetResult["status"] =
+      action?.status === "failed"
+        ? "failed"
+        : action?.status !== "succeeded"
+          ? "blocked"
+          : rescanFailed || result?.status !== "passed"
+            ? "unresolved"
+            : result.changed
+              ? "updated"
+              : "unchanged";
+    return [
+      {
+        checkId: check.id,
+        pluginBoundaryId: member.selectedPlugin.id,
+        pluginId: member.selectedPlugin.pluginId,
+        agents: member.agents,
+        ...(member.ownerScope ? { ownerScope: member.ownerScope } : {}),
+        scope: check.scope,
+        actionId: check.actionId,
+        status,
+        reason:
+          action?.status === "failed"
+            ? action.error.message
+            : action && "reason" in action
+              ? action.reason
+              : result?.status === "failed"
+                ? result.error.message
+                : reason,
+      },
+    ];
+  });
+  return pluginResults.length ? { pluginResults } : {};
 }
 
 function reportStatus(
@@ -955,6 +1229,7 @@ function staleReport(
     startedAt,
     completedAt: timestamp(now()),
     status: "blocked",
+    ...pluginOutcomes(plan, [], [], "plan is stale"),
     actionResults: plan.actions.map((action) => ({
       actionId: action.id,
       status: "skipped",
@@ -991,6 +1266,7 @@ function noMutationReport(
     startedAt,
     completedAt: timestamp(now()),
     status: failed ? "failed" : "blocked",
+    ...pluginOutcomes(plan, actions, []),
     actionResults: actions,
     targetResults: [
       {
@@ -1025,6 +1301,7 @@ function rescanFailureReport(
     startedAt,
     completedAt: timestamp(now()),
     status: attempted ? "partial" : "failed",
+    ...pluginOutcomes(plan, actions, [], error.message, true),
     actionResults: actions,
     targetResults: [
       {

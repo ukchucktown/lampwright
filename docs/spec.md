@@ -42,7 +42,7 @@ automation and agent sessions.
 5. **Recoverability.** Brute-force cleanup moves artifacts into quarantine instead of permanently deleting them.
 6. **Native disable before suspension.** Prefer a harness-supported availability control and displace only a complete, planner-authorized artifact set when no safe native control exists.
 7. **Strong identity.** Skill names and content hashes alone never merge installations into one logical skill or authorize a name-wide availability change.
-8. **Project source is protected.** Files inside a Git worktree are immutable unless Git classifies them as ignored.
+8. **Project source is protected.** Lampwright protects non-ignored files in Git worktrees. Section 9.2 defines the Codex marketplace exception.
 9. **Pluggable support without executable extensions.** Tool support is described through local, versioned JSONC adapters.
 10. **Cross-platform behavior.** macOS, Linux, and Windows are first-class; adapters do not assume a shell or POSIX paths.
 11. **Owner-controlled Update.** Update uses the current Owner operation and
@@ -204,6 +204,7 @@ The UI must:
   selection, Ctrl+U clears the search expression, and Ctrl+U in the inventory
   clears its selection.
 - Show one row per Logical Skill by default.
+- Group installed Plugins by their recorded marketplace source. On a Plugin row, show its agents. Expand that row to see each installed copy and its scope, version, and availability.
 - Show the focused Logical Skill's physical paths in the detail pane. Selecting
   an individual Installation in the terminal is deferred; the CLI accepts that
   target directly.
@@ -327,7 +328,7 @@ records this narrow refinement of the complete-Plugin boundary.
 
 For every path inside a Git worktree, the planner asks Git whether the path is
 ignored. If Git does not classify it as ignored, the path is Git-protected and
-no Lampwright action may mutate it. This invariant is not bypassed by force.
+Lampwright blocks mutation. Only the verified native Codex marketplace upgrade can replace its own checkout as specified in [ADR 0018](./adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md). Force cannot grant that authority.
 Inventory uses a bounded ancestor search for a `.git` directory or file before
 it starts a Git process. When that search proves that an Artifact is outside a
 worktree, Inventory does not run `git rev-parse` for that Artifact. Linked
@@ -381,7 +382,7 @@ uses only a supported Owner lifecycle operation. Planning never constructs an
 Update from filesystem replacement or from Remove followed by Install.
 
 An Update Target is one Logical Skill, Installation, declared Installation
-Group, or complete Plugin boundary. A Logical Skill or Installation Group
+Group, complete Plugin boundary, marketplace, or Plugin across its installed agents. A Logical Skill or Installation Group
 requires safe Update authority for every represented Installation. Plugin-owned
 Skills are not independent Update Targets.
 
@@ -607,7 +608,7 @@ The v1 MVP is complete when:
 5. Supported managers/plugins are used for removal when available.
 6. Failed managed removal never silently triggers fallback.
 7. Brute-force removal quarantines artifacts and can restore them.
-8. Non-ignored Git worktree files and System Skills cannot be mutated, including with force.
+8. Git protection and System Skill protection hold even with force. A named Codex marketplace upgrade requires the ownership and cleanliness checks in section 9.2.
 9. Local JSONC adapters can extend discovery and removal without changing application code.
 10. Non-interactive scan, disable, enable, dry-run, remove, restore, and purge workflows produce stable JSON.
 11. A final rescan verifies and reports the result of every removal.

@@ -33,6 +33,7 @@ import type {
   Installation,
   InstallationId,
   ManagedRemovalEvidence,
+  ManagedUpdateEvidence,
   NonInstallationFinding,
   PluginBoundary,
   PluginResource,
@@ -43,10 +44,22 @@ import type {
 } from "../model/types.js";
 import { hashSkillDirectory } from "./content-hash.js";
 import {
+  digest,
   hasDuplicateKeys,
   pathKey,
   readStableRegularFile,
 } from "./evidence.js";
+import {
+  codexCheckoutIssue,
+  nestedGitCheckouts,
+  type CodexGitMarketplace,
+} from "./codex-checkout.js";
+import {
+  displayMarketplaceSource,
+  externalPluginLocator,
+  localPluginLocator,
+  pluginMarketplace,
+} from "./plugin-marketplace.js";
 import { inspectGitProtection } from "./git-protection.js";
 import { stableId } from "./identity.js";
 import { readSkillMetadata } from "./metadata.js";
@@ -76,10 +89,19 @@ interface CodexPluginEntry {
   readonly source: PluginSource;
   /** Where the marketplace supplying this Plugin lives, when Codex records it. */
   readonly marketplaceSource: string | null;
+  readonly marketplaceRoot: string | null;
+  readonly configuredCount: number;
+  readonly gitMarketplace: CodexGitMarketplace | null;
+  readonly policyDigest: ManagedUpdateEvidence["ownerRecordDigest"];
 }
 
 type PluginSource =
-  | { readonly kind: "local"; readonly path: string }
+  | {
+      readonly kind: "local";
+      readonly path: string;
+      readonly verified: boolean;
+    }
+  | { readonly kind: "external"; readonly locator: string }
   | { readonly kind: "non-local" };
 
 interface StableJsonDocument {
@@ -125,11 +147,22 @@ export interface CodexPluginsScanResult {
 export async function scanCodexPlugins(
   environment: InventoryScanEnvironment,
   commandRunner: InventoryCommandRunner,
+  executablePresent: (executable: string) => Promise<boolean>,
 ): Promise<CodexPluginsScanResult> {
   const home = codexHome(environment);
   const cacheRoot = join(home, "plugins", "cache");
   const runtimeMarketplaceRoots = codexRuntimeMarketplaceRoots(environment);
   const listState = await readInstalledPlugins(home);
+  const codexAvailable =
+    listState.kind === "valid" &&
+    listState.entries.some((entry) => entry.gitMarketplace) &&
+    (await executablePresent(CODEX_EXECUTABLE).catch(() => false));
+  const layerIssue =
+    listState.kind === "valid" &&
+    listState.entries.some((entry) => entry.gitMarketplace)
+      ? await supplementalConfigIssue(environment, home)
+      : null;
+  const checkoutChecks = new Map<string, Promise<string | null>>();
   const materialized =
     listState.kind === "valid"
       ? await Promise.all(
@@ -140,6 +173,13 @@ export async function scanCodexPlugins(
               home,
               cacheRoot,
               entry,
+              codexAvailable,
+              layerIssue,
+              checkoutChecks,
+              incomplete:
+                listState.entries.filter(
+                  (other) => other.marketplaceName === entry.marketplaceName,
+                ).length !== entry.configuredCount,
               runtimeDefault: isRuntimeMarketplace(
                 entry.marketplaceSource,
                 runtimeMarketplaceRoots,
@@ -178,6 +218,65 @@ export async function scanCodexPlugins(
       compareText(left.location.path, right.location.path),
     ),
   };
+}
+
+/** A named upgrade uses Codex's effective configuration, including machine policy. */
+async function supplementalConfigIssue(
+  environment: InventoryScanEnvironment,
+  home: string,
+): Promise<string | null> {
+  const files = await readdir(home).catch(() => null);
+  const managedReason =
+    "Codex managed configuration can supply additional marketplace Plugins";
+  if (!files) return managedReason;
+  for (const name of files) {
+    const policy = /^managed-config-(.*)\.json$/i.exec(name);
+    const canonical = policy
+      ? `managed-config-${policy[1]}.json`
+      : "cloud-config-bundle-cache.json";
+    if (
+      name === canonical ||
+      (name.toLowerCase() === canonical.toLowerCase() &&
+        (await lstat(join(home, canonical))
+          .then(() => true)
+          .catch((error: unknown) => !isMissing(error))))
+    )
+      return managedReason;
+  }
+  for (const path of environment.codexManagedPreferences ?? []) {
+    if (
+      await lstat(path)
+        .then(() => true)
+        .catch((error: unknown) => !isMissing(error))
+    )
+      return "Codex managed preferences can supply additional marketplace Plugins";
+  }
+  if (!environment.codexSystemConfigDirectory) return null;
+  for (const filename of [
+    "config.toml",
+    "managed_config.toml",
+    "requirements.toml",
+  ]) {
+    const path = join(environment.codexSystemConfigDirectory, filename);
+    try {
+      const file = await readStableRegularFile(path, await lstat(path));
+      if (file) {
+        const layer = parseToml(
+          new TextDecoder("utf-8", { fatal: true }).decode(file.bytes),
+        );
+        if (!(
+          "plugins" in layer ||
+          "marketplaces" in layer ||
+          "config_server" in layer
+        ))
+          continue;
+      }
+    } catch (error: unknown) {
+      if (isMissing(error)) continue;
+    }
+    return `the Codex system configuration can change marketplace membership: ${path}`;
+  }
+  return null;
 }
 
 /**
@@ -226,6 +325,7 @@ async function readInstalledPlugins(home: string): Promise<ListState> {
   if (!isRecord(root.plugins)) return { kind: "invalid-configuration" };
   const marketplaces = isRecord(root.marketplaces) ? root.marketplaces : {};
   const cacheRoot = join(home, "plugins", "cache");
+  const policyDigest = digest(file.bytes);
   const entries: CodexPluginEntry[] = [];
   for (const [pluginId, table] of Object.entries(root.plugins)) {
     const separator = pluginId.lastIndexOf("@");
@@ -263,8 +363,38 @@ async function readInstalledPlugins(home: string): Promise<ListState> {
       source:
         marketplaceRoot === null
           ? { kind: "non-local" }
-          : await marketplacePluginSource(marketplaceRoot, name),
+          : await marketplacePluginSource(
+              marketplaceRoot,
+              marketplaceName,
+              name,
+            ),
       marketplaceSource,
+      marketplaceRoot,
+      configuredCount: Object.keys(root.plugins).filter((key) =>
+        key.endsWith(`@${marketplaceName}`),
+      ).length,
+      policyDigest,
+      gitMarketplace:
+        isRecord(marketplace) &&
+        marketplace.source_type === "git" &&
+        marketplaceSource &&
+        marketplaceRoot &&
+        !marketplaceName.startsWith("-") &&
+        (marketplace.ref === undefined ||
+          typeof marketplace.ref === "string") &&
+        (marketplace.sparse_paths === undefined ||
+          (Array.isArray(marketplace.sparse_paths) &&
+            marketplace.sparse_paths.every(
+              (value) => typeof value === "string",
+            )))
+          ? {
+              home,
+              root: marketplaceRoot,
+              source: marketplaceSource,
+              ref: marketplace.ref ?? null,
+              sparsePaths: marketplace.sparse_paths ?? [],
+            }
+          : null,
     });
   }
   return {
@@ -396,6 +526,7 @@ const marketplaceManifestPaths = [
 /** Resolves a Plugin's source tree from the marketplace manifest, if it is local. */
 async function marketplacePluginSource(
   marketplaceRoot: string,
+  marketplaceName: string,
   pluginName: string,
 ): Promise<PluginSource> {
   for (const manifestPath of marketplaceManifestPaths) {
@@ -415,9 +546,10 @@ async function marketplacePluginSource(
       manifest = null;
     }
     if (!isRecord(manifest) || !Array.isArray(manifest.plugins)) break;
-    const listed = manifest.plugins.find(
+    const matches = manifest.plugins.filter(
       (plugin: unknown) => isRecord(plugin) && plugin.name === pluginName,
-    ) as Record<string, unknown> | undefined;
+    ) as Record<string, unknown>[];
+    const listed = matches[0];
     const source = listed?.source;
     const relativeSource =
       typeof source === "string"
@@ -427,10 +559,35 @@ async function marketplacePluginSource(
             typeof source.path === "string"
           ? source.path
           : null;
-    if (relativeSource === null || isAbsolute(relativeSource)) break;
+    if (relativeSource === null) {
+      const locator = externalPluginLocator(source);
+      const root = await realpath(marketplaceRoot).catch(() => null);
+      if (
+        locator &&
+        root &&
+        file &&
+        pathKey(file.canonicalPath) === pathKey(join(root, ...manifestPath)) &&
+        matches.length === 1 &&
+        manifest.name === marketplaceName
+      )
+        return { kind: "external", locator };
+      break;
+    }
+    if (isAbsolute(relativeSource)) break;
     const sourcePath = resolve(marketplaceRoot, relativeSource);
+    const canonical = await realpath(sourcePath).catch(() => null);
+    const rootCanonical = await realpath(marketplaceRoot).catch(() => null);
+    const verified =
+      matches.length === 1 &&
+      manifest.name === marketplaceName &&
+      rootCanonical !== null &&
+      canonical !== null &&
+      file !== null &&
+      pathKey(file.canonicalPath) ===
+        pathKey(join(rootCanonical, ...manifestPath)) &&
+      pathKey(canonical) === pathKey(resolve(rootCanonical, relativeSource));
     return pathIsWithin(marketplaceRoot, sourcePath)
-      ? { kind: "local", path: sourcePath }
+      ? { kind: "local", path: sourcePath, verified }
       : { kind: "non-local" };
   }
   return { kind: "non-local" };
@@ -443,6 +600,10 @@ async function materializePlugin(input: {
   readonly cacheRoot: string;
   readonly entry: CodexPluginEntry;
   readonly runtimeDefault: boolean;
+  readonly layerIssue: string | null;
+  readonly codexAvailable: boolean;
+  readonly incomplete: boolean;
+  readonly checkoutChecks: Map<string, Promise<string | null>>;
 }): Promise<{
   readonly installations: readonly Installation[];
   readonly boundary: PluginBoundary;
@@ -565,6 +726,26 @@ async function materializePlugin(input: {
     otherFindings,
     boundary: {
       id: boundaryId,
+      ...(input.entry.marketplaceSource && input.entry.marketplaceRoot
+        ? {
+            marketplace: pluginMarketplace(
+              input.entry.marketplaceName,
+              input.entry.marketplaceSource,
+              input.entry.name,
+              input.entry.source.kind === "local" && input.entry.source.verified
+                ? localPluginLocator(
+                    portableRelativePath(
+                      input.entry.marketplaceRoot,
+                      input.entry.source.path,
+                    ),
+                  )
+                : input.entry.source.kind === "external"
+                  ? input.entry.source.locator
+                  : null,
+              scope,
+            ),
+          }
+        : {}),
       pluginId: input.entry.pluginId,
       version: input.entry.version,
       adapterId: CODEX_PLUGIN_ADAPTER_ID,
@@ -585,12 +766,14 @@ async function materializePlugin(input: {
           reason: "Codex Plugin availability evidence is not materialized",
         },
       },
-      update: {
-        kind: "unsupported",
-        reason: input.runtimeDefault
-          ? "runtime-default Plugins are outside Update authority"
-          : "Codex has no supported installed-Plugin Update operation",
-      },
+      update: await codexPluginUpdate({
+        ...input,
+        cacheBase,
+        activeRoot,
+        manifest,
+        managed,
+        unsafeReason,
+      }),
       removal: {
         managed,
         fallback: {
@@ -602,6 +785,197 @@ async function materializePlugin(input: {
         supplementalArtifacts: [],
         recordCleanups: [],
       },
+    },
+  };
+}
+
+async function codexPluginUpdate(input: {
+  readonly entry: CodexPluginEntry;
+  readonly home: string;
+  readonly cacheBase: string;
+  readonly activeRoot: string;
+  readonly manifest: PluginManifest;
+  readonly managed: ManagedRemovalEvidence;
+  readonly runtimeDefault: boolean;
+  readonly unsafeReason: string | null;
+  readonly layerIssue: string | null;
+  readonly codexAvailable: boolean;
+  readonly incomplete: boolean;
+  readonly checkoutChecks: Map<string, Promise<string | null>>;
+  readonly commandRunner: InventoryCommandRunner;
+}): Promise<PluginBoundary["update"]> {
+  const { entry, commandRunner } = input;
+  const marketplace = entry.gitMarketplace;
+  if (input.runtimeDefault || !marketplace)
+    return {
+      kind: "unsupported",
+      reason: input.runtimeDefault
+        ? "runtime-default Plugins are outside Update authority"
+        : "Codex marketplace Update requires a configured Git marketplace",
+    };
+  const unresolved = (reason: string) => ({
+    kind: "unresolved" as const,
+    reason,
+  });
+  if (input.unsafeReason) return unresolved(input.unsafeReason);
+  if (input.layerIssue) return unresolved(input.layerIssue);
+  if (input.incomplete)
+    return unresolved(
+      "a configured Codex Plugin in this marketplace has no verified installed boundary",
+    );
+  if (
+    entry.source.kind === "non-local" ||
+    (entry.source.kind === "local" && !entry.source.verified) ||
+    !input.manifest.document ||
+    input.manifest.name !== entry.name
+  )
+    return unresolved(
+      "the marketplace manifest and installed manifest do not establish one Plugin source",
+    );
+  const checked = (path: string) => {
+    let check = input.checkoutChecks.get(path);
+    if (!check) {
+      check = codexCheckoutIssue(path, marketplace, commandRunner);
+      input.checkoutChecks.set(path, check);
+    }
+    return check;
+  };
+  const checkoutIssue = await checked(marketplace.root);
+  if (checkoutIssue) return unresolved(checkoutIssue);
+  const effects: ManagedUpdateEvidence["effects"][number][] = [];
+  const addCheckout = async (path: string) => {
+    effects.push({
+      kind: "codex-marketplace-checkout",
+      path,
+      exists: true,
+      protection: await protectionFor(
+        { path, canonicalPath: path, artifactType: { kind: "directory" } },
+        commandRunner,
+      ),
+    });
+  };
+  await addCheckout(marketplace.root);
+  const nested = await nestedGitCheckouts(input.cacheBase).catch(() => null);
+  if (nested === null)
+    return unresolved("the installed Codex Plugin cache is unreadable");
+  for (const copy of nested) {
+    const version = basename(copy);
+    if (
+      entry.source.kind !== "local" ||
+      entry.source.path !== marketplace.root ||
+      dirname(copy) !== input.cacheBase ||
+      !isSafeVersion(version)
+    )
+      return unresolved(
+        "the Codex Plugin cache contains a Git checkout outside the declared whole-repository installation",
+      );
+    const copyIssue = await checked(copy);
+    if (copyIssue) return unresolved(copyIssue);
+    // Older cached versions can record a different commit. Check the Plugin
+    // and its source in that installed revision before authorizing replacement.
+    const installedSource = await marketplacePluginSource(
+      copy,
+      entry.marketplaceName,
+      entry.name,
+    );
+    const manifest =
+      copy === input.activeRoot
+        ? input.manifest
+        : await readPluginManifest(copy, commandRunner);
+    if (
+      installedSource.kind !== "local" ||
+      !installedSource.verified ||
+      installedSource.path !== copy ||
+      manifest.invalid ||
+      manifest.name !== entry.name ||
+      (manifest.version ?? "local") !== version
+    )
+      return unresolved(
+        "the installed checkout does not identify the same whole-repository Plugin and cache version",
+      );
+    await addCheckout(copy);
+  }
+  const cache = input.managed.effects.find(
+    (effect) => effect.path === input.cacheBase,
+  );
+  if (!cache)
+    return unresolved("the Codex Plugin cache protection is unavailable");
+  effects.push({
+    kind: "mutation-root",
+    path: input.cacheBase,
+    exists: true,
+    protection: cache.protection,
+  });
+  const hash = await hashSkillDirectory(
+    input.activeRoot,
+    nested.includes(input.activeRoot)
+      ? [".git", ".codex-marketplace-install.json"]
+      : [],
+  ).catch(() => null);
+  if (hash === null)
+    return unresolved("the installed Codex Plugin content is unreadable");
+  return {
+    kind: "managed",
+    operation: {
+      adapterId: CODEX_PLUGIN_ADAPTER_ID,
+      operationId: "upgrade-marketplace",
+      availability: input.codexAvailable
+        ? { kind: "available" }
+        : {
+            kind: "unavailable",
+            reason: "the Codex executable is not available",
+          },
+      trust: { kind: "trusted" },
+      owner: {
+        kind: "plugin",
+        pluginId: entry.pluginId,
+        independentlySelectable: false,
+        confidence: "declared",
+      },
+      externalId: entry.marketplaceName,
+      invocation: {
+        kind: "direct",
+        command: {
+          executable: CODEX_EXECUTABLE,
+          arguments: [
+            "plugin",
+            "marketplace",
+            "upgrade",
+            entry.marketplaceName,
+            "--json",
+          ],
+        },
+        workingDirectory: { kind: "isolated-temporary" },
+      },
+      source: {
+        id: stableId("marketplace-source", marketplace.source),
+        url: displayMarketplaceSource(marketplace.source),
+      },
+      ref: marketplace.ref,
+      scope: { kind: "user" },
+      currentRevision: [
+        {
+          kind: "content-hash",
+          path: input.cacheBase,
+          digest: { algorithm: "sha256", digest: hash },
+        },
+      ],
+      ownerRecordDigest: entry.policyDigest,
+      effects,
+      network: {
+        kind: "required",
+        reason:
+          "Codex fetches the named marketplace and refreshes its configured Plugins",
+      },
+      packageDownload: { kind: "none" },
+      localChanges: {
+        kind: "unavailable",
+        reason: "the installed Plugin has no independent Owner content digest",
+      },
+      verifications: [
+        { kind: "owner-state-present", externalId: entry.pluginId },
+        { kind: "revision-content-hash", path: input.cacheBase },
+      ],
     },
   };
 }
@@ -836,6 +1210,7 @@ async function pluginResources(input: {
     {
       kind: "configuration",
       id: "codex-config-state",
+      retainedDuringMarketplaceUpgrade: true,
       location: input.config.location,
       protection: input.config.protection,
       cleanupId: null,
@@ -979,6 +1354,7 @@ async function pluginResources(input: {
     resources.push({
       kind: "configuration",
       id: "persistent-data-retained",
+      retainedDuringMarketplaceUpgrade: true,
       location: dataLocation,
       protection: await protectionFor(dataLocation, input.commandRunner),
       cleanupId: null,

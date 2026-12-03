@@ -1,3 +1,4 @@
+import { isMarketplaceUpgrade } from "./marketplace.js";
 import { z } from "zod";
 
 import {
@@ -29,6 +30,11 @@ export const updateTargetSchema = z.discriminatedUnion("kind", [
     logicalSkillId: nonBlank,
   }),
   z.strictObject({ kind: z.literal("source-group"), groupId: nonBlank }),
+  z.strictObject({ kind: z.literal("marketplace"), marketplaceId: nonBlank }),
+  z.strictObject({
+    kind: z.literal("marketplace-plugin"),
+    pluginBoundaryId: nonBlank,
+  }),
   z.strictObject({ kind: z.literal("plugin"), pluginBoundaryId: nonBlank }),
 ]);
 
@@ -173,6 +179,17 @@ const updateWarningSchema = z.discriminatedUnion("kind", [
 ]);
 
 const updateVerificationCheckSchema = z.strictObject({
+  pluginMember: z
+    .strictObject({
+      agents: z.array(nonBlank),
+      ownerScope: nonBlank.optional(),
+      installedCopyIds: z.array(nonBlank),
+      marketplaceId: nonBlank,
+      pluginKey: nonBlank.nullable(),
+      selectedPlugin: pluginBoundaryFactsSchema,
+      operation: managedUpdateEvidenceSchema,
+    })
+    .optional(),
   id: nonBlank,
   actionId: nonBlank,
   target: updateTargetSchema,
@@ -267,6 +284,21 @@ const verificationResultSchema = z.discriminatedUnion("status", [
 ]);
 
 export const updateReportSchema = z.strictObject({
+  pluginResults: z
+    .array(
+      z.strictObject({
+        checkId: nonBlank,
+        pluginBoundaryId: nonBlank,
+        pluginId: nonBlank,
+        agents: z.array(nonBlank),
+        ownerScope: nonBlank.optional(),
+        scope: scopeSchema,
+        actionId: nonBlank,
+        status: targetResultSchema.shape.status,
+        reason: z.string().nullable(),
+      }),
+    )
+    .optional(),
   schemaVersion: z.literal(1),
   planId: nonBlank,
   inventoryId: nonBlank,
@@ -357,25 +389,44 @@ export function parseUpdatePlan(value: unknown): UpdatePlan {
       "invalid Update Plan: verification is not bound to an action",
     );
   if (
-    plan.verificationChecks.length !== plan.actions.length ||
-    plan.actions.some(
-      (action) =>
-        plan.verificationChecks.filter((check) => check.actionId === action.id)
-          .length !== 1,
-    )
+    plan.actions.some((action) => {
+      const checks = plan.verificationChecks.filter(
+        (check) => check.actionId === action.id,
+      );
+      return (
+        checks.length === 0 ||
+        (checks.length > 1 &&
+          (!isMarketplaceUpgrade(action.operation) ||
+            checks.some((check) => !check.pluginMember) ||
+            new Set(checks.map((check) => check.pluginBoundaryId)).size !==
+              checks.length))
+      );
+    })
   )
     throw new TypeError(
-      "invalid Update Plan: every action requires one lifecycle verification",
+      "invalid Update Plan: every affected boundary requires one verification",
     );
   for (const check of plan.verificationChecks) {
     const action = plan.actions.find((item) => item.id === check.actionId)!;
+    const operation = check.pluginMember?.operation ?? action.operation;
     if (
-      !same(check.source, action.operation.source) ||
-      check.ref !== action.operation.ref ||
-      !same(check.scope, action.operation.scope) ||
-      !same(check.owner, action.operation.owner) ||
-      !same(check.currentRevision, action.operation.currentRevision) ||
-      !same(check.availabilityExpectation, action.availabilityExpectation)
+      check.pluginMember &&
+      (check.pluginMember.selectedPlugin.id !== check.pluginBoundaryId ||
+        !same(operation.invocation, action.operation.invocation) ||
+        operation.adapterId !== action.operation.adapterId ||
+        operation.operationId !== action.operation.operationId)
+    )
+      throw new TypeError(
+        "invalid Update Plan: Plugin verification differs from the approved operation",
+      );
+    if (
+      !same(check.source, operation.source) ||
+      check.ref !== operation.ref ||
+      !same(check.scope, operation.scope) ||
+      !same(check.owner, operation.owner) ||
+      !same(check.currentRevision, operation.currentRevision) ||
+      (!check.pluginMember &&
+        !same(check.availabilityExpectation, action.availabilityExpectation))
     )
       throw new TypeError(
         "invalid Update Plan: verification evidence differs from its action",
@@ -449,14 +500,60 @@ export function parseUpdateReport(value: unknown): UpdateReport {
   const attemptedChecks = report.verificationResults.filter(
     (result) => result.status !== "skipped",
   ).length;
-  if (attemptedChecks > succeeded)
+  const copies = report.pluginResults;
+  if (copies) {
+    if (
+      !copies.length ||
+      new Set(copies.map((copy) => copy.pluginBoundaryId)).size !==
+        copies.length ||
+      new Set(copies.map((copy) => copy.checkId)).size !== copies.length ||
+      new Set(copies.map((copy) => copy.actionId)).size !== actionIds.length ||
+      report.verificationResults.some(
+        (check) => !copies.some((copy) => copy.checkId === check.checkId),
+      )
+    )
+      throw new TypeError(
+        "invalid Update Report: Plugin results must cover the affected copies and actions",
+      );
+    for (const copy of copies) {
+      const action = report.actionResults.find(
+        (item) => item.actionId === copy.actionId,
+      );
+      const check = report.verificationResults.find(
+        (item) => item.checkId === copy.checkId,
+      );
+      if (
+        !action ||
+        (check && check.status !== "skipped" && action.status !== "succeeded")
+      )
+        throw new TypeError(
+          "invalid Update Report: Plugin verification ran without a successful action",
+        );
+      const expected =
+        action.status === "failed"
+          ? "failed"
+          : action.status !== "succeeded"
+            ? "blocked"
+            : check?.status !== "passed"
+              ? "unresolved"
+              : check.changed
+                ? "updated"
+                : "unchanged";
+      if (copy.status !== expected)
+        throw new TypeError(
+          "invalid Update Report: Plugin result differs from its action or verification",
+        );
+    }
+  }
+  if (!copies && attemptedChecks > succeeded)
     throw new TypeError(
       "invalid Update Report: verification ran without a successful action",
     );
   const completedUpdate =
     report.actionResults.length > 0 &&
     succeeded === report.actionResults.length &&
-    report.verificationResults.length === report.actionResults.length &&
+    report.verificationResults.length ===
+      (report.pluginResults?.length || report.actionResults.length) &&
     passed.length === report.verificationResults.length;
   const expectedStatus =
     target.status === "updated" || target.status === "unchanged"

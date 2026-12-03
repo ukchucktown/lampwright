@@ -143,7 +143,15 @@ export function resolveUpdateSelector(
       );
     return { kind: "source-group", groupId: group.id };
   }
-  if (kind === "plugin") {
+  if (kind === "marketplace") {
+    if (!inventory.plugins.some((plugin) => plugin.marketplace?.id === id))
+      throw new PlanningError(
+        "target-not-found",
+        `marketplace selector did not match Inventory: ${id}`,
+      );
+    return { kind, marketplaceId: id };
+  }
+  if (kind === "plugin" || kind === "marketplace-plugin") {
     const plugin = inventory.plugins.find((candidate) => candidate.id === id);
     if (plugin === undefined)
       throw new PlanningError(

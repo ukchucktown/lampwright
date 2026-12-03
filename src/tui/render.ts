@@ -1478,7 +1478,11 @@ function updatePlanBodyLines(
         ),
         "",
       );
-    for (const action of plan.actions)
+    for (const action of plan.actions) {
+      const hasPerCopyChecks = plan.verificationChecks.some(
+        (check) =>
+          check.actionId === action.id && check.pluginMember !== undefined,
+      );
       lines.push(
         style.title(`Action ID: ${action.id}`),
         ...updateActionLines(action).flatMap((line) =>
@@ -1494,13 +1498,12 @@ function updatePlanBodyLines(
             `  Lifecycle facts: ${JSON.stringify(installation.lifecycle)}`,
           ].flatMap((line) => wrapPlanLine(line, width).map(style.muted)),
         ),
-        ...(action.selectedPlugin === null
-          ? []
-          : [
-              `• Selected Plugin boundary: ${JSON.stringify(action.selectedPlugin)}`,
-            ].flatMap((line) => wrapPlanLine(line, width).map(style.muted))),
+        ...(hasPerCopyChecks ? [] : updateEvidenceLines(action)).flatMap(
+          (line) => wrapPlanLine(line, width).map(style.muted),
+        ),
         "",
       );
+    }
     for (const check of plan.verificationChecks)
       lines.push(
         style.title(`Check ID: ${check.id}`),
@@ -1518,6 +1521,9 @@ function updatePlanBodyLines(
           ...describeUpdateAvailabilityExpectation(
             check.availabilityExpectation,
           ),
+          ...(check.pluginMember
+            ? updateEvidenceLines(check.pluginMember)
+            : []),
         ].flatMap((line) => wrapPlanLine(line, width).map(style.muted)),
         "",
       );
@@ -1697,6 +1703,20 @@ function updateActionGroupLines(
 ): readonly string[] {
   const action = group.actions[0];
   const operation = action.operation;
+  const members = state.plan.verificationChecks.filter(
+    (check) => check.actionId === action.id && check.pluginMember,
+  );
+  if (members.length)
+    return [
+      ...members.map(
+        (check) =>
+          `• ${check.pluginId} · ${check.pluginMember!.agents.join(", ")} · ${describeUpdateScope(check.scope, check.pluginMember!.ownerScope)}`,
+      ),
+      `  ${describeUpdateInvocation(operation.invocation)}`,
+      ...(operation.network.kind === "required"
+        ? [`  Network: ${operation.network.reason}`]
+        : []),
+    ];
   const skillCount = affectedUpdateSkillCount(state, group.actions);
   return [
     action.target.kind === "plugin"
@@ -1897,7 +1917,6 @@ function updateActionLines(action: UpdateAction): readonly string[] {
     ...operation.currentRevision.map(
       (revision) => `  - ${describeUpdateRevision(revision)}`,
     ),
-    `• Owner record digest: ${operation.ownerRecordDigest.algorithm}:${operation.ownerRecordDigest.digest}`,
     "• Affected lifecycle boundary:",
     ...operation.effects.map(
       (effect) =>
@@ -1909,6 +1928,18 @@ function updateActionLines(action: UpdateAction): readonly string[] {
     `• Local changes: ${operation.localChanges.kind}${operation.localChanges.kind === "unavailable" ? ` — ${operation.localChanges.reason}` : ` at ${operation.localChanges.path}`}`,
     "• Required approvals:",
     ...action.approvals.map((approval) => `  - ${describeApproval(approval)}`),
+  ];
+}
+
+function updateEvidenceLines({
+  operation,
+  selectedPlugin,
+}: Pick<UpdateAction, "operation" | "selectedPlugin">): readonly string[] {
+  return [
+    ...(selectedPlugin
+      ? [`• Selected Plugin boundary: ${JSON.stringify(selectedPlugin)}`]
+      : []),
+    `• Owner record digest: ${operation.ownerRecordDigest.algorithm}:${operation.ownerRecordDigest.digest}`,
     "• Approved verification evidence:",
     ...operation.verifications.map(
       (verification) => `  - ${describeUpdateVerification(verification)}`,
@@ -2008,6 +2039,13 @@ function updateReportBodyLines(
       `${state.label}: ${String(updated)} updated, ${String(unchanged)} unchanged${report.status === "succeeded" ? "" : ` (${targetStatus})`}`,
     ),
   ];
+  for (const copy of report.pluginResults ?? [])
+    lines.push(
+      ...wrapPlanLine(
+        `${copy.pluginId} · ${copy.agents.join(", ")} · ${describeUpdateScope(copy.scope, copy.ownerScope)}: ${copy.status}${copy.reason ? " — " + copy.reason : ""}`,
+        width,
+      ).map(style.muted),
+    );
   if (state.technicalDetails)
     lines.push(
       "",
@@ -2138,10 +2176,12 @@ function describeUpdateInvocation(
 
 function describeUpdateScope(
   scope: UpdateAction["operation"]["scope"],
+  ownerScope?: string,
 ): string {
-  if (scope.kind === "workspace") return `workspace ${scope.workspacePath}`;
+  if (scope.kind === "workspace")
+    return `${ownerScope ?? "workspace"} ${scope.workspacePath}`;
   if (scope.kind === "agent") return `agent ${scope.agentId}`;
-  return scope.kind;
+  return ownerScope ?? scope.kind;
 }
 
 function describeUpdateRevision(
@@ -2195,6 +2235,8 @@ function describeUpdateTarget(target: UpdateTarget): string {
     return `Logical Skill ${target.logicalSkillId}`;
   if (target.kind === "source-group")
     return `Installation Group ${target.groupId}`;
+  if (target.kind === "marketplace")
+    return `Marketplace ${target.marketplaceId}`;
   return `Plugin ${target.pluginBoundaryId}`;
 }
 
@@ -2792,7 +2834,9 @@ function sectionCell(
   const index = view.offset + row;
   const focused = index === model.sectionIndex;
   const counted = item.entries.filter(
-    (entry) => entry.rowKind !== "plugin-skill",
+    (entry) =>
+      entry.rowKind !== "plugin-skill" &&
+      (!item.updateTarget || entry.expandable),
   );
   const selectable = counted.filter(
     (entry) => entry.selectable ?? entry.target !== null,
@@ -2870,7 +2914,9 @@ function entryCell(
   const displayName =
     entry.rowKind === "plugin-skill"
       ? `${entry.treeBranch === "last" ? "└─" : "├─"} ${entry.name}`
-      : entry.name;
+      : entry.expandable
+        ? `${model.expandedPluginRows?.has(entry.key) ? "▾" : "▸"} ${entry.name}`
+        : entry.name;
   if (width < 11) {
     const compact = fit(`${marker} ${displayName}`, width);
     if (focused) return style.focus(compact);

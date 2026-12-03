@@ -318,6 +318,7 @@
           "maxItems": 1,
           "items": { "type": "object" }
         },
+        "pluginResults": { "type": "array", "items": { "type": "object" } },
         "verificationResults": {
           "type": "array",
           "items": { "type": "object" }

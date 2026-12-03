@@ -604,7 +604,8 @@ export type UpdateLocalChangeEvidence =
   | { readonly kind: "unavailable"; readonly reason: string };
 
 export interface ManagedUpdateEffect {
-  readonly kind: "mutation-root" | "configuration-path";
+  readonly kind:
+    "mutation-root" | "configuration-path" | "codex-marketplace-checkout";
   readonly path: string;
   readonly exists: boolean;
   readonly protection: ProtectionStatus;
@@ -745,6 +746,7 @@ export type PluginResourceKind =
   "agent" | "command" | "hook" | "configuration" | "other";
 
 export interface PluginResource {
+  readonly retainedDuringMarketplaceUpgrade?: true;
   readonly kind: PluginResourceKind;
   readonly id: string;
   readonly location: ArtifactLocation | null;
@@ -795,7 +797,17 @@ export interface GeminiExtensionUpdatePolicy {
   readonly allowPreRelease: boolean | null;
 }
 
+/** Local owner evidence for grouping installed Plugins across harnesses. */
+export interface PluginMarketplace {
+  readonly ownerScope?: string;
+  readonly id: string;
+  readonly name: string;
+  readonly pluginKey: string | null;
+  readonly scope: Scope;
+}
+
 export interface PluginBoundary {
+  readonly marketplace?: PluginMarketplace;
   readonly id: string;
   readonly pluginId: string;
   readonly version: string | null;

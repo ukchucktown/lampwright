@@ -472,6 +472,99 @@ function suspendedEntry(installation = buildInstallation()): DisabledEntry {
 }
 
 describe("Update TUI", () => {
+  it("reviews a marketplace from the section, a shared Plugin from its row, and expands the installed copies", async () => {
+    const marketplace = {
+      id: "source-one",
+      name: "design",
+      pluginKey: "diagram",
+      scope: { kind: "user" as const },
+    };
+    const plugins = ["claude-code", "codex"].map((agent, index) =>
+      buildPluginBoundary({
+        id: agent,
+        pluginId: "diagram-design@design",
+        version: `1.${index}`,
+        marketplace,
+        exposedTo: [agent],
+        ownership: {
+          kind: "plugin",
+          pluginId: "diagram-design@design",
+          independentlySelectable: false,
+          confidence: "declared",
+        },
+      }),
+    );
+    const unresolved = {
+      ...plugins[0]!,
+      id: "ambiguous",
+      marketplace: { ...marketplace, pluginKey: null },
+    };
+    const elsewhere = {
+      ...plugins[0]!,
+      id: "other",
+      marketplace: { ...marketplace, id: "source-two" },
+    };
+    const inventory = buildInventory({
+      installations: [],
+      plugins: [...plugins, unresolved, elsewhere],
+    });
+    const sections = createTuiSections(inventory);
+    expect(sections).toHaveLength(2);
+    expect(
+      sections[0]!.entries.filter((entry) => entry.expandable),
+    ).toHaveLength(2);
+    const single = buildInventory({ installations: [], plugins });
+    const fixture = dependencies(single);
+    const controller = new TuiController(fixture.value);
+    await controller.start();
+    await controller.dispatch({ kind: "update-review" });
+    expect(controller.state).toMatchObject({
+      screen: "update-plan",
+      plan: {
+        intent: {
+          target: { kind: "marketplace", marketplaceId: "source-one" },
+        },
+      },
+    });
+    await controller.dispatch({ kind: "cancel" });
+    await controller.dispatch({ kind: "toggle-select" });
+    await controller.dispatch({ kind: "update-review" });
+    expect(controller.state).toMatchObject({
+      screen: "update-plan",
+      plan: {
+        intent: {
+          target: { kind: "marketplace", marketplaceId: "source-one" },
+        },
+      },
+    });
+    await controller.dispatch({ kind: "cancel" });
+    await controller.dispatch({ kind: "clear-selection" });
+    await controller.dispatch({ kind: "focus", pane: "entries" });
+    await controller.dispatch({ kind: "update-review" });
+    expect(controller.state).toMatchObject({
+      screen: "update-plan",
+      plan: {
+        intent: {
+          target: {
+            kind: "marketplace-plugin",
+            pluginBoundaryId: "claude-code",
+          },
+        },
+      },
+    });
+    await controller.dispatch({ kind: "cancel" });
+    await controller.dispatch({
+      kind: "point-toggle",
+      pane: "entries",
+      index: 0,
+    });
+    expect(renderTui(controller.state, plainTuiTheme)).toContain(
+      "claude-code · 1.0 · user",
+    );
+    expect(renderTui(controller.state, plainTuiTheme)).toContain(
+      "codex · 1.1 · user",
+    );
+  });
   it("counts one logical skill once when two installations change", () => {
     const fixture = equivalentInstallationPlan(2);
     const installationIds = fixture.inventory.installations.map(
