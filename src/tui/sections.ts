@@ -1,3 +1,5 @@
+import { mutationPathKey } from "../model/paths.js";
+import { installedAgentIds } from "../planning/add-agent.js";
 import type {
   Installation,
   InstallationGroup,
@@ -45,9 +47,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       key: `skill:${logical.id}`,
       name: logical.skill.name,
       description: logical.skill.description,
-      exposedTo: [...new Set(members.flatMap((item) => item.exposedTo))].sort(
-        compare,
-      ),
+      ...skillAgents(members),
       paths,
       owner: ownerLabel(members),
       note: entryNote(logical, members),
@@ -90,7 +90,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       key: `installation:${item.id}`,
       name: item.skill.name,
       description: item.skill.description,
-      exposedTo: [...item.exposedTo].sort(compare),
+      ...skillAgents([item]),
       paths: [
         item.location.path,
         ...(item.removal.supplementalArtifacts ?? []).map(
@@ -320,6 +320,71 @@ export function systemPluginSection(
   };
 }
 
+function skillAgents(
+  members: readonly Installation[],
+): Pick<TuiEntry, "exposedTo" | "rowAgentLabels"> {
+  const exposedTo = [
+    ...new Set(members.flatMap((item) => item.exposedTo)),
+  ].sort(compare);
+  if (
+    exposedTo.includes("antigravity") &&
+    exposedTo.includes("antigravity-cli") &&
+    members
+      .filter((item) => item.exposedTo.some(isAntigravityAgent))
+      .every(hasSharedAntigravityDestination)
+  ) {
+    return {
+      exposedTo,
+      rowAgentLabels: exposedTo.filter((agent) => agent !== "antigravity-cli"),
+    };
+  }
+  return { exposedTo };
+}
+
+function isAntigravityAgent(agent: string): boolean {
+  return agent === "antigravity" || agent === "antigravity-cli";
+}
+
+function hasSharedAntigravityDestination(installation: Installation): boolean {
+  const registry = installation.agentDestinations;
+  if (
+    installation.status !== "active" ||
+    installation.removal.primaryArtifactPresent === false ||
+    !installation.exposedTo.includes("antigravity") ||
+    !installation.exposedTo.includes("antigravity-cli") ||
+    registry === undefined
+  )
+    return false;
+
+  const candidates = registry.filter(({ agents }) =>
+    agents.some(isAntigravityAgent),
+  );
+  const [shared] = candidates;
+  if (
+    candidates.length !== 1 ||
+    !shared?.agents.includes("antigravity") ||
+    !shared.agents.includes("antigravity-cli")
+  )
+    return false;
+
+  const presentPaths = [
+    mutationPathKey(installation.location.path),
+    ...(installation.removal.supplementalArtifacts ?? []).map(({ location }) =>
+      mutationPathKey(location.path),
+    ),
+  ];
+  const currentPaths = new Set(
+    registry.map(({ path }) => mutationPathKey(path)),
+  );
+  // Legacy paths can contribute exposures but are absent from the current
+  // registry. Keep both labels if a present path cannot be accounted for.
+  return (
+    presentPaths.includes(mutationPathKey(shared.path)) &&
+    presentPaths.every((path) => currentPaths.has(path)) &&
+    installedAgentIds(installation).has("antigravity-cli")
+  );
+}
+
 interface RowWithMembers {
   readonly entry: TuiEntry;
   readonly members: readonly Installation[];
@@ -377,9 +442,7 @@ function combineIdenticalCopies(
       key: `copies:${ordered.map((row) => row.entry.key).join("+")}`,
       name: first.name,
       description: first.description,
-      exposedTo: [
-        ...new Set(ordered.flatMap((row) => row.entry.exposedTo)),
-      ].sort(compare),
+      ...skillAgents(members),
       paths: ordered.flatMap((row) => row.entry.paths),
       owner: [...new Set(ordered.map((row) => row.entry.owner))].join(", "),
       note: entryNote(null, members),

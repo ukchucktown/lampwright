@@ -3010,7 +3010,7 @@ function entryCell(
   }
   // Every row names its own agents, so a section whose rows agree reads the
   // same way as one whose rows differ.
-  const exposureNote = entry.exposedTo.join(" ");
+  const exposureNote = (entry.rowAgentLabels ?? entry.exposedTo).join(" ");
   const note =
     entry.showNoteInRow === false
       ? ""

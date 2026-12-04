@@ -434,6 +434,11 @@ row also shows a note where it departs from the section, such as `protected`,
 long to read in a row, so they are word-wrapped in the detail area with the
 physical paths.
 
+If Inventory confirms that Antigravity and Antigravity CLI use one shared
+destination for a Skill, the row shows `antigravity` once. CLI-only destinations
+show `antigravity-cli`, and separate or unverified destinations keep their agent
+labels. The Add agent review lists every affected agent.
+
 ## Search and selection
 
 Pressing `/` or typing from the inventory opens global search. Its raw input is

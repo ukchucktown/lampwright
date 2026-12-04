@@ -1866,6 +1866,47 @@ describe("terminal section projection", () => {
     expect(inventory.installations).toHaveLength(3);
   });
 
+  it.each([
+    { other: "codex", expected: ["antigravity", "codex"] },
+    { other: "antigravity-cli", expected: ["antigravity", "antigravity-cli"] },
+  ])(
+    "keeps the correct Antigravity labels when combining with a $other copy",
+    ({ other, expected }) => {
+      const digest = "a".repeat(64);
+      const copies = copiesInventory([
+        { agent: "antigravity", digest },
+        { agent: other, digest },
+      ]);
+      const [first, second] = copies.installations;
+      const agents = ["antigravity", "antigravity-cli"];
+      const shared = {
+        ...first!,
+        exposedTo: agents,
+        harnessExposures: agents.map((harnessId) => ({
+          ...first!.harnessExposures[0]!,
+          harnessId,
+        })),
+        agentDestinations: [{ path: first!.location.path, agents }],
+      };
+      const standAlone = buildInventory({ installations: [shared] });
+      expect(createTuiSections(standAlone)[0]?.entries[0]).toMatchObject({
+        exposedTo: agents,
+        rowAgentLabels: ["antigravity"],
+      });
+
+      const combined = buildInventory({
+        ...copies,
+        installations: [shared, second!],
+      });
+      const sections = createTuiSections(combined);
+      const results = searchResults(sections, "^shared-skill$");
+      expect(results).toHaveLength(1);
+      const entry = results[0]!.entry;
+      expect(entry.exposedTo).toEqual([...new Set([...agents, other])].sort());
+      expect(entry.rowAgentLabels ?? entry.exposedTo).toEqual(expected);
+    },
+  );
+
   it("keeps same-named Skills with different content as separate rows", () => {
     const sections = createTuiSections(
       copiesInventory([

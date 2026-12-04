@@ -20,6 +20,8 @@ import {
 import { runCli, formatCliOutput } from "../src/cli.js";
 import {
   createAddAgentModule,
+  createBrowseModel,
+  createTuiSections,
   createInventoryScanner,
   plan,
   parseInventory,
@@ -203,6 +205,91 @@ describe("Add agent", () => {
       expect(executeBatch).toHaveBeenCalledTimes(1);
       await controller.dispatch({ kind: "cancel" });
       expect(controller.state).toMatchObject({ screen: "browse" });
+    },
+  );
+
+  it.each([
+    { label: "a shared link", paths: ["shared"], agents: ["antigravity"] },
+    {
+      label: "only the legacy CLI link",
+      paths: ["cli"],
+      agents: ["antigravity-cli"],
+    },
+    {
+      label: "two legacy links",
+      paths: ["app", "cli"],
+      agents: ["antigravity", "antigravity-cli"],
+    },
+    {
+      label: "shared and legacy CLI links",
+      paths: ["shared", "cli"],
+      agents: ["antigravity", "antigravity-cli"],
+    },
+    {
+      label: "a verified shared copy",
+      paths: ["copy"],
+      agents: ["antigravity"],
+    },
+    {
+      label: "an unverified shared copy",
+      paths: ["unverified"],
+      agents: ["antigravity", "antigravity-cli"],
+    },
+  ])(
+    "displays the Antigravity agents for $label",
+    async ({ paths, agents }) => {
+      const f = await fixture();
+      const destinations = new Map([
+        ["shared", f.destination],
+        ["app", join(f.home, ".gemini", "antigravity", "skills", "review")],
+        ["cli", join(f.home, ".gemini", "antigravity-cli", "skills", "review")],
+        ["copy", f.destination],
+        ["unverified", f.destination],
+      ]);
+      for (const key of paths) {
+        const path = destinations.get(key)!;
+        await mkdir(dirname(path), { recursive: true });
+        if (key === "copy" || key === "unverified") {
+          await cp(f.source, path, { recursive: true });
+          if (key === "unverified") {
+            await writeFile(join(path, "SKILL.md"), f.bytes + "different\n");
+          }
+        } else {
+          await symlink(
+            f.source,
+            path,
+            process.platform === "win32" ? "junction" : "dir",
+          );
+        }
+      }
+      const inventory = await f.scan();
+      const installation = inventory.installations.find(
+        ({ id }) => id === f.installation.id,
+      )!;
+      const inventoryAgents = installation.exposedTo;
+      expect(
+        inventoryAgents.filter((agent) => agent.startsWith("antigravity")),
+      ).toEqual(
+        paths.length === 1 && paths[0] === "cli"
+          ? ["antigravity-cli"]
+          : ["antigravity", "antigravity-cli"],
+      );
+      const sections = createTuiSections(inventory);
+      expect(sections[0]?.key).toMatch(/^group:/u);
+      const model = createBrowseModel(sections, { rows: 24, columns: 150 });
+      const rendered = renderTui(
+        { screen: "browse", inventory, model },
+        plainTuiTheme,
+      );
+      const row = rendered
+        .split("\n")
+        .find((line) => line.includes("[ ] review"));
+      const expectedAgents = inventoryAgents.filter(
+        (agent) => !agent.startsWith("antigravity") || agents.includes(agent),
+      );
+      expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe(
+        expectedAgents.join(" "),
+      );
     },
   );
 

@@ -148,6 +148,8 @@ export interface TuiEntry {
   readonly name: string;
   readonly description: string | null;
   readonly exposedTo: readonly string[];
+  /** Agent labels for the Inventory row when they differ from the reported IDs. */
+  readonly rowAgentLabels?: readonly string[];
   readonly paths: readonly string[];
   readonly owner: string;
   /** Supplemental row context, such as protection or a Plugin's harness. */
