@@ -161,7 +161,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
 
   const marketplaces = new Map<string, PluginBoundary[]>();
   for (const plugin of inventory.plugins) {
-    if (!plugin.marketplace) continue;
+    if (plugin.runtimeDefault || !plugin.marketplace) continue;
     const members = marketplaces.get(plugin.marketplace.id) ?? [];
     members.push(plugin);
     marketplaces.set(plugin.marketplace.id, members);
@@ -192,6 +192,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
         ].sort(compare);
         const parent: TuiEntry = {
           key,
+          rowKind: "plugin",
           name: anchor.pluginId,
           description:
             "Enter expands the installed copies. Press u to review Update across agents.",
@@ -208,11 +209,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
           },
         };
         const children = copies.flatMap((copy) => {
-          const scope = copy.marketplace!.scope;
-          const scopeLabel =
-            scope.kind === "workspace"
-              ? `${copy.marketplace!.ownerScope ?? scope.kind} ${scope.workspacePath}`
-              : (copy.marketplace!.ownerScope ?? scope.kind);
+          const scopeLabel = marketplaceScopeLabel(copy.marketplace!);
           const [boundary, ...skills] = pluginEntries(copy, installations);
           const enabled = copy.availability.status !== "disabled";
           return [
@@ -251,7 +248,9 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
   }
   const inventoryPlugins = inventory.plugins.filter(
     (plugin) =>
-      !plugin.marketplace && plugin.availability.status !== "disabled",
+      !plugin.runtimeDefault &&
+      !plugin.marketplace &&
+      plugin.availability.status !== "disabled",
   );
   if (inventoryPlugins.length > 0)
     sections.push({
@@ -259,7 +258,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       label: "Plugins",
       detail:
         "select a custom Plugin parent: enter reviews removal, d reviews disable, and u reviews Update",
-      selectable: inventoryPlugins.some((plugin) => !plugin.runtimeDefault),
+      selectable: true,
       target: null,
       entries: [...inventoryPlugins]
         .sort((left, right) =>
@@ -293,7 +292,32 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       ),
     });
 
+  const systemPlugins = systemPluginSection(inventory.plugins, installations);
+  if (systemPlugins !== null) sections.push(systemPlugins);
+
   return sections;
+}
+
+export function systemPluginSection(
+  plugins: readonly PluginBoundary[],
+  installations: ReadonlyMap<Installation["id"], Installation>,
+): TuiSection | null {
+  const runtime = plugins.filter((plugin) => plugin.runtimeDefault);
+  if (runtime.length === 0) return null;
+  return {
+    key: "system-plugins",
+    label: "System plugins",
+    detail: "supplied by an agent runtime · protected",
+    selectable: false,
+    target: null,
+    entries: runtime
+      .sort(
+        (left, right) =>
+          compare(pluginDisplayName(left), pluginDisplayName(right)) ||
+          compare(left.id, right.id),
+      )
+      .flatMap((plugin) => pluginEntries(plugin, installations)),
+  };
 }
 
 interface RowWithMembers {
@@ -403,11 +427,17 @@ export function pluginEntries(
   const resources = plugin.resources
     .map((resource) => resource.location?.path)
     .filter((path): path is string => path !== undefined);
+  const marketplace = plugin.marketplace;
   const boundary: TuiEntry = {
     key: `plugin:${plugin.id}`,
+    rowKind: "plugin",
     name: pluginDisplayName(plugin),
     description: plugin.runtimeDefault
-      ? `Agent-supplied Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources.`
+      ? `Agent-supplied Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. ${
+          marketplace
+            ? `Marketplace ${marketplace.name} · ${marketplaceScopeLabel(marketplace)} · ${plugin.availability.status}.`
+            : `Availability is ${plugin.availability.status}.`
+        }`
       : `Custom Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. Enter reviews complete removal. Press d for whole-Plugin disable or u for complete Update.`,
     exposedTo: [...plugin.exposedTo].sort(compare),
     paths: [...new Set(resources)],
@@ -419,6 +449,7 @@ export function pluginEntries(
       .filter((value): value is string => value !== null && value !== "")
       .join(" · "),
     showNoteInRow: false,
+    ...(plugin.runtimeDefault ? { selectable: false } : {}),
     target: plugin.runtimeDefault
       ? null
       : { kind: "plugin", pluginBoundaryId: plugin.id },
@@ -446,6 +477,14 @@ export function pluginEntries(
     selectable: false,
   }));
   return [boundary, ...skillRows];
+}
+
+function marketplaceScopeLabel(
+  marketplace: NonNullable<PluginBoundary["marketplace"]>,
+): string {
+  const { scope } = marketplace;
+  const label = marketplace.ownerScope ?? scope.kind;
+  return scope.kind === "workspace" ? `${label} ${scope.workspacePath}` : label;
 }
 
 function pluginDisplayName(plugin: PluginBoundary): string {

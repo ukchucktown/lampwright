@@ -141,8 +141,8 @@ export interface TuiEntry {
   readonly expandable?: boolean;
   readonly parentKey?: string;
   readonly key: string;
-  /** Read-only child rows provide context for a selectable parent boundary. */
-  readonly rowKind?: "plugin-skill";
+  /** A Plugin row or a read-only row for one of its owned Skills. */
+  readonly rowKind?: "plugin" | "plugin-skill";
   /** Tree connector used when rendering a child beneath its Plugin. */
   readonly treeBranch?: "middle" | "last";
   readonly name: string;

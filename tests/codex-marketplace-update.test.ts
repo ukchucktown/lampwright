@@ -214,6 +214,71 @@ describe("Codex Git marketplace Update evidence", () => {
         .status,
     ).toBe("disabled");
   });
+  it("blocks an Update that targets or can refresh a runtime-default Codex Plugin", async () => {
+    const { scanner } = await marketplaceFixture();
+    const ordinary = await scanner.scan({});
+    const runtime = ordinary.plugins.find(
+      (plugin) => plugin.availability.status === "disabled",
+    )!;
+    const custom = ordinary.plugins.find((plugin) => plugin.id !== runtime.id)!;
+    const customSelector = `plugin:${custom.id}`;
+
+    const ordinaryResult = await runCli(
+      ["update", customSelector, "--dry-run"],
+      { scan: async () => ordinary },
+    );
+    expect(ordinaryResult.exitCode).toBe(0);
+    expect(ordinaryResult.output).toMatchObject({
+      kind: "update-plan",
+      plan: { blocks: [], actions: [{ kind: "managed-update" }] },
+    });
+
+    // Preserve the native command's real affected set, but mark one member as
+    // supplying runtime content without its own Update authority.
+    const inventory = {
+      ...ordinary,
+      plugins: ordinary.plugins.map((plugin) =>
+        plugin === runtime
+          ? {
+              ...plugin,
+              runtimeDefault: true,
+              update: {
+                kind: "unsupported" as const,
+                reason: "agent runtime controls this Plugin",
+              },
+            }
+          : plugin,
+      ),
+    };
+    const executeUpdate = vi.fn();
+    for (const selector of [
+      `plugin:${runtime.id}`,
+      `marketplace-plugin:${runtime.id}`,
+      `marketplace:${runtime.marketplace!.id}`,
+      customSelector,
+    ]) {
+      const result = await runCli(["update", selector, "--yes"], {
+        scan: async () => inventory,
+        executeUpdate,
+      });
+      expect(result.exitCode).toBe(3);
+      expect(result.output).toMatchObject({
+        kind: "update-plan",
+        plan: {
+          actions: [],
+          blocks: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "runtime-default-plugin",
+              target: { kind: "plugin", pluginBoundaryId: runtime.id },
+              overridable: false,
+            }),
+          ]),
+        },
+      });
+    }
+    expect(executeUpdate).not.toHaveBeenCalled();
+  });
+
   it("requires the exact checkout directory and accepts equivalent Windows drive and separator spellings", async () => {
     const { scan } = await marketplaceFixture();
     const update = (await scan())[0]!.update;

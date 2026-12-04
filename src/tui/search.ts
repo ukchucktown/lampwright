@@ -72,9 +72,8 @@ function projectResults(
 ): readonly TuiSearchResult[] {
   return sections.flatMap((section) =>
     section.entries
-      // Plugin boundaries are removable UI entries, but are not Skills and
-      // therefore do not participate in a Skill-name search.
-      .filter((entry) => entry.target?.kind !== "plugin" && !entry.updateTarget)
+      // A Skill-name search includes owned Skills and omits Plugin rows.
+      .filter((entry) => entry.rowKind !== "plugin")
       .filter((entry) => matches(entry.name))
       .map((entry) => ({
         entry,

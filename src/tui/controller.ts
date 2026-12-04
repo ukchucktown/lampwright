@@ -2100,6 +2100,8 @@ function updateSelection(state: TuiBrowseState): {
     };
   }
   const section = currentSection(state.model);
+  if (section?.key === "system-plugins")
+    return { target: null, notice: "Runtime-default Plugins are read-only." };
   if (state.model.focus === "sections" && section?.updateTarget)
     return { target: section.updateTarget, notice: "" };
   const entry = currentEntry(state.model);

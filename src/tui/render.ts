@@ -2809,11 +2809,12 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
       { key: "tab", label: "pane" },
     ];
   const entry = model.focus === "entries" ? currentEntry(model) : null;
-  const readOnlyRow =
+  const readOnlyFocus =
     selected === 0 &&
-    entry !== null &&
-    !(entry.selectable ?? entry.target !== null);
-  if (readOnlyRow)
+    (entry === null
+      ? currentSection(model)?.selectable === false
+      : !(entry.selectable ?? entry.target !== null));
+  if (readOnlyFocus)
     return [
       { key: "/", label: "search" },
       { key: "tab", label: "pane" },
@@ -2832,7 +2833,16 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
           ...(addAgentEntry(state)?.addAgentInstallations?.length
             ? [{ key: "+", label: "add agent" }]
             : []),
-          { key: "enter", label: "remove" },
+          {
+            key: "enter",
+            label:
+              entry?.expandable &&
+              (selected === 0 || model.selected.has(entry.key))
+                ? model.expandedPluginRows?.has(entry.key)
+                  ? "collapse"
+                  : "expand"
+                : "remove",
+          },
           { key: "u", label: "update" },
           { key: "d", label: "disable" },
         ]),
@@ -2992,9 +3002,7 @@ function entryCell(
   const displayName =
     entry.rowKind === "plugin-skill"
       ? `${entry.treeBranch === "last" ? "└─" : "├─"} ${entry.name}`
-      : entry.expandable
-        ? `${model.expandedPluginRows?.has(entry.key) ? "▾" : "▸"} ${entry.name}`
-        : entry.name;
+      : entry.name;
   if (width < 11) {
     const compact = fit(`${marker} ${displayName}`, width);
     if (focused) return style.focus(compact);
@@ -3044,10 +3052,17 @@ function disabledRows(sections: readonly TuiSection[]): number {
   const disabled = sections
     .filter((section) => section.key.startsWith("disabled-"))
     .reduce((count, section) => count + section.entries.length, 0);
-  const plugins =
-    sections
-      .find((section) => section.key === "plugins")
-      ?.entries.filter((entry) => entry.rowKind !== "plugin-skill").length ?? 0;
+  const plugins = sections
+    .filter(
+      (section) =>
+        section.key === "plugins" || section.key === "system-plugins",
+    )
+    .reduce(
+      (count, section) =>
+        count +
+        section.entries.filter((entry) => entry.rowKind === "plugin").length,
+      0,
+    );
   return disabled + plugins;
 }
 

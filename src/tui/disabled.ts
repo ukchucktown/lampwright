@@ -2,7 +2,11 @@ import type { AvailabilityTarget } from "../availability/types.js";
 import type { DisabledEntry } from "../disabled-storage/types.js";
 import type { Installation, Inventory } from "../model/types.js";
 import type { TuiEntry, TuiSection } from "./types.js";
-import { createTuiSections, pluginEntries } from "./sections.js";
+import {
+  createTuiSections,
+  pluginEntries,
+  systemPluginSection,
+} from "./sections.js";
 
 /** A display projection only; it never infers identity or mutates availability. */
 export function createDisabledSections(
@@ -86,46 +90,42 @@ export function createDisabledSections(
   const disabledPlugins = inventory.plugins.filter(
     (plugin) => plugin.availability.status === "disabled",
   );
-  if (disabledPlugins.length > 0) {
-    const installations = new Map(
-      inventory.installations.map((installation) => [
-        installation.id,
-        installation,
-      ]),
-    );
+  const customPlugins = disabledPlugins.filter(
+    (plugin) => !plugin.runtimeDefault,
+  );
+  const installations = new Map(
+    inventory.installations.map((installation) => [
+      installation.id,
+      installation,
+    ]),
+  );
+  if (customPlugins.length > 0)
     sections.push({
       key: "plugins",
       label: "Plugins",
       detail: "whole Plugins disabled by native harness configuration",
-      selectable: disabledPlugins.some((plugin) => !plugin.runtimeDefault),
+      selectable: true,
       target: null,
-      entries: disabledPlugins.flatMap((plugin) =>
-        pluginEntries(plugin, installations).map((entry, index) =>
-          index === 0
-            ? {
-                ...entry,
-                description: `Disabled whole Plugin with ${String(plugin.installationIds.length)} owned Skills and ${String(plugin.resources.length)} other known resources.`,
-                target: null,
-                availabilityTargets: plugin.runtimeDefault
-                  ? []
-                  : [
-                      {
-                        kind: "plugin" as const,
-                        pluginBoundaryId: plugin.id,
-                      },
-                    ],
-                selectable: !plugin.runtimeDefault,
-              }
-            : entry,
-        ),
-      ),
+      entries: customPlugins.flatMap((plugin) => {
+        const [boundary, ...skills] = pluginEntries(plugin, installations);
+        return [
+          {
+            ...boundary!,
+            description: `Disabled whole Plugin with ${String(plugin.installationIds.length)} owned Skills and ${String(plugin.resources.length)} other known resources.`,
+            target: null,
+            selectable: true,
+          },
+          ...skills,
+        ];
+      }),
     });
-  }
   sections.push(
     ...createTuiSections(inventory).filter(
       (candidate) => candidate.key === "system",
     ),
   );
+  const systemPlugins = systemPluginSection(disabledPlugins, installations);
+  if (systemPlugins !== null) sections.push(systemPlugins);
   return sections;
 }
 

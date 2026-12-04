@@ -2093,13 +2093,16 @@ describe("terminal section projection", () => {
       installations: [],
       plugins: [custom, runtime],
     });
-    const plugins = createTuiSections(inventory).find(
-      (section) => section.key === "plugins",
+    const sections = createTuiSections(inventory);
+    const plugins = sections.find((section) => section.key === "plugins")!;
+    const system = sections.find(
+      (section) => section.key === "system-plugins",
     )!;
+    expect(system.selectable).toBe(false);
     const customEntry = plugins.entries.find(
       (entry) => entry.key === `plugin:${custom.id}`,
     )!;
-    const runtimeEntry = plugins.entries.find(
+    const runtimeEntry = system.entries.find(
       (entry) => entry.key === `plugin:${runtime.id}`,
     )!;
 
@@ -2112,24 +2115,12 @@ describe("terminal section projection", () => {
       note: expect.stringContaining("protected"),
     });
     expect(
-      selectionTargets([plugins], new Set([customEntry.key, runtimeEntry.key])),
+      selectionTargets(sections, new Set([customEntry.key, runtimeEntry.key])),
     ).toEqual([{ kind: "plugin", pluginBoundaryId: custom.id }]);
 
-    const customFocused = createBrowseModel([plugins], {
+    const runtimeFocused = createBrowseModel([system], {
       rows: 24,
       columns: 100,
-    });
-    const customLines = renderBrowseLines(
-      { screen: "browse", inventory, model: customFocused },
-      plainTuiTheme,
-    );
-    expect(
-      customLines.find((line) => line.includes("runtime-plugin@1.0.0")),
-    ).not.toContain("protected");
-
-    const runtimeFocused = reduceBrowse(customFocused, {
-      kind: "point-entry",
-      index: plugins.entries.indexOf(runtimeEntry),
     });
     expect(
       renderBrowseLines(

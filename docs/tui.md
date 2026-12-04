@@ -402,23 +402,28 @@ Sections come from declared evidence, never from a name or a path:
   content of one copy changes, that copy shows as a separate row again. A
   Plugin-owned Skill, a System Skill, and a Skill in an Installation Group never
   join a combined row.
-- One section per identified Plugin marketplace. With nothing staged, press
-  `u` on the section to review Update for all its installed Plugins. Each
+- One section per identified marketplace with custom Plugins. With nothing
+  staged, press `u` on the section to review Update for the marketplace. Each
   Plugin row lists the agents that have it. Press `u` on that row to review
   Update across those agents. Enter expands the row to show each installed
   copy, its version, Scope, and availability. If a Codex upgrade can affect
   other Plugins, the review names them before confirmation. Press `d` to
   inspect the Owner record hash and the verification checks for each copy.
-- `Plugins` lists visible Plugin boundaries without an identified marketplace.
-  An installed copy shows its owned Skills and resources. On a custom,
+- `Plugins` lists visible custom Plugin boundaries without an identified
+  marketplace. An installed copy shows its owned Skills and resources. On an
   enabled copy, Enter reviews removal, `d` reviews Native Disable, and `u`
-  reviews Update. The runtime protects its default Plugins. Skill rows under
-  a Plugin are read-only. Focus one to see its description and paths.
+  reviews Update. Skill rows under a Plugin are read-only. Focus one to see
+  its description and paths.
 - `System skills`, present but not selectable. The section lists the Skills
   that an agent runtime supplies and the Skills that the account service of an
   agent supplies. For a Claude synced Skill, the owner shows `account sync` and
   the source that the synced manifest declares. Its rows draw no checkbox,
   because offering one would invite a click that can only be refused.
+- `System plugins` lists runtime-default Plugins, even if Inventory identifies
+  their marketplace. The read-only rows show the Plugin version, agents,
+  owned Skills, and known resources. Focus a Plugin to see its availability
+  and any recorded marketplace and Scope. In Disabled, the section lists only
+  disabled runtime-default Plugins.
 
 A section header carries what its entries share: how many, the Owner, the
 Scope, and the path count. Each row shows the agents that can load its Skill.
