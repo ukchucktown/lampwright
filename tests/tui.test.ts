@@ -1061,12 +1061,12 @@ describe("terminal theme", () => {
     const rows = [lines[4]!, lines[5]!].map(entryPane);
 
     // The fixture gives both Skills the same two agents.
-    for (const row of rows) expect(row).toMatch(/claude-code codex/u);
+    for (const row of rows) expect(row).toMatch(/claude codex/u);
     expect(rows[0]).toMatch(/^\[ \] alpha /u);
     expect(rows[1]).toMatch(/^\[ \] beta /u);
     // The section header keeps the shared facts and leaves the agents to the rows.
     expect(header).toContain("2 entries");
-    expect(header).not.toContain("claude-code");
+    expect(header).not.toContain("claude");
   });
 
   it("selects and clears a whole section without a notice", () => {
@@ -1861,6 +1861,17 @@ describe("terminal section projection", () => {
     expect(
       searchResults(sections, "shared").map((result) => result.entry.key),
     ).toEqual([row.key]);
+    const model = createBrowseModel(sections, { rows: 24, columns: 150 });
+    const preview = renderTui(
+      {
+        screen: "search",
+        browse: { inventory, model, view: "inventory" },
+        model: createSearchModel(model),
+      },
+      plainTuiTheme,
+    );
+    expect(preview).toContain("Exposure: claude, codex, gemini-cli");
+    expect(preview).toContain("/fixtures/claude-code/shared-skill");
     // Presentation only: the Inventory still holds one record for each copy.
     expect(inventory.logicalSkills).toHaveLength(3);
     expect(inventory.installations).toHaveLength(3);
@@ -2894,7 +2905,7 @@ describe("global name-regex search", () => {
         styleTui(theme, "selected", "[x] antigravity-cli").slice(0, -4),
       );
       expect(color).toContain(
-        styleTui(theme, "focus", "[ ] claude-code").slice(0, -4),
+        styleTui(theme, "focus", "[ ] claude").slice(0, -4),
       );
       const typed = renderTui(
         { ...picker, picker: { ...picker.picker, query: "agy", index: 0 } },

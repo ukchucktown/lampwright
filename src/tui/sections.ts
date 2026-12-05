@@ -8,6 +8,7 @@ import type {
   PluginBoundary,
   RemovalTarget,
 } from "../model/types.js";
+import { agentLabel } from "./agent-label.js";
 import type { TuiEntry, TuiSection } from "./types.js";
 
 /**
@@ -216,7 +217,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
             {
               ...boundary!,
               parentKey: key,
-              name: `  ${copy.exposedTo.join(", ")} · ${copy.version ?? "unknown version"} · ${scopeLabel} · ${copy.availability.status}`,
+              name: `  ${copy.exposedTo.map(agentLabel).join(", ")} · ${copy.version ?? "unknown version"} · ${scopeLabel} · ${copy.availability.status}`,
               target: enabled ? boundary!.target : null,
               availabilityTargets: enabled
                 ? (boundary!.availabilityTargets ?? [])
@@ -506,7 +507,7 @@ export function pluginEntries(
     paths: [...new Set(resources)],
     owner: plugin.adapterId ?? "plugin",
     note: [
-      plugin.exposedTo.join(", "),
+      plugin.exposedTo.map(agentLabel).join(", "),
       plugin.runtimeDefault ? "agent default · protected" : "custom Plugin",
     ]
       .filter((value): value is string => value !== null && value !== "")
@@ -586,10 +587,11 @@ function entryNote(
     ),
   ].sort(compare);
   if (disabled.length > 0 && enabled.length + unresolved.length > 0) {
-    notes.push(`disabled in ${disabled.join(", ")}`);
-    if (enabled.length > 0) notes.push(`enabled in ${enabled.join(", ")}`);
+    notes.push(`disabled in ${disabled.map(agentLabel).join(", ")}`);
+    if (enabled.length > 0)
+      notes.push(`enabled in ${enabled.map(agentLabel).join(", ")}`);
     if (unresolved.length > 0)
-      notes.push(`unresolved in ${unresolved.join(", ")}`);
+      notes.push(`unresolved in ${unresolved.map(agentLabel).join(", ")}`);
   }
   if (
     members.some(

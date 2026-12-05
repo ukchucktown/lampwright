@@ -557,13 +557,13 @@ describe("Update TUI", () => {
     const collapsed = renderTui(controller.state, plainTuiTheme);
     expect(collapsed).toContain("[ ] diagram-design@design");
     expect(collapsed).toContain("enter expand");
-    expect(collapsed).not.toContain("claude-code · 1.0 · user");
+    expect(collapsed).not.toContain("claude · 1.0 · user");
     const enter = parseRawTuiAction(controller.state, "\r", { name: "return" });
     await controller.dispatch(enter);
     const expanded = renderTui(controller.state, plainTuiTheme);
     expect(expanded).toContain("[ ] diagram-design@design");
     expect(expanded).toContain("enter collapse");
-    expect(expanded).toContain("claude-code · 1.0 · user");
+    expect(expanded).toContain("claude · 1.0 · user");
     expect(expanded).toContain("codex · 1.1 · user");
     await controller.dispatch(enter);
     expect(renderTui(controller.state, plainTuiTheme)).not.toContain(

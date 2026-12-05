@@ -4,6 +4,7 @@ import {
   filteredAgents,
   agentPickerLayout,
   addAgentEntry,
+  addAgentResultMessage,
 } from "./agent-picker.js";
 import { stringifyModel } from "../model/json.js";
 import type {
@@ -382,11 +383,17 @@ export class TuiController {
           }
           await this.start(latest.browse.model.viewport);
           const browse = this.stateValue;
-          if (browse.screen === "browse")
+          if (browse.screen === "browse") {
+            const [result] = report.results;
+            const notice =
+              report.results.length === 1 && result?.message === report.message
+                ? addAgentResultMessage(state.installation.skill.name, result)
+                : report.message;
             this.stateValue = {
               ...browse,
-              model: { ...browse.model, notice: report.message },
+              model: { ...browse.model, notice },
             };
+          }
         })
         .catch((error: unknown) => this.fail(error));
     }

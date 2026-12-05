@@ -1,3 +1,5 @@
+import type { AddAgentDestinationResult } from "../execution/add-agent.js";
+import { agentLabel } from "./agent-label.js";
 import { searchLayout, searchPosition } from "./search.js";
 import { currentEntry } from "./browse.js";
 import type {
@@ -14,15 +16,36 @@ export function filteredAgents(
 
 function matchingAgents(agents: readonly string[], value: string) {
   const query = value.trim().toLowerCase();
-  return agents.filter(
-    (agent) =>
-      agentLabel(agent).includes(query) ||
-      agentLabel(agent).replaceAll("-", " ").includes(query),
+  return agents.filter((agent) =>
+    [agent, agentPickerLabel(agent)].some(
+      (label) =>
+        label.includes(query) || label.replaceAll("-", " ").includes(query),
+    ),
   );
 }
 
-export function agentLabel(agent: string): string {
-  return agent === "antigravity-cli" ? "antigravity-cli (agy)" : agent;
+export function agentPickerLabel(agent: string): string {
+  return agent === "antigravity-cli"
+    ? "antigravity-cli (agy)"
+    : agentLabel(agent);
+}
+
+export function addAgentResultMessage(
+  skill: string,
+  result: AddAgentDestinationResult,
+): string {
+  if (result.destination !== null) {
+    for (const agent of result.agents) {
+      const label = agentLabel(agent);
+      if (
+        label !== agent &&
+        result.message ===
+          `${skill} is available to ${agent} at ${result.destination}.`
+      )
+        return `${skill} is available to ${label} at ${result.destination}.`;
+    }
+  }
+  return result.message;
 }
 
 export function agentPickerLayout(
@@ -39,7 +62,7 @@ export function agentPickerLayout(
     emptyMessage = "All supported agents already have this skill.";
   else if (installedMatches.length === 1) {
     const agent = installedMatches[0]!;
-    emptyMessage = `${agent === "antigravity-cli" ? "Antigravity CLI" : agent} already has this skill.`;
+    emptyMessage = `${agent === "antigravity-cli" ? "Antigravity CLI" : agentLabel(agent)} already has this skill.`;
   } else if (installedMatches.length > 1)
     emptyMessage = `All ${installedMatches.length} matching agents already have this skill.`;
   const { index, scroll } = searchPosition(

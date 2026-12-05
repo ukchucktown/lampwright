@@ -7,10 +7,12 @@ import {
   modalSurface,
   fullPaneSize,
 } from "./overlay.js";
+import { agentLabel } from "./agent-label.js";
 import {
-  agentLabel,
+  agentPickerLabel,
   agentPickerLayout,
   addAgentEntry,
+  addAgentResultMessage,
 } from "./agent-picker.js";
 import type {
   ApprovalRequirement,
@@ -473,16 +475,25 @@ function agentReviewBodyLines(
           : style.error;
       lines.push(
         "",
-        ...wrap(`${result.status} · ${result.agents.join(", ")}`, resultPaint),
+        ...wrap(
+          `${result.status} · ${result.agents.map(agentLabel).join(", ")}`,
+          resultPaint,
+        ),
         ...(result.destination ? wrap(result.destination, plain) : []),
-        ...wrap(result.message, style.muted),
+        ...wrap(
+          addAgentResultMessage(state.installation.skill.name, result),
+          style.muted,
+        ),
       );
     }
     return lines;
   }
   const scope = state.installation.scope;
   lines.push(
-    ...wrap(`Selected: ${state.plan.selectedAgents.join(", ")}`, plain),
+    ...wrap(
+      `Selected: ${state.plan.selectedAgents.map(agentLabel).join(", ")}`,
+      plain,
+    ),
     ...wrap(
       `Scope: ${scope.kind === "workspace" ? scope.workspacePath : scope.kind}`,
       plain,
@@ -495,7 +506,7 @@ function agentReviewBodyLines(
     lines.push(
       "",
       ...wrap(
-        `${item.action === "link" ? "Create link" : item.action} · ${item.agents.join(", ") || item.agent}`,
+        `${item.action === "link" ? "Create link" : item.action} · ${item.agents.map(agentLabel).join(", ") || agentLabel(item.agent)}`,
         item.action === "blocked" ? style.error : plain,
       ),
       ...wrap(item.destination ?? "Destination unavailable", plain),
@@ -1110,7 +1121,7 @@ function availabilityPlanBodyLines(
         );
         lines.push(
           ...wrapPlanLine(
-            `Native Plugin: ${operation} ${plugins.map((plugin) => plugin.pluginId).join(", ")} in ${harnesses.join(", ")} by changing harness configuration. ${String(ownedSkills.size)} owned Skill${ownedSkills.size === 1 ? "" : "s"} and ${String(resources)} other known resource${resources === 1 ? "" : "s"} remain installed and change availability together.`,
+            `Native Plugin: ${operation} ${plugins.map((plugin) => plugin.pluginId).join(", ")} in ${harnesses.map(agentLabel).join(", ")} by changing harness configuration. ${String(ownedSkills.size)} owned Skill${ownedSkills.size === 1 ? "" : "s"} and ${String(resources)} other known resource${resources === 1 ? "" : "s"} remain installed and change availability together.`,
             width,
           ).map(style.active),
         );
@@ -1131,7 +1142,7 @@ function availabilityPlanBodyLines(
       ].sort();
       lines.push(
         ...wrapPlanLine(
-          `Native: ${operation === "disable" ? "hide" : "show"} ${skills.join(", ")} ${operation === "disable" ? "from" : "in"} ${harnesses.join(", ")} by changing harness configuration; the Skill remains installed.`,
+          `Native: ${operation === "disable" ? "hide" : "show"} ${skills.join(", ")} ${operation === "disable" ? "from" : "in"} ${harnesses.map(agentLabel).join(", ")} by changing harness configuration; the Skill remains installed.`,
           width,
         ).map(style.active),
       );
@@ -1163,7 +1174,7 @@ function availabilityPlanBodyLines(
             );
       lines.push(
         ...wrapPlanLine(
-          `Suspended: restore ${action.entry.operation.displayNames.join(", ")} from Disabled Storage to ${String(paths.length)} exact original path${paths.length === 1 ? "" : "s"} without overwriting anything. This enables ${[...new Set(action.entry.harnessExposures.map((x) => x.harnessId))].sort().join(", ") || "its recorded harnesses"}.`,
+          `Suspended: restore ${action.entry.operation.displayNames.join(", ")} from Disabled Storage to ${String(paths.length)} exact original path${paths.length === 1 ? "" : "s"} without overwriting anything. This enables ${[...new Set(action.entry.harnessExposures.map((x) => x.harnessId))].sort().map(agentLabel).join(", ") || "its recorded harnesses"}.`,
           width,
         ).map(style.active),
       );
@@ -1405,7 +1416,7 @@ function availabilityTargetLabel(
     const harnesses = installation.harnessExposures
       .map((exposure) => exposure.harnessId)
       .sort();
-    return `${installation.skill.name}${harnesses.length === 0 ? "" : ` (${harnesses.join(", ")})`}`;
+    return `${installation.skill.name}${harnesses.length === 0 ? "" : ` (${harnesses.map(agentLabel).join(", ")})`}`;
   }
   if (target.kind === "logical-skill")
     return (
@@ -1419,7 +1430,7 @@ function availabilityTargetLabel(
     );
     return plugin === undefined
       ? target.pluginBoundaryId
-      : `${plugin.pluginId} (${plugin.exposedTo.join(", ")})`;
+      : `${plugin.pluginId} (${plugin.exposedTo.map(agentLabel).join(", ")})`;
   }
   return (
     state.browse.inventory.groups.find((x) => x.id === target.groupId)?.label ??
@@ -1598,6 +1609,7 @@ function updatePlanBodyLines(
           `• Current revision: ${check.currentRevision.map(describeUpdateRevision).join(" · ")}`,
           ...describeUpdateAvailabilityExpectation(
             check.availabilityExpectation,
+            true,
           ),
           ...(check.pluginMember
             ? updateEvidenceLines(check.pluginMember)
@@ -1788,7 +1800,7 @@ function updateActionGroupLines(
     return [
       ...members.map(
         (check) =>
-          `• ${check.pluginId} · ${check.pluginMember!.agents.join(", ")} · ${describeUpdateScope(check.scope, check.pluginMember!.ownerScope)}`,
+          `• ${check.pluginId} · ${check.pluginMember!.agents.map(agentLabel).join(", ")} · ${describeUpdateScope(check.scope, check.pluginMember!.ownerScope)}`,
       ),
       `  ${describeUpdateInvocation(operation.invocation)}`,
       ...(operation.network.kind === "required"
@@ -1951,7 +1963,7 @@ function summarizeUpdateAvailability(
   }
   const lines = [...statuses].map(([key, count]) => {
     const [harnessId, status] = key.split("\u0000");
-    return `  ${countLabel(count, `${status ?? "recorded"} ${harnessId ?? "Harness"} exposure`)} must remain unchanged.`;
+    return `  ${countLabel(count, `${status ?? "recorded"} ${agentLabel(harnessId ?? "Harness")} exposure`)} must remain unchanged.`;
   });
   const pluginStatuses = [
     ...new Set(
@@ -1990,7 +2002,7 @@ function updateActionLines(action: UpdateAction): readonly string[] {
     `• Invocation: ${describeUpdateInvocation(operation.invocation)}`,
     `• Source: ${operation.source.id}${operation.source.url === null ? "" : ` (${operation.source.url})`}`,
     `• Ref: ${operation.ref ?? "not pinned"}`,
-    `• Scope: ${describeUpdateScope(operation.scope)}`,
+    `• Scope: ${describeUpdateScope(operation.scope, undefined, true)}`,
     "• Current local revision evidence:",
     ...operation.currentRevision.map(
       (revision) => `  - ${describeUpdateRevision(revision)}`,
@@ -2120,7 +2132,7 @@ function updateReportBodyLines(
   for (const copy of report.pluginResults ?? [])
     lines.push(
       ...wrapPlanLine(
-        `${copy.pluginId} · ${copy.agents.join(", ")} · ${describeUpdateScope(copy.scope, copy.ownerScope)}: ${copy.status}${copy.reason ? " — " + copy.reason : ""}`,
+        `${copy.pluginId} · ${copy.agents.map(agentLabel).join(", ")} · ${describeUpdateScope(copy.scope, copy.ownerScope)}: ${copy.status}${copy.reason ? " — " + copy.reason : ""}`,
         width,
       ).map(style.muted),
     );
@@ -2255,10 +2267,12 @@ function describeUpdateInvocation(
 function describeUpdateScope(
   scope: UpdateAction["operation"]["scope"],
   ownerScope?: string,
+  technical = false,
 ): string {
   if (scope.kind === "workspace")
     return `${ownerScope ?? "workspace"} ${scope.workspacePath}`;
-  if (scope.kind === "agent") return `agent ${scope.agentId}`;
+  if (scope.kind === "agent")
+    return `agent ${technical ? scope.agentId : agentLabel(scope.agentId)}`;
   return ownerScope ?? scope.kind;
 }
 
@@ -2294,10 +2308,11 @@ function describeUpdateVerification(
 
 function describeUpdateAvailabilityExpectation(
   expectation: UpdateAction["availabilityExpectation"],
+  technical = false,
 ): readonly string[] {
   const lines = expectation.harnessStatuses.map(
     (item) =>
-      `  Harness ${item.harnessId} for Installation ${item.installationId} must remain ${item.status}.`,
+      `  Harness ${technical ? item.harnessId : agentLabel(item.harnessId)} for Installation ${item.installationId} must remain ${item.status}.`,
   );
   if (expectation.pluginStatus !== null)
     lines.push(`  Plugin must remain ${expectation.pluginStatus}.`);
@@ -2521,7 +2536,7 @@ function renderSearch(state: TuiSearchState, theme: TuiTheme): string {
         ? [
             `Owner: ${focused.entry.owner}`,
             `Category: ${focused.category}`,
-            `Exposure: ${focused.entry.exposedTo.join(", ") || "none"}`,
+            `Exposure: ${focused.entry.exposedTo.map(agentLabel).join(", ") || "none"}`,
             "",
             ...wrapPlanLine(
               focused.entry.description ?? "No description.",
@@ -2610,16 +2625,14 @@ function renderAgentSearch(
         const agent = matches[row];
         if (!agent) return undefined;
         const selected = picker.selectedAgents.has(agent);
+        const label = agentPickerLabel(agent);
         return {
-          label:
-            agentLabel(agent).length + 4 <= grid.leftWidth
-              ? agentLabel(agent)
-              : agent,
+          label: label.length + 4 <= grid.leftWidth ? label : agentLabel(agent),
           selected,
           marker: selected ? "[x]" : "[ ]",
         };
       },
-      previewTitle: focused ? agentLabel(focused) : undefined,
+      previewTitle: focused ? agentPickerLabel(focused) : undefined,
       preview: destination
         ? [
             `Skill: ${installation.skill.name}`,
@@ -2628,7 +2641,7 @@ function renderAgentSearch(
               grid.rightWidth,
             ),
             ...wrapPlanLine(
-              `Agents: ${destination.agents.join(", ")}`,
+              `Agents: ${destination.agents.map(agentLabel).join(", ")}`,
               grid.rightWidth,
             ),
           ]
@@ -3010,7 +3023,9 @@ function entryCell(
   }
   // Every row names its own agents, so a section whose rows agree reads the
   // same way as one whose rows differ.
-  const exposureNote = (entry.rowAgentLabels ?? entry.exposedTo).join(" ");
+  const exposureNote = (entry.rowAgentLabels ?? entry.exposedTo)
+    .map(agentLabel)
+    .join(" ");
   const note =
     entry.showNoteInRow === false
       ? ""
@@ -3527,12 +3542,12 @@ function describePlainBlock(block: PlanBlock): readonly string[] {
     ];
   if (block.kind === "system-skill")
     return [
-      `  • This is a built-in System Skill supplied by ${block.agentId}.`,
+      `  • This is a built-in System Skill supplied by ${agentLabel(block.agentId)}.`,
       "    System Skills cannot be removed.",
     ];
   if (block.kind === "runtime-default-plugin")
     return [
-      `  • Plugin ${block.pluginId} is supplied by ${block.exposedTo.join(", ") || "its agent harness"}.`,
+      `  • Plugin ${block.pluginId} is supplied by ${block.exposedTo.map(agentLabel).join(", ") || "its agent harness"}.`,
       "    Runtime-default Plugins cannot be removed.",
     ];
   if (block.kind === "filesystem-permission")

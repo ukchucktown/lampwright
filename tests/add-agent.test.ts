@@ -198,8 +198,10 @@ describe("Add agent", () => {
         renderTui(controller.state, plainTuiTheme).split("\n")[0]?.trimEnd(),
       ).toBe(`Lampwright - Add agent results · ${f.installation.skill.name}`);
       expect(controller.state).not.toHaveProperty("plan");
-      expect(renderTui(controller.state, plainTuiTheme)).toContain(
-        "Fixture result",
+      const resultView = renderTui(controller.state, plainTuiTheme);
+      expect(resultView).toContain("Fixture result");
+      expect(resultView.split("\n").map((line) => line.trimEnd())).toContain(
+        "failed · claude",
       );
       await controller.dispatch({ kind: "confirm" });
       expect(executeBatch).toHaveBeenCalledTimes(1);
@@ -289,6 +291,62 @@ describe("Add agent", () => {
       );
       expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe(
         expectedAgents.join(" "),
+      );
+    },
+  );
+
+  it.each(["claude", "claude-code", "claude code"])(
+    "finds Claude with %s and reviews the canonical Add agent target",
+    async (query) => {
+      const f = await fixture();
+      const destination = join(f.home, ".claude", "skills", "review");
+      const controller = controllerFor(f);
+      await controller.start({ rows: 24, columns: 24 });
+      await controller.dispatch({ kind: "add-agent" });
+      await controller.dispatch({ kind: "append-query", value: query });
+      expect(renderTui(controller.state, plainTuiTheme)).toContain(
+        "[ ] claude",
+      );
+      await controller.dispatch({ kind: "toggle-select" });
+      expect(controller.state).toMatchObject({
+        stage: "selection",
+        picker: { selectedAgents: new Set(["claude-code"]) },
+      });
+      await controller.dispatch({
+        kind: "viewport",
+        viewport: { rows: 24, columns: 150 },
+      });
+      await controller.dispatch({ kind: "select" });
+      expect(controller.state).toMatchObject({
+        stage: "review",
+        plan: {
+          selectedAgents: ["claude-code"],
+          destinations: [{ agent: "claude-code", destination }],
+        },
+      });
+      const review = renderTui(controller.state, plainTuiTheme);
+      const lines = review.split("\n").map((line) => line.trimEnd());
+      expect(lines).toContain("Selected: claude");
+      expect(lines).toContain("Create link · claude");
+      expect(review).toContain(destination);
+      await controller.dispatch({ kind: "confirm" });
+      await controller.waitForAddAgentExecution();
+      expect(await realpath(destination)).toBe(f.source);
+      expect(controller.state).toMatchObject({
+        screen: "browse",
+        model: { notice: `review is available to claude at ${destination}.` },
+        inventory: {
+          installations: [
+            expect.objectContaining({
+              exposedTo: expect.arrayContaining(["claude-code"]),
+            }),
+          ],
+        },
+      });
+      await controller.dispatch({ kind: "add-agent" });
+      await controller.dispatch({ kind: "append-query", value: query });
+      expect(renderTui(controller.state, plainTuiTheme)).toContain(
+        "claude already has this skill.",
       );
     },
   );
