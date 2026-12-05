@@ -357,8 +357,8 @@ Manager-owned copy. As in global search, the `> ` prompt uses the title role,
 the empty hint uses the muted role, and typed text uses the active role.
 The selected role marks the checked count and checked rows outside the focus.
 The focused row keeps its focus style. Type an agent name to filter the list.
-The terminal shows `claude` for the `claude-code` agent ID. In the picker, type
-`claude` or `claude-code` to find it. Use `claude-code` in CLI selectors.
+The terminal shows `claude` for the `claude-code` agent ID. The agent picker
+accepts either name, and the CLI uses `claude-code`.
 For Antigravity CLI, type `agy`. If it already has the Skill, the picker explains why the
 search has no selectable row. When a search matches both kinds of agent, the
 counts distinguish agents to add from agents that already have the Skill.
