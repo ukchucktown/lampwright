@@ -16,9 +16,9 @@ describe("release readiness", () => {
       // @ts-expect-error The exercised release helper is intentionally executable ESM.
       await import("../scripts/npm-pack-result.mjs");
     const pack = {
-      id: "lampwright@0.6.0",
+      id: "lampwright@0.6.1",
       name: "lampwright",
-      version: "0.6.0",
+      version: "0.6.1",
     };
 
     expect(normalizeNpmPackResult([pack], "lampwright")).toBe(pack);
@@ -44,11 +44,11 @@ describe("release readiness", () => {
     const command = join(repositoryRoot, "scripts", "verify-release.mjs");
     const authority = {
       ...process.env,
-      GITHUB_REF_NAME: "v0.6.0",
+      GITHUB_REF_NAME: "v0.6.1",
       GITHUB_REF_TYPE: "tag",
       GITHUB_REPOSITORY: "ukchucktown/lampwright",
-      RELEASE_CONFIRMATION: "lampwright@0.6.0",
-      GITHUB_RELEASE_CONFIRMATION: "v0.6.0",
+      RELEASE_CONFIRMATION: "lampwright@0.6.1",
+      GITHUB_RELEASE_CONFIRMATION: "v0.6.1",
       REPOSITORY_PRIVATE: "false",
     };
 
@@ -58,7 +58,7 @@ describe("release readiness", () => {
     if (supportsTrustedPublishingRuntime())
       await expect(exactAuthority).resolves.toMatchObject({
         stdout: expect.stringContaining(
-          "Release authority verified for lampwright@0.6.0",
+          "Release authority verified for lampwright@0.6.1",
         ),
       });
     else
@@ -304,12 +304,12 @@ describe("release readiness", () => {
           "README.md",
           "SECURITY.md",
           "docs/spec.md",
-          "docs/releases/0.6.0.md",
+          "docs/releases/0.6.1.md",
           "scripts/verify-package.mjs",
         ].map((path) => readFile(join(repositoryRoot, path), "utf8")),
       );
 
-    expect(readme).toContain("npx lampwright@0.6.0");
+    expect(readme).toContain("npx lampwright@0.6.1");
     expect(readme).not.toContain("No npm version has been published yet");
     expect(security).toContain("`0.6.x`");
     expect(security).toContain("`0.5.x`");
@@ -320,15 +320,18 @@ describe("release readiness", () => {
     expect(security).toContain("security/advisories/new");
     expect(specification).toContain("npx lampwright@0.1.0");
     expect(specification).not.toContain("Future published invocation");
-    expect(verifier).toContain('"docs/releases/0.6.0.md"');
+    expect(verifier).toContain('"docs/releases/0.6.1.md"');
     for (const requiredTopic of [
-      "marketplace-plugin:",
-      "marketplace:",
-      "plugin:",
-      "Add agents",
-      "Page Down",
-      "Esc",
-      "GitHub `v0.6.0` release",
+      "System plugins",
+      "marketplace",
+      "Enter",
+      "Inventory",
+      "`antigravity`",
+      "`antigravity-cli`",
+      "`claude`",
+      "`claude-code`",
+      "npx lampwright@0.6.1",
+      "GitHub `v0.6.1` release",
     ])
       expect(releaseNotes).toContain(requiredTopic);
   });
