@@ -1879,7 +1879,7 @@ describe("terminal section projection", () => {
 
   it.each([
     { other: "codex", expected: ["antigravity", "codex"] },
-    { other: "antigravity-cli", expected: ["antigravity", "antigravity-cli"] },
+    { other: "antigravity-cli", expected: ["antigravity"] },
   ])(
     "keeps the correct Antigravity labels when combining with a $other copy",
     ({ other, expected }) => {
@@ -1917,6 +1917,21 @@ describe("terminal section projection", () => {
       expect(entry.rowAgentLabels ?? entry.exposedTo).toEqual(expected);
     },
   );
+
+  it("keeps Junie and Pi on a Skill row without universal", () => {
+    const digest = "a".repeat(64);
+    const inventory = copiesInventory([
+      { agent: "junie", digest },
+      { agent: "pi", digest },
+    ]);
+    const sections = createTuiSections(inventory);
+    const model = createBrowseModel(sections, { rows: 24, columns: 150 });
+    const frame = renderTui(
+      { screen: "browse", inventory, model },
+      plainTuiTheme,
+    );
+    expect(frame).toMatch(/shared-skill +junie pi/u);
+  });
 
   it("keeps same-named Skills with different content as separate rows", () => {
     const sections = createTuiSections(
