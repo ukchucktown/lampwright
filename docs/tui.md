@@ -436,10 +436,14 @@ row also shows a note where it departs from the section, such as `protected`,
 long to read in a row, so they are word-wrapped in the detail area with the
 physical paths.
 
-If Inventory confirms that Antigravity and Antigravity CLI use one shared
-destination for a Skill, the row shows `antigravity` once. CLI-only destinations
-show `antigravity-cli`, and separate or unverified destinations keep their agent
-labels. The Add agent review lists every affected agent.
+A Skill row uses the agent IDs to shorten the list of agents. If both
+Antigravity IDs appear, the row shows `antigravity` once. If only Antigravity
+CLI has the Skill, the row shows `antigravity-cli`. When the row includes
+`universal`, that label also covers `junie` and `pi`. Otherwise, the row shows
+each of those agents that has the Skill.
+
+The detail pane lists every recorded path, and the Add agent review lists
+every affected agent.
 
 ## Search and selection
 

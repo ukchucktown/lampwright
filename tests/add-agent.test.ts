@@ -210,6 +210,49 @@ describe("Add agent", () => {
     },
   );
 
+  it("compacts Skill labels while retaining every path for a legacy Pi link", async () => {
+    const f = await fixture();
+    const links = [
+      f.destination,
+      join(f.home, ".claude", "skills", "review"),
+      join(f.home, ".junie", "skills", "review"),
+      join(f.home, ".pi", "agent", "skills", "review"),
+    ];
+    for (const link of links) {
+      await mkdir(dirname(link), { recursive: true });
+      await symlink(
+        f.source,
+        link,
+        process.platform === "win32" ? "junction" : "dir",
+      );
+    }
+    const inventory = await f.scan();
+    const sections = createTuiSections(inventory);
+    const model = {
+      ...createBrowseModel(sections, { rows: 40, columns: 240 }),
+      detailRows: 20,
+    };
+    const frame = renderTui(
+      { screen: "browse", inventory, model },
+      plainTuiTheme,
+    );
+    const ids = [
+      "antigravity",
+      "antigravity-cli",
+      "claude-code",
+      "junie",
+      "pi",
+      "universal",
+    ];
+    expect(inventory.installations[0]?.exposedTo).toEqual(ids);
+    expect(sections[0]?.entries[0]?.exposedTo).toEqual(ids);
+    for (const path of [f.source, ...links]) expect(frame).toContain(path);
+    const row = frame.split("\n").find((line) => line.includes("[ ] review"));
+    expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe(
+      "antigravity claude universal",
+    );
+  });
+
   it.each([
     { label: "a shared link", paths: ["shared"], agents: ["antigravity"] },
     {
@@ -220,12 +263,12 @@ describe("Add agent", () => {
     {
       label: "two legacy links",
       paths: ["app", "cli"],
-      agents: ["antigravity", "antigravity-cli"],
+      agents: ["antigravity"],
     },
     {
       label: "shared and legacy CLI links",
       paths: ["shared", "cli"],
-      agents: ["antigravity", "antigravity-cli"],
+      agents: ["antigravity"],
     },
     {
       label: "a verified shared copy",
@@ -235,7 +278,7 @@ describe("Add agent", () => {
     {
       label: "an unverified shared copy",
       paths: ["unverified"],
-      agents: ["antigravity", "antigravity-cli"],
+      agents: ["antigravity"],
     },
   ])(
     "displays the Antigravity agents for $label",

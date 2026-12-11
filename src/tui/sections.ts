@@ -1,5 +1,3 @@
-import { mutationPathKey } from "../model/paths.js";
-import { installedAgentIds } from "../planning/add-agent.js";
 import type {
   Installation,
   InstallationGroup,
@@ -8,7 +6,7 @@ import type {
   PluginBoundary,
   RemovalTarget,
 } from "../model/types.js";
-import { agentLabel } from "./agent-label.js";
+import { agentLabel, skillRowAgentIds } from "./agent-label.js";
 import type { TuiEntry, TuiSection } from "./types.js";
 
 /**
@@ -327,63 +325,10 @@ function skillAgents(
   const exposedTo = [
     ...new Set(members.flatMap((item) => item.exposedTo)),
   ].sort(compare);
-  if (
-    exposedTo.includes("antigravity") &&
-    exposedTo.includes("antigravity-cli") &&
-    members
-      .filter((item) => item.exposedTo.some(isAntigravityAgent))
-      .every(hasSharedAntigravityDestination)
-  ) {
-    return {
-      exposedTo,
-      rowAgentLabels: exposedTo.filter((agent) => agent !== "antigravity-cli"),
-    };
-  }
-  return { exposedTo };
-}
-
-function isAntigravityAgent(agent: string): boolean {
-  return agent === "antigravity" || agent === "antigravity-cli";
-}
-
-function hasSharedAntigravityDestination(installation: Installation): boolean {
-  const registry = installation.agentDestinations;
-  if (
-    installation.status !== "active" ||
-    installation.removal.primaryArtifactPresent === false ||
-    !installation.exposedTo.includes("antigravity") ||
-    !installation.exposedTo.includes("antigravity-cli") ||
-    registry === undefined
-  )
-    return false;
-
-  const candidates = registry.filter(({ agents }) =>
-    agents.some(isAntigravityAgent),
-  );
-  const [shared] = candidates;
-  if (
-    candidates.length !== 1 ||
-    !shared?.agents.includes("antigravity") ||
-    !shared.agents.includes("antigravity-cli")
-  )
-    return false;
-
-  const presentPaths = [
-    mutationPathKey(installation.location.path),
-    ...(installation.removal.supplementalArtifacts ?? []).map(({ location }) =>
-      mutationPathKey(location.path),
-    ),
-  ];
-  const currentPaths = new Set(
-    registry.map(({ path }) => mutationPathKey(path)),
-  );
-  // Legacy paths can contribute exposures but are absent from the current
-  // registry. Keep both labels if a present path cannot be accounted for.
-  return (
-    presentPaths.includes(mutationPathKey(shared.path)) &&
-    presentPaths.every((path) => currentPaths.has(path)) &&
-    installedAgentIds(installation).has("antigravity-cli")
-  );
+  const rowAgentLabels = skillRowAgentIds(exposedTo);
+  return rowAgentLabels.length === exposedTo.length
+    ? { exposedTo }
+    : { exposedTo, rowAgentLabels };
 }
 
 interface RowWithMembers {
