@@ -1,3 +1,5 @@
+import { mutationPathKey } from "../model/paths.js";
+import { installedAgentIds } from "../planning/add-agent.js";
 import type {
   Installation,
   InstallationGroup,
@@ -6,6 +8,7 @@ import type {
   PluginBoundary,
   RemovalTarget,
 } from "../model/types.js";
+import { agentLabel } from "./agent-label.js";
 import type { TuiEntry, TuiSection } from "./types.js";
 
 /**
@@ -45,9 +48,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       key: `skill:${logical.id}`,
       name: logical.skill.name,
       description: logical.skill.description,
-      exposedTo: [...new Set(members.flatMap((item) => item.exposedTo))].sort(
-        compare,
-      ),
+      ...skillAgents(members),
       paths,
       owner: ownerLabel(members),
       note: entryNote(logical, members),
@@ -90,7 +91,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       key: `installation:${item.id}`,
       name: item.skill.name,
       description: item.skill.description,
-      exposedTo: [...item.exposedTo].sort(compare),
+      ...skillAgents([item]),
       paths: [
         item.location.path,
         ...(item.removal.supplementalArtifacts ?? []).map(
@@ -161,7 +162,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
 
   const marketplaces = new Map<string, PluginBoundary[]>();
   for (const plugin of inventory.plugins) {
-    if (!plugin.marketplace) continue;
+    if (plugin.runtimeDefault || !plugin.marketplace) continue;
     const members = marketplaces.get(plugin.marketplace.id) ?? [];
     members.push(plugin);
     marketplaces.set(plugin.marketplace.id, members);
@@ -192,6 +193,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
         ].sort(compare);
         const parent: TuiEntry = {
           key,
+          rowKind: "plugin",
           name: anchor.pluginId,
           description:
             "Enter expands the installed copies. Press u to review Update across agents.",
@@ -208,18 +210,14 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
           },
         };
         const children = copies.flatMap((copy) => {
-          const scope = copy.marketplace!.scope;
-          const scopeLabel =
-            scope.kind === "workspace"
-              ? `${copy.marketplace!.ownerScope ?? scope.kind} ${scope.workspacePath}`
-              : (copy.marketplace!.ownerScope ?? scope.kind);
+          const scopeLabel = marketplaceScopeLabel(copy.marketplace!);
           const [boundary, ...skills] = pluginEntries(copy, installations);
           const enabled = copy.availability.status !== "disabled";
           return [
             {
               ...boundary!,
               parentKey: key,
-              name: `  ${copy.exposedTo.join(", ")} · ${copy.version ?? "unknown version"} · ${scopeLabel} · ${copy.availability.status}`,
+              name: `  ${copy.exposedTo.map(agentLabel).join(", ")} · ${copy.version ?? "unknown version"} · ${scopeLabel} · ${copy.availability.status}`,
               target: enabled ? boundary!.target : null,
               availabilityTargets: enabled
                 ? (boundary!.availabilityTargets ?? [])
@@ -251,7 +249,9 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
   }
   const inventoryPlugins = inventory.plugins.filter(
     (plugin) =>
-      !plugin.marketplace && plugin.availability.status !== "disabled",
+      !plugin.runtimeDefault &&
+      !plugin.marketplace &&
+      plugin.availability.status !== "disabled",
   );
   if (inventoryPlugins.length > 0)
     sections.push({
@@ -259,7 +259,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       label: "Plugins",
       detail:
         "select a custom Plugin parent: enter reviews removal, d reviews disable, and u reviews Update",
-      selectable: inventoryPlugins.some((plugin) => !plugin.runtimeDefault),
+      selectable: true,
       target: null,
       entries: [...inventoryPlugins]
         .sort((left, right) =>
@@ -293,7 +293,97 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       ),
     });
 
+  const systemPlugins = systemPluginSection(inventory.plugins, installations);
+  if (systemPlugins !== null) sections.push(systemPlugins);
+
   return sections;
+}
+
+export function systemPluginSection(
+  plugins: readonly PluginBoundary[],
+  installations: ReadonlyMap<Installation["id"], Installation>,
+): TuiSection | null {
+  const runtime = plugins.filter((plugin) => plugin.runtimeDefault);
+  if (runtime.length === 0) return null;
+  return {
+    key: "system-plugins",
+    label: "System plugins",
+    detail: "supplied by an agent runtime · protected",
+    selectable: false,
+    target: null,
+    entries: runtime
+      .sort(
+        (left, right) =>
+          compare(pluginDisplayName(left), pluginDisplayName(right)) ||
+          compare(left.id, right.id),
+      )
+      .flatMap((plugin) => pluginEntries(plugin, installations)),
+  };
+}
+
+function skillAgents(
+  members: readonly Installation[],
+): Pick<TuiEntry, "exposedTo" | "rowAgentLabels"> {
+  const exposedTo = [
+    ...new Set(members.flatMap((item) => item.exposedTo)),
+  ].sort(compare);
+  if (
+    exposedTo.includes("antigravity") &&
+    exposedTo.includes("antigravity-cli") &&
+    members
+      .filter((item) => item.exposedTo.some(isAntigravityAgent))
+      .every(hasSharedAntigravityDestination)
+  ) {
+    return {
+      exposedTo,
+      rowAgentLabels: exposedTo.filter((agent) => agent !== "antigravity-cli"),
+    };
+  }
+  return { exposedTo };
+}
+
+function isAntigravityAgent(agent: string): boolean {
+  return agent === "antigravity" || agent === "antigravity-cli";
+}
+
+function hasSharedAntigravityDestination(installation: Installation): boolean {
+  const registry = installation.agentDestinations;
+  if (
+    installation.status !== "active" ||
+    installation.removal.primaryArtifactPresent === false ||
+    !installation.exposedTo.includes("antigravity") ||
+    !installation.exposedTo.includes("antigravity-cli") ||
+    registry === undefined
+  )
+    return false;
+
+  const candidates = registry.filter(({ agents }) =>
+    agents.some(isAntigravityAgent),
+  );
+  const [shared] = candidates;
+  if (
+    candidates.length !== 1 ||
+    !shared?.agents.includes("antigravity") ||
+    !shared.agents.includes("antigravity-cli")
+  )
+    return false;
+
+  const presentPaths = [
+    mutationPathKey(installation.location.path),
+    ...(installation.removal.supplementalArtifacts ?? []).map(({ location }) =>
+      mutationPathKey(location.path),
+    ),
+  ];
+  const currentPaths = new Set(
+    registry.map(({ path }) => mutationPathKey(path)),
+  );
+  // Legacy paths can contribute exposures but are absent from the current
+  // registry. Keep both labels if a present path cannot be accounted for.
+  return (
+    presentPaths.includes(mutationPathKey(shared.path)) &&
+    presentPaths.every((path) => currentPaths.has(path)) &&
+    installedAgentIds(installation).has("antigravity-cli")
+  );
 }
 
 interface RowWithMembers {
@@ -353,9 +443,7 @@ function combineIdenticalCopies(
       key: `copies:${ordered.map((row) => row.entry.key).join("+")}`,
       name: first.name,
       description: first.description,
-      exposedTo: [
-        ...new Set(ordered.flatMap((row) => row.entry.exposedTo)),
-      ].sort(compare),
+      ...skillAgents(members),
       paths: ordered.flatMap((row) => row.entry.paths),
       owner: [...new Set(ordered.map((row) => row.entry.owner))].join(", "),
       note: entryNote(null, members),
@@ -403,22 +491,29 @@ export function pluginEntries(
   const resources = plugin.resources
     .map((resource) => resource.location?.path)
     .filter((path): path is string => path !== undefined);
+  const marketplace = plugin.marketplace;
   const boundary: TuiEntry = {
     key: `plugin:${plugin.id}`,
+    rowKind: "plugin",
     name: pluginDisplayName(plugin),
     description: plugin.runtimeDefault
-      ? `Agent-supplied Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources.`
+      ? `Agent-supplied Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. ${
+          marketplace
+            ? `Marketplace ${marketplace.name} · ${marketplaceScopeLabel(marketplace)} · ${plugin.availability.status}.`
+            : `Availability is ${plugin.availability.status}.`
+        }`
       : `Custom Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. Enter reviews complete removal. Press d for whole-Plugin disable or u for complete Update.`,
     exposedTo: [...plugin.exposedTo].sort(compare),
     paths: [...new Set(resources)],
     owner: plugin.adapterId ?? "plugin",
     note: [
-      plugin.exposedTo.join(", "),
+      plugin.exposedTo.map(agentLabel).join(", "),
       plugin.runtimeDefault ? "agent default · protected" : "custom Plugin",
     ]
       .filter((value): value is string => value !== null && value !== "")
       .join(" · "),
     showNoteInRow: false,
+    ...(plugin.runtimeDefault ? { selectable: false } : {}),
     target: plugin.runtimeDefault
       ? null
       : { kind: "plugin", pluginBoundaryId: plugin.id },
@@ -446,6 +541,14 @@ export function pluginEntries(
     selectable: false,
   }));
   return [boundary, ...skillRows];
+}
+
+function marketplaceScopeLabel(
+  marketplace: NonNullable<PluginBoundary["marketplace"]>,
+): string {
+  const { scope } = marketplace;
+  const label = marketplace.ownerScope ?? scope.kind;
+  return scope.kind === "workspace" ? `${label} ${scope.workspacePath}` : label;
 }
 
 function pluginDisplayName(plugin: PluginBoundary): string {
@@ -484,10 +587,11 @@ function entryNote(
     ),
   ].sort(compare);
   if (disabled.length > 0 && enabled.length + unresolved.length > 0) {
-    notes.push(`disabled in ${disabled.join(", ")}`);
-    if (enabled.length > 0) notes.push(`enabled in ${enabled.join(", ")}`);
+    notes.push(`disabled in ${disabled.map(agentLabel).join(", ")}`);
+    if (enabled.length > 0)
+      notes.push(`enabled in ${enabled.map(agentLabel).join(", ")}`);
     if (unresolved.length > 0)
-      notes.push(`unresolved in ${unresolved.join(", ")}`);
+      notes.push(`unresolved in ${unresolved.map(agentLabel).join(", ")}`);
   }
   if (
     members.some(

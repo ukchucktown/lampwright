@@ -204,7 +204,10 @@ The UI must:
   selection, Ctrl+U clears the search expression, and Ctrl+U in the inventory
   clears its selection.
 - Show one row per Logical Skill by default.
-- Group installed Plugins by their recorded marketplace source. On a Plugin row, show its agents. Expand that row to see each installed copy and its scope, version, and availability.
+- Group installed custom Plugins by their recorded marketplace source. Show the
+  agents on each Plugin row. Press Enter to see each installed copy and its
+  Scope, version, and availability. List runtime-default Plugins in the
+  read-only `System plugins` section.
 - Show the focused Logical Skill's physical paths in the detail pane. Selecting
   an individual Installation in the terminal is deferred; the CLI accepts that
   target directly.

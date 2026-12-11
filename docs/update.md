@@ -388,6 +388,9 @@ again before mutation and verifies the result for each copy after the commands.
 If one Owner fails, an independent command can proceed after a fresh scan
 confirms the reviewed Plugin membership, dependency order, and authority for
 that command.
+If an Update would affect a runtime-default Plugin, Planning blocks the
+entire selection. This applies to a direct Plugin selection and to any
+marketplace operation that could refresh a runtime-default Plugin.
 
 The native Codex operation can replace the checkout it created for that
 marketplace. Lampwright requires evidence of ownership, the recorded revision

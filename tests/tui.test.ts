@@ -1061,12 +1061,12 @@ describe("terminal theme", () => {
     const rows = [lines[4]!, lines[5]!].map(entryPane);
 
     // The fixture gives both Skills the same two agents.
-    for (const row of rows) expect(row).toMatch(/claude-code codex/u);
+    for (const row of rows) expect(row).toMatch(/claude codex/u);
     expect(rows[0]).toMatch(/^\[ \] alpha /u);
     expect(rows[1]).toMatch(/^\[ \] beta /u);
     // The section header keeps the shared facts and leaves the agents to the rows.
     expect(header).toContain("2 entries");
-    expect(header).not.toContain("claude-code");
+    expect(header).not.toContain("claude");
   });
 
   it("selects and clears a whole section without a notice", () => {
@@ -1861,10 +1861,62 @@ describe("terminal section projection", () => {
     expect(
       searchResults(sections, "shared").map((result) => result.entry.key),
     ).toEqual([row.key]);
+    const model = createBrowseModel(sections, { rows: 24, columns: 150 });
+    const preview = renderTui(
+      {
+        screen: "search",
+        browse: { inventory, model, view: "inventory" },
+        model: createSearchModel(model),
+      },
+      plainTuiTheme,
+    );
+    expect(preview).toContain("Exposure: claude, codex, gemini-cli");
+    expect(preview).toContain("/fixtures/claude-code/shared-skill");
     // Presentation only: the Inventory still holds one record for each copy.
     expect(inventory.logicalSkills).toHaveLength(3);
     expect(inventory.installations).toHaveLength(3);
   });
+
+  it.each([
+    { other: "codex", expected: ["antigravity", "codex"] },
+    { other: "antigravity-cli", expected: ["antigravity", "antigravity-cli"] },
+  ])(
+    "keeps the correct Antigravity labels when combining with a $other copy",
+    ({ other, expected }) => {
+      const digest = "a".repeat(64);
+      const copies = copiesInventory([
+        { agent: "antigravity", digest },
+        { agent: other, digest },
+      ]);
+      const [first, second] = copies.installations;
+      const agents = ["antigravity", "antigravity-cli"];
+      const shared = {
+        ...first!,
+        exposedTo: agents,
+        harnessExposures: agents.map((harnessId) => ({
+          ...first!.harnessExposures[0]!,
+          harnessId,
+        })),
+        agentDestinations: [{ path: first!.location.path, agents }],
+      };
+      const standAlone = buildInventory({ installations: [shared] });
+      expect(createTuiSections(standAlone)[0]?.entries[0]).toMatchObject({
+        exposedTo: agents,
+        rowAgentLabels: ["antigravity"],
+      });
+
+      const combined = buildInventory({
+        ...copies,
+        installations: [shared, second!],
+      });
+      const sections = createTuiSections(combined);
+      const results = searchResults(sections, "^shared-skill$");
+      expect(results).toHaveLength(1);
+      const entry = results[0]!.entry;
+      expect(entry.exposedTo).toEqual([...new Set([...agents, other])].sort());
+      expect(entry.rowAgentLabels ?? entry.exposedTo).toEqual(expected);
+    },
+  );
 
   it("keeps same-named Skills with different content as separate rows", () => {
     const sections = createTuiSections(
@@ -2093,13 +2145,16 @@ describe("terminal section projection", () => {
       installations: [],
       plugins: [custom, runtime],
     });
-    const plugins = createTuiSections(inventory).find(
-      (section) => section.key === "plugins",
+    const sections = createTuiSections(inventory);
+    const plugins = sections.find((section) => section.key === "plugins")!;
+    const system = sections.find(
+      (section) => section.key === "system-plugins",
     )!;
+    expect(system.selectable).toBe(false);
     const customEntry = plugins.entries.find(
       (entry) => entry.key === `plugin:${custom.id}`,
     )!;
-    const runtimeEntry = plugins.entries.find(
+    const runtimeEntry = system.entries.find(
       (entry) => entry.key === `plugin:${runtime.id}`,
     )!;
 
@@ -2112,24 +2167,12 @@ describe("terminal section projection", () => {
       note: expect.stringContaining("protected"),
     });
     expect(
-      selectionTargets([plugins], new Set([customEntry.key, runtimeEntry.key])),
+      selectionTargets(sections, new Set([customEntry.key, runtimeEntry.key])),
     ).toEqual([{ kind: "plugin", pluginBoundaryId: custom.id }]);
 
-    const customFocused = createBrowseModel([plugins], {
+    const runtimeFocused = createBrowseModel([system], {
       rows: 24,
       columns: 100,
-    });
-    const customLines = renderBrowseLines(
-      { screen: "browse", inventory, model: customFocused },
-      plainTuiTheme,
-    );
-    expect(
-      customLines.find((line) => line.includes("runtime-plugin@1.0.0")),
-    ).not.toContain("protected");
-
-    const runtimeFocused = reduceBrowse(customFocused, {
-      kind: "point-entry",
-      index: plugins.entries.indexOf(runtimeEntry),
     });
     expect(
       renderBrowseLines(
@@ -2862,7 +2905,7 @@ describe("global name-regex search", () => {
         styleTui(theme, "selected", "[x] antigravity-cli").slice(0, -4),
       );
       expect(color).toContain(
-        styleTui(theme, "focus", "[ ] claude-code").slice(0, -4),
+        styleTui(theme, "focus", "[ ] claude").slice(0, -4),
       );
       const typed = renderTui(
         { ...picker, picker: { ...picker.picker, query: "agy", index: 0 } },

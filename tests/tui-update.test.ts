@@ -23,6 +23,7 @@ import {
   type UpdateTarget,
   type TuiState,
 } from "../src/index.js";
+import { searchResults } from "../src/tui/index.js";
 import { parseRawTuiAction } from "../src/tui/terminal.js";
 import {
   buildInstallation,
@@ -553,18 +554,106 @@ describe("Update TUI", () => {
       },
     });
     await controller.dispatch({ kind: "cancel" });
+    const collapsed = renderTui(controller.state, plainTuiTheme);
+    expect(collapsed).toContain("[ ] diagram-design@design");
+    expect(collapsed).toContain("enter expand");
+    expect(collapsed).not.toContain("claude · 1.0 · user");
+    const enter = parseRawTuiAction(controller.state, "\r", { name: "return" });
+    await controller.dispatch(enter);
+    const expanded = renderTui(controller.state, plainTuiTheme);
+    expect(expanded).toContain("[ ] diagram-design@design");
+    expect(expanded).toContain("enter collapse");
+    expect(expanded).toContain("claude · 1.0 · user");
+    expect(expanded).toContain("codex · 1.1 · user");
+    await controller.dispatch(enter);
+    expect(renderTui(controller.state, plainTuiTheme)).not.toContain(
+      "codex · 1.1 · user",
+    );
     await controller.dispatch({
       kind: "point-toggle",
       pane: "entries",
       index: 0,
     });
     expect(renderTui(controller.state, plainTuiTheme)).toContain(
-      "claude-code · 1.0 · user",
-    );
-    expect(renderTui(controller.state, plainTuiTheme)).toContain(
       "codex · 1.1 · user",
     );
   });
+  it("keeps a runtime marketplace Plugin visible without exposing a selectable Update target", async () => {
+    const ownedSkill = buildInstallation({
+      classification: "managed-plugin-resource",
+      skill: { name: "runtime-owned-skill", description: null },
+      agentId: "codex",
+      exposedTo: ["codex"],
+      plugin: { id: "fixture-plugin", version: "1.0.0" },
+      pluginBoundaryId: "fixture-plugin",
+      ownership: {
+        kind: "plugin",
+        pluginId: "fixture-plugin",
+        independentlySelectable: false,
+        confidence: "declared",
+      },
+    });
+    const plugin = {
+      ...buildPluginBoundary({
+        exposedTo: ["codex"],
+        marketplace: {
+          id: "runtime-source",
+          name: "openai-primary-runtime",
+          pluginKey: "runtime-plugin",
+          scope: { kind: "user" },
+        },
+        runtimeDefault: true,
+      }),
+      installationIds: [ownedSkill.id],
+    };
+    const inventory = buildInventory({
+      installations: [ownedSkill],
+      plugins: [plugin],
+      otherFindings: [buildSystemSkillFinding()],
+    });
+    const sections = createTuiSections(inventory);
+    expect(sections.map(({ label }) => label)).toEqual([
+      "System skills",
+      "System plugins",
+    ]);
+    expect(searchResults(sections, plugin.pluginId)).toEqual([]);
+    expect(searchResults(sections, "^runtime-owned-skill$")).toMatchObject([
+      { category: "System plugins", selectable: false },
+    ]);
+    const fixture = dependencies(inventory);
+    const controller = new TuiController(fixture.value);
+    await controller.start();
+    await controller.dispatch({ kind: "move", delta: 1 });
+    await controller.dispatch({ kind: "toggle-select" });
+    await controller.dispatch({ kind: "update-review" });
+    expect(controller.state).toMatchObject({
+      screen: "browse",
+      model: {
+        selected: new Set(),
+        notice: "Runtime-default Plugins are read-only.",
+      },
+    });
+    await controller.dispatch({ kind: "focus", pane: "entries" });
+    await controller.dispatch({ kind: "toggle-select" });
+    await controller.dispatch({ kind: "update-review" });
+    expect(controller.state).toMatchObject({
+      screen: "browse",
+      model: {
+        selected: new Set(),
+        notice: "Runtime-default Plugins are read-only.",
+      },
+    });
+    const rendered = renderTui(controller.state, plainTuiTheme);
+    expect(rendered).toContain(` -  ${plugin.pluginId}`);
+    expect(rendered).toContain("agent default · protected");
+    expect(rendered).toMatch(
+      /Marketplace\s+openai-primary-runtime · user · enabled\./u,
+    );
+    expect(rendered).toContain("└─ runtime-owned-skill");
+    expect(rendered).not.toContain("u update");
+    expect(fixture.planner).not.toHaveBeenCalled();
+  });
+
   it("counts one logical skill once when two installations change", () => {
     const fixture = equivalentInstallationPlan(2);
     const installationIds = fixture.inventory.installations.map(

@@ -663,16 +663,34 @@ describe("Disabled TUI projection", () => {
         },
       },
     });
-    const section = createDisabledSections(
-      buildInventory({ plugins: [plugin] }),
-      [],
-    ).find((candidate) => candidate.key === "plugins");
-    expect(section?.entries[0]).toMatchObject({
-      key: `plugin:${plugin.id}`,
-      selectable: false,
-      availabilityTargets: [],
+    const enabled = buildPluginBoundary({
+      id: "other-plugin",
+      runtimeDefault: true,
     });
+    const inventory = buildInventory({ plugins: [plugin, enabled] });
+    const sections = createDisabledSections(inventory, []);
+    const section = sections.find(
+      (candidate) => candidate.key === "system-plugins",
+    );
+    expect(section?.entries).toMatchObject([
+      {
+        key: `plugin:${plugin.id}`,
+        selectable: false,
+        availabilityTargets: [],
+      },
+    ]);
     expect(section?.selectable).toBe(false);
+    expect(
+      renderTui(
+        {
+          screen: "browse",
+          view: "disabled",
+          inventory,
+          model: createBrowseModel(sections, { rows: 24, columns: 100 }),
+        },
+        plainTuiTheme,
+      ),
+    ).toContain("Disabled (1)");
   });
 
   it("round-trips a complete Plugin through Inventory, Disabled, and Enable", async () => {
