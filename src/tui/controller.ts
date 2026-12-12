@@ -1,16 +1,13 @@
+import { browseActions } from "./browse-actions.js";
 import { settleHelp, navigateHelp } from "./help.js";
 import { installedAgentIds } from "../planning/add-agent.js";
 import {
   filteredAgents,
   agentPickerLayout,
-  addAgentEntry,
   addAgentResultMessage,
 } from "./agent-picker.js";
 import { stringifyModel } from "../model/json.js";
-import type {
-  AvailabilityPlan,
-  AvailabilityTarget,
-} from "../availability/types.js";
+import type { AvailabilityPlan } from "../availability/types.js";
 import type {
   ApprovalRequirement,
   Installation,
@@ -28,7 +25,6 @@ import type {
 import {
   createBrowseModel,
   currentEntry,
-  currentSection,
   togglePluginRow,
   reduceBrowse,
   type TuiBrowseCommand,
@@ -45,15 +41,8 @@ import {
   updatePlanScrollMetrics,
   updateReportScrollMetrics,
 } from "./render.js";
-import {
-  createDisabledSections,
-  disabledSelectionTargets,
-} from "./disabled.js";
-import {
-  createTuiSections,
-  entryTargets,
-  selectionTargets,
-} from "./sections.js";
+import { createDisabledSections } from "./disabled.js";
+import { createTuiSections } from "./sections.js";
 import { createTrashSections, type TrashRestoreReadiness } from "./trash.js";
 import { createSearchModel, reduceSearch, searchPosition } from "./search.js";
 import type { TuiThemeDefinition } from "./theme.js";
@@ -532,7 +521,7 @@ export class TuiController {
     }
 
     if (action.kind === "add-agent" && state.view === "inventory") {
-      const entry = addAgentEntry(state);
+      const entry = browseActions(state).agentEntry;
       const installations = entry?.addAgentInstallations ?? [];
       let notice = "Select one installed Skill to add an agent.";
       if (entry) {
@@ -654,15 +643,11 @@ export class TuiController {
     }
     if (state.view !== "inventory") return;
     if (action.kind !== "select" && action.kind !== "confirm") return;
-    const entry = currentEntry(state.model);
-    if (
-      entry?.expandable &&
-      (state.model.selected.size === 0 || state.model.selected.has(entry.key))
-    ) {
+    const { enter, removal: targets } = browseActions(state);
+    if (enter === "expand" || enter === "collapse") {
       this.stateValue = { ...state, model: togglePluginRow(state.model) };
       return;
     }
-    const targets = this.targetsFor(state);
     if (targets.length === 0) {
       this.stateValue = {
         ...state,
@@ -859,7 +844,7 @@ export class TuiController {
       };
       return;
     }
-    const resolved = updateSelection(state);
+    const resolved = browseActions(state).update;
     if (resolved.target === null) {
       this.stateValue = {
         ...state,
@@ -895,7 +880,7 @@ export class TuiController {
       };
       return;
     }
-    const targets = this.availabilityTargetsFor(state, operation);
+    const targets = browseActions(state).availability;
     if (targets.length === 0) {
       this.stateValue = {
         ...state,
@@ -931,32 +916,6 @@ export class TuiController {
       technicalDetails: false,
       scrollOffset: 0,
     };
-  }
-
-  private availabilityTargetsFor(
-    state: TuiBrowseState,
-    operation: "disable" | "enable",
-  ): readonly AvailabilityTarget[] {
-    if (operation === "enable") {
-      const selected = disabledSelectionTargets(
-        state.model.sections,
-        state.model.selected,
-      );
-      if (selected.length > 0) return selected;
-      return currentEntry(state.model)?.availabilityTargets ?? [];
-    }
-    return this.targetsFor(state).map((target): AvailabilityTarget => {
-      switch (target.kind) {
-        case "installation":
-          return target;
-        case "logical-skill":
-          return target;
-        case "source-group":
-          return target;
-        case "plugin":
-          return target;
-      }
-    });
   }
 
   private searchAction(state: TuiSearchState, action: TuiAction): void {
@@ -1054,17 +1013,6 @@ export class TuiController {
       // A successful mutation must never lead back to a stale live projection.
       this.stateValue = { screen: "done", report: state.report };
     }
-  }
-
-  /** An explicit selection, or the row under the cursor when there is none. */
-  private targetsFor(state: TuiBrowseState) {
-    const selected = selectionTargets(
-      state.model.sections,
-      state.model.selected,
-    );
-    if (state.model.selected.size > 0) return selected;
-    const entry = currentEntry(state.model);
-    return entry === null ? [] : entryTargets(entry);
   }
 
   private async planAction(
@@ -2053,108 +2001,6 @@ function browseSelectionLabel(model: TuiBrowseState["model"]): string {
     );
   }
   return `${String(model.selected.size)} selected capabilities`;
-}
-
-function updateSelection(state: TuiBrowseState): {
-  readonly target: UpdateTarget | null;
-  readonly notice: string;
-} {
-  const entries = state.model.sections.flatMap((section) => section.entries);
-  const selectedEntries = entries.filter((entry) =>
-    state.model.selected.has(entry.key),
-  );
-  if (
-    state.view === "disabled" &&
-    selectedEntries.some((entry) => entry.key.startsWith("disabled-entry:"))
-  )
-    return {
-      target: null,
-      notice: "Enable a Suspended target before Update.",
-    };
-  if (selectedEntries.length > 0) {
-    if (selectedEntries.some((entry) => entry.expandable)) {
-      const marketplace = state.model.sections.find(
-        (section) =>
-          section.updateTarget &&
-          section.entries.filter((entry) => entry.expandable).length ===
-            selectedEntries.length &&
-          selectedEntries.every(
-            (entry) => entry.expandable && section.entries.includes(entry),
-          ),
-      );
-      if (marketplace?.updateTarget)
-        return { target: marketplace.updateTarget, notice: "" };
-      return selectedEntries.length === 1 && selectedEntries[0]!.updateTarget
-        ? { target: selectedEntries[0]!.updateTarget!, notice: "" }
-        : { target: null, notice: "Update requires exactly one target." };
-    }
-    const targets =
-      state.view === "disabled"
-        ? disabledSelectionTargets(state.model.sections, state.model.selected)
-        : selectionTargets(state.model.sections, state.model.selected);
-    if (targets.length !== 1)
-      return {
-        target: null,
-        notice: "Update requires exactly one target.",
-      };
-    const target = targets[0]!;
-    return {
-      target:
-        state.view === "disabled"
-          ? availabilityUpdateTarget(state.inventory, target)
-          : (target as UpdateTarget),
-      notice: "",
-    };
-  }
-  const section = currentSection(state.model);
-  if (section?.key === "system-plugins")
-    return { target: null, notice: "Runtime-default Plugins are read-only." };
-  if (state.model.focus === "sections" && section?.updateTarget)
-    return { target: section.updateTarget, notice: "" };
-  const entry = currentEntry(state.model);
-  if (entry?.updateTarget) return { target: entry.updateTarget, notice: "" };
-  if (entry === null)
-    return { target: null, notice: "Nothing eligible is focused." };
-  if (entry.key.startsWith("disabled-entry:"))
-    return {
-      target: null,
-      notice: "Enable a Suspended target before Update.",
-    };
-  if (entry.rowKind === "plugin-skill")
-    return {
-      target: null,
-      notice: "Plugin-owned Skills are read-only. Select the complete Plugin.",
-    };
-  if (entry.key.startsWith("finding:"))
-    return { target: null, notice: "System Skills are read-only." };
-  if (entry.targets !== undefined)
-    return {
-      target: null,
-      notice:
-        "This row combines identical copies. Update accepts one target only.",
-    };
-  const target =
-    state.view === "disabled"
-      ? availabilityUpdateTarget(
-          state.inventory,
-          entry.availabilityTargets?.[0],
-        )
-      : entry.target;
-  return target === undefined || target === null
-    ? { target: null, notice: "This row is read-only for Update." }
-    : { target, notice: "" };
-}
-
-function availabilityUpdateTarget(
-  inventory: Inventory,
-  target: AvailabilityTarget | undefined,
-): UpdateTarget | null {
-  if (target === undefined) return null;
-  if (target.kind !== "source-group") return target;
-  const group = inventory.groups.find((item) => item.id === target.groupId);
-  return group === undefined
-    ? null
-    : { kind: "source-group", groupId: group.id };
 }
 
 function updateTargetLabel(inventory: Inventory, target: UpdateTarget): string {

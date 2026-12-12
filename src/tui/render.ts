@@ -1,3 +1,4 @@
+import { browseActions } from "./browse-actions.js";
 import { terminalText } from "../terminal-text.js";
 import { helpLayout, helpSectionLabel } from "./help.js";
 import { wrapTerminalLine as wrapPlanLine } from "./text.js";
@@ -12,7 +13,6 @@ import { agentLabel } from "./agent-label.js";
 import {
   agentPickerLabel,
   agentPickerLayout,
-  addAgentEntry,
   addAgentResultMessage,
 } from "./agent-picker.js";
 import type {
@@ -33,7 +33,6 @@ import type {
   UpdateWarning,
 } from "../update/types.js";
 import {
-  currentEntry,
   currentSection,
   detailPane,
   type PaneGrid,
@@ -2869,47 +2868,24 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
       { key: "PgUp PgDn", label: "page" },
       { key: "tab", label: "pane" },
     ];
-  const entry = model.focus === "entries" ? currentEntry(model) : null;
-  const readOnlyFocus =
-    selected === 0 &&
-    (entry === null
-      ? currentSection(model)?.selectable === false
-      : !(entry.selectable ?? entry.target !== null));
-  if (readOnlyFocus)
-    return [
-      { key: "/", label: "search" },
-      { key: "tab", label: "pane" },
-    ];
-  // Select leads because the other actions work on the selection. The list
-  // does not depend on the selection, so the row stays still while the user
-  // selects rows. Clear comes last and is the first hint to leave a narrow row.
-  return [
-    { key: "space", label: "select" },
-    ...(state.view === "disabled"
-      ? [
-          { key: "e", label: "enable" },
-          { key: "u", label: "update" },
-        ]
-      : [
-          ...(addAgentEntry(state)?.addAgentInstallations?.length
-            ? [{ key: "+", label: "add agent" }]
-            : []),
-          {
-            key: "enter",
-            label:
-              entry?.expandable &&
-              (selected === 0 || model.selected.has(entry.key))
-                ? model.expandedPluginRows?.has(entry.key)
-                  ? "collapse"
-                  : "expand"
-                : "remove",
-          },
-          { key: "u", label: "update" },
-          { key: "d", label: "disable" },
-        ]),
-    { key: "/", label: "search" },
-    { key: "ctrl+u", label: "clear" },
-  ];
+  const actions = browseActions(state);
+  const hints: KeyHint[] = [];
+  if (actions.selectable) hints.push({ key: "space", label: "select" });
+  if (state.view === "disabled") {
+    if (actions.availability.length) hints.push({ key: "e", label: "enable" });
+  } else {
+    if (actions.agentEntry?.addAgentInstallations?.length)
+      hints.push({ key: "+", label: "add agent" });
+    if (actions.enter) hints.push({ key: "enter", label: actions.enter });
+  }
+  if (actions.update.hint) hints.push({ key: "u", label: "update" });
+  if (state.view !== "disabled" && actions.availability.length)
+    hints.push({ key: "d", label: "disable" });
+  hints.push({ key: "/", label: "search" });
+  if (actions.selectable || selected)
+    hints.push({ key: "ctrl+u", label: "clear" });
+  else hints.push({ key: "tab", label: "pane" });
+  return hints;
 }
 
 const pinnedKeyHints: readonly KeyHint[] = [
