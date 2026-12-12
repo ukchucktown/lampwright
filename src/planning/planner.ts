@@ -1481,6 +1481,13 @@ function createPluginImpactWarnings(
     }
     return [...plugins.values()].map((plugin) => {
       const affectedResources = [
+        ...(plugin.antigravity
+          ? [
+              ...(plugin.removal.managed?.effects ?? [])
+                .filter((effect) => effect.kind === "modify-path")
+                .map((effect) => "configuration:" + effect.path),
+            ]
+          : []),
         ...plugin.installationIds.map((installationId) => {
           const installation = inventory.installations.find(
             (candidate) => candidate.id === installationId,
@@ -1493,6 +1500,14 @@ function createPluginImpactWarnings(
       ].sort(compareText);
       return {
         kind: "plugin-impact" as const,
+        ...(plugin.antigravity
+          ? {
+              antigravity: {
+                scope: plugin.antigravity.scope,
+                root: plugin.antigravity.root,
+              },
+            }
+          : {}),
         target: state.resolved.target,
         pluginId: plugin.pluginId,
         affectedResources:

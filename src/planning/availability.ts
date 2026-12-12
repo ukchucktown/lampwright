@@ -34,6 +34,7 @@ import type {
   AvailabilityTarget,
   AvailabilityVerificationCheck,
   NativeConfigurationMutation,
+  NativeControlEffect,
 } from "../availability/types.js";
 import {
   parseAvailabilityIntent,
@@ -403,24 +404,16 @@ function pluginActions(
     plugin.availability.control.kind !== "native"
   )
     return [];
-  const harnessId =
-    plugin.availability.control.mechanism === "codex-plugin-enabled"
-      ? "codex"
-      : plugin.availability.control.mechanism === "claude-enabled-plugins"
-        ? "claude-code"
-        : "gemini-cli";
   return pluginNativeMutations(plugin, operation).map((mutation) => ({
     id: stableId("availability-action", plugin.id, operation, mutation.path),
     kind: "native-control" as const,
     targets: [resolved.target],
     affectedInstallationIds: [...plugin.installationIds],
-    effects: [
-      {
-        pluginBoundaryId: plugin.id,
-        harnessId,
-        operation,
-      },
-    ],
+    effects: plugin.exposedTo.map((harnessId) => ({
+      pluginBoundaryId: plugin.id,
+      harnessId,
+      operation,
+    })) as [NativeControlEffect, ...NativeControlEffect[]],
     mutations: [mutation],
     dependsOn: [],
     approvals,
@@ -457,27 +450,21 @@ function pluginNativeMutations(
       expectedPreimageHash: layer.preimageHash,
       protection: layer.protection,
       operation:
-        control.mechanism === "codex-plugin-enabled"
+        control.mechanism !== "gemini-extension-enablement"
           ? {
               kind: control.mechanism,
               pluginId: plugin.pluginId,
               enabled,
             }
-          : control.mechanism === "claude-enabled-plugins"
-            ? {
-                kind: control.mechanism,
-                pluginId: plugin.pluginId,
-                enabled,
-              }
-            : {
-                kind: control.mechanism,
-                pluginId: plugin.pluginId,
-                scopePath:
-                  selectorValue?.kind === "gemini-extension-enablement"
-                    ? selectorValue.scopePath
-                    : "",
-                enabled,
-              },
+          : {
+              kind: control.mechanism,
+              pluginId: plugin.pluginId,
+              scopePath:
+                selectorValue?.kind === "gemini-extension-enablement"
+                  ? selectorValue.scopePath
+                  : "",
+              enabled,
+            },
     };
   });
 }
@@ -1364,6 +1351,29 @@ function createChecks(
       checks.push({
         id: stableId("availability-check", targetKey(item.target), operation),
         kind: "plugin-state",
+        ...(item.plugin.antigravity
+          ? {
+              bundle: {
+                name: item.plugin.pluginId,
+                scope: item.plugin.antigravity.scope.kind,
+                root: item.plugin.antigravity.root,
+                resources: [
+                  ...(item.plugin.availability.control.kind === "native"
+                    ? item.plugin.availability.control.layers.map(
+                        (layer) => "configuration:" + layer.path,
+                      )
+                    : []),
+                  ...item.installations.map(
+                    (child) => "skill:" + child.skill.name,
+                  ),
+                  ...item.plugin.resources.map(
+                    (resource) => resource.kind + ":" + resource.id,
+                  ),
+                ],
+                treeHash: item.plugin.antigravity.treeHash,
+              },
+            }
+          : {}),
         target: item.target,
         actionId: action?.id ?? null,
         pluginBoundaryId: item.plugin.id,

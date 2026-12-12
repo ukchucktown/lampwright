@@ -45,6 +45,11 @@ export type NativeMutationOperation =
       readonly disabled: boolean;
     }
   | {
+      readonly kind: "antigravity-plugin-enabled";
+      readonly pluginId: string;
+      readonly enabled: boolean;
+    }
+  | {
       readonly kind: "codex-plugin-enabled";
       readonly pluginId: string;
       readonly enabled: boolean;
@@ -165,6 +170,13 @@ export type AvailabilityVerificationCheck =
   | {
       readonly id: string;
       readonly kind: "plugin-state";
+      readonly bundle?: {
+        readonly name: string;
+        readonly scope: string;
+        readonly root: string;
+        readonly resources: readonly string[];
+        readonly treeHash: string | null;
+      };
       readonly target: AvailabilityTarget;
       readonly actionId: string | null;
       readonly pluginBoundaryId: string;

@@ -58,6 +58,11 @@ const mutationOperationSchema = z.discriminatedUnion("kind", [
     disabled: z.boolean(),
   }),
   z.strictObject({
+    kind: z.literal("antigravity-plugin-enabled"),
+    pluginId: nonBlank,
+    enabled: z.boolean(),
+  }),
+  z.strictObject({
     kind: z.literal("codex-plugin-enabled"),
     pluginId: nonBlank,
     enabled: z.boolean(),
@@ -191,6 +196,15 @@ export const availabilityVerificationCheckSchema = z.discriminatedUnion(
     z.strictObject({
       id: nonBlank,
       kind: z.literal("plugin-state"),
+      bundle: z
+        .strictObject({
+          name: nonBlank,
+          scope: nonBlank,
+          root: nonBlank,
+          resources: z.array(nonBlank),
+          treeHash: nonBlank.nullable(),
+        })
+        .optional(),
       target: availabilityTargetSchema,
       actionId: nonBlank.nullable(),
       pluginBoundaryId: nonBlank,

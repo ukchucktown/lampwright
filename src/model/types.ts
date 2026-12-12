@@ -97,6 +97,11 @@ export type NativeControlSelectorValue =
     }
   | { readonly kind: "gemini-disabled-skills"; readonly disabled: boolean }
   | {
+      readonly kind: "antigravity-plugin-enabled";
+      readonly requiresSetup: boolean;
+      readonly enabled: boolean | null;
+    }
+  | {
       readonly kind: "codex-plugin-enabled";
       readonly enabled: boolean | null;
     }
@@ -759,6 +764,7 @@ export type PluginAvailabilityControl =
   | {
       readonly kind: "native";
       readonly mechanism:
+        | "antigravity-plugin-enabled"
         | "codex-plugin-enabled"
         | "claude-enabled-plugins"
         | "gemini-extension-enablement";
@@ -807,6 +813,14 @@ export interface PluginMarketplace {
 }
 
 export interface PluginBoundary {
+  /** Local origin and fingerprints for the Antigravity Plugin directory and owner records. */
+  readonly antigravity?: {
+    readonly scope: Scope;
+    readonly root: string;
+    readonly source: string | null;
+    readonly treeHash: string | null;
+    readonly importHash: Sha256Digest | null;
+  };
   readonly marketplace?: PluginMarketplace;
   readonly id: string;
   readonly pluginId: string;
@@ -958,6 +972,7 @@ export type PlanWarning =
     }
   | {
       readonly kind: "plugin-impact";
+      readonly antigravity?: { readonly scope: Scope; readonly root: string };
       readonly target: RemovalTarget;
       readonly pluginId: string;
       readonly affectedResources: readonly string[];

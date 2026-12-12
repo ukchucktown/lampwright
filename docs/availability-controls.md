@@ -182,6 +182,25 @@ local project document remains a writable candidate.
 Managed settings are unsupported. Mutation uses the highest-precedence safe
 writable layer without altering unrelated JSON members.
 
+### Antigravity Plugins
+
+For a user Plugin, the App and CLI share the `plugins.<name>.enabled` value
+in `~/.gemini/config/config.json`. Inventory reads this JSON document
+directly. A workspace Plugin remains read-only because the manifest alone
+cannot establish its availability.
+
+If the value is absent, the Plugin defaults to enabled unless a server in
+`mcp_config.json` declares variables. In that case the default is disabled.
+The `antigravity-plugin-enabled` control records both the explicit value
+and the `requiresSetup` flag. When a server declares variables, use
+`/plugin` in Antigravity for interactive setup. Lampwright blocks Enable
+in this case. OAuth alone does not require this step.
+
+One change affects both harnesses. The plan includes a single mutation and
+a `bundle` object on the Plugin verification check. Execution checks the
+configuration before the edit, then verifies the requested state and the
+unchanged bundle hash through a fresh scan.
+
 ### Gemini CLI extensions
 
 - Document: `<gemini-home>/extensions/extension-enablement.json`, normally

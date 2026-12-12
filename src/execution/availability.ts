@@ -293,7 +293,11 @@ function verify(
       const plugin = inventory.plugins.find(
         (item) => item.id === check.pluginBoundaryId,
       );
-      passed = plugin?.availability.status === check.expectedStatus;
+      passed =
+        plugin?.availability.status === check.expectedStatus &&
+        (!check.bundle ||
+          (plugin.antigravity?.treeHash === check.bundle.treeHash &&
+            plugin.pluginId === check.bundle.name));
     } else {
       const installation = inventory.installations.find(
         (item) => item.id === check.installationId,

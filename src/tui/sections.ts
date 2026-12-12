@@ -1,3 +1,4 @@
+import { terminalText } from "../terminal-text.js";
 import type {
   Installation,
   InstallationGroup,
@@ -441,23 +442,34 @@ export function pluginEntries(
     key: `plugin:${plugin.id}`,
     rowKind: "plugin",
     name: pluginDisplayName(plugin),
-    description: plugin.runtimeDefault
-      ? `Agent-supplied Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. ${
-          marketplace
-            ? `Marketplace ${marketplace.name} · ${marketplaceScopeLabel(marketplace)} · ${plugin.availability.status}.`
-            : `Availability is ${plugin.availability.status}.`
-        }`
-      : `Custom Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. Enter reviews complete removal. Press d for whole-Plugin disable or u for complete Update.`,
+    description: plugin.antigravity
+      ? [
+          plugin.antigravity.scope.kind,
+          plugin.antigravity.source ?? "unknown source",
+          plugin.availability.status,
+          plugin.antigravity.root,
+        ].join(" · ")
+      : plugin.runtimeDefault
+        ? `Agent-supplied Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. ${
+            marketplace
+              ? `Marketplace ${marketplace.name} · ${marketplaceScopeLabel(marketplace)} · ${plugin.availability.status}.`
+              : `Availability is ${plugin.availability.status}.`
+          }`
+        : `Custom Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. Enter reviews complete removal. Press d for whole-Plugin disable or u for complete Update.`,
     exposedTo: [...plugin.exposedTo].sort(compare),
     paths: [...new Set(resources)],
     owner: plugin.adapterId ?? "plugin",
     note: [
       plugin.exposedTo.map(agentLabel).join(", "),
-      plugin.runtimeDefault ? "agent default · protected" : "custom Plugin",
+      plugin.antigravity
+        ? plugin.antigravity.scope.kind + " · " + plugin.availability.status
+        : plugin.runtimeDefault
+          ? "agent default · protected"
+          : "custom Plugin",
     ]
       .filter((value): value is string => value !== null && value !== "")
       .join(" · "),
-    showNoteInRow: false,
+    showNoteInRow: plugin.antigravity !== undefined,
     ...(plugin.runtimeDefault ? { selectable: false } : {}),
     target: plugin.runtimeDefault
       ? null
@@ -485,7 +497,16 @@ export function pluginEntries(
     target: null,
     selectable: false,
   }));
-  return [boundary, ...skillRows];
+  const rows = [boundary, ...skillRows];
+  if (!plugin.antigravity) return rows;
+  return rows.map((row) => ({
+    ...row,
+    name: terminalText(row.name),
+    description:
+      row.description === null ? null : terminalText(row.description),
+    paths: row.paths.map(terminalText),
+    owner: terminalText(row.owner),
+  }));
 }
 
 function marketplaceScopeLabel(
