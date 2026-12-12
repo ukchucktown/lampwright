@@ -1,4 +1,6 @@
 import {
+  ANTIGRAVITY_EXECUTABLE,
+  ANTIGRAVITY_PLUGIN_ADAPTER_ID,
   CODEX_EXECUTABLE,
   CODEX_PLUGIN_ADAPTER_ID,
 } from "../adapter/built-ins.js";
@@ -105,6 +107,53 @@ export function approvedCheckout(
   git: GitProtection,
 ): boolean {
   const invocation = operation.invocation;
+  const checkout = operation.antigravity?.checkout;
+  if (checkout) {
+    const name = operation.externalId;
+    return (
+      operation.adapterId === ANTIGRAVITY_PLUGIN_ADAPTER_ID &&
+      operation.operationId === "refresh-install" &&
+      operation.scope.kind === "user" &&
+      operation.owner.kind === "plugin" &&
+      operation.owner.pluginId === name &&
+      operation.antigravity?.method === "install" &&
+      operation.antigravity.subdirectory === null &&
+      operation.source.url === checkout.origin &&
+      operation.antigravity.acquisition?.executable === "git" &&
+      JSON.stringify(operation.antigravity.acquisition.arguments) ===
+        JSON.stringify([
+          "clone",
+          "--single-branch",
+          "--no-tags",
+          "--no-recurse-submodules",
+          "--",
+          checkout.origin,
+          "./input/" + name,
+        ]) &&
+      operation.network.kind === "required" &&
+      operation.effects.filter((effect) => effect.kind !== "configuration-path")
+        .length === 1 &&
+      invocation.kind === "direct" &&
+      invocation.workingDirectory.kind === "isolated-temporary" &&
+      invocation.command.executable === ANTIGRAVITY_EXECUTABLE &&
+      JSON.stringify(invocation.command.arguments) ===
+        JSON.stringify(["plugin", "install", "./input/" + name]) &&
+      git.kind === "protected" &&
+      operation.effects.some(
+        (effect) =>
+          effect.kind === "antigravity-plugin-checkout" &&
+          effect.exists &&
+          checkoutPathKey(effect.path).endsWith(
+            "/.gemini/config/plugins/" + name,
+          ) &&
+          checkoutPathKey(effect.path) === checkoutPathKey(git.worktreeRoot) &&
+          effect.protection.git.kind === "protected" &&
+          checkoutPathKey(effect.protection.git.worktreeRoot) ===
+            checkoutPathKey(effect.path),
+      )
+    );
+  }
+
   return (
     invocation.kind === "direct" &&
     invocation.workingDirectory.kind === "isolated-temporary" &&
@@ -135,6 +184,13 @@ export function effectGitBlock(
   effect: ManagedUpdateEffect,
   git: GitProtection,
 ): string | null {
+  if (effect.kind === "antigravity-plugin-checkout")
+    return operation.antigravity?.checkout &&
+      git.kind === "protected" &&
+      checkoutPathKey(git.worktreeRoot) === checkoutPathKey(effect.path) &&
+      approvedCheckout(operation, git)
+      ? null
+      : "The reviewed Antigravity clone no longer matches the approved Plugin Update";
   if (effect.kind === "codex-marketplace-checkout")
     return git.kind === "protected" &&
       checkoutPathKey(git.worktreeRoot) === checkoutPathKey(effect.path) &&

@@ -14,7 +14,11 @@ export const systemCommandRunner: InventoryCommandRunner = {
         windowsHide: true,
         ...(command.environment === undefined
           ? {}
-          : { env: { ...process.env, ...command.environment } }),
+          : {
+              env: command.isolatedEnvironment
+                ? command.environment
+                : { ...process.env, ...command.environment },
+            }),
       });
       let stdout = "";
       let settled = false;

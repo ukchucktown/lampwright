@@ -1484,6 +1484,7 @@ function humanUpdatePlan(plan: unknown): string {
       lines.push(
         `- Plugin: ${String(check.pluginId)} · ${Array.isArray(member.agents) ? member.agents.join(", ") : ""} · ${describeScope(check.scope, member.ownerScope)}`,
         `  Owner: ${describeOwner(check.owner)}`,
+        terminalText(`  Source: ${describeSource(reviewed.source)}`),
         ...reviewedEvidence(
           "  Current local evidence:",
           check.currentRevision,
@@ -1507,6 +1508,27 @@ function humanUpdatePlan(plan: unknown): string {
     lines.push(
       `- Source policy: ${describeSource(operation.source)}; ref ${operation.ref === null ? "not pinned" : String(operation.ref)}; ${describeScope(operation.scope)}`,
     );
+    if (isRecord(operation.antigravity)) {
+      const checkout = operation.antigravity.checkout;
+      if (isRecord(checkout))
+        lines.push(
+          terminalText(
+            `- Verified Antigravity clone: ${String(checkout.origin)} · ${String(checkout.branch)} · ${String(checkout.head)}. Replacement requires this commit in the published branch history.`,
+          ),
+        );
+      const acquisition = operation.antigravity.acquisition;
+      if (isRecord(acquisition) && Array.isArray(acquisition.arguments))
+        lines.push(
+          terminalText(
+            `- Acquire: ${String(acquisition.executable)} ${acquisition.arguments.join(" ")}`,
+          ),
+        );
+      lines.push(
+        "- Stage the selected source and run the Owner command in a private home first. Compare the refreshed Plugin with that result.",
+      );
+      if (isRecord(operation.localChanges))
+        lines.push("- Local changes: " + String(operation.localChanges.kind));
+    }
     if (!copies.length)
       lines.push(
         ...reviewedEvidence(

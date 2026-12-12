@@ -411,6 +411,7 @@ const managedUpdateEffectSchema = z.strictObject({
     "mutation-root",
     "configuration-path",
     "codex-marketplace-checkout",
+    "antigravity-plugin-checkout",
   ]),
   path: absoluteFilesystemPath,
   exists: z.boolean(),
@@ -450,7 +451,33 @@ const managedUpdateVerificationEvidenceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+const antigravityCheckoutSchema = z.strictObject({
+  origin: z
+    .string()
+    .regex(/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\.git$/),
+  head: z.string().regex(/^[a-f0-9]{40}$/),
+  branch: nonEmptyString,
+});
+
 export const managedUpdateEvidenceSchema = z.strictObject({
+  antigravity: z
+    .strictObject({
+      checkout: antigravityCheckoutSchema.optional(),
+      method: z.enum(["install", "import"]),
+      binding: z.string().regex(/^[a-f0-9]{64}$/),
+      sourceHash: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .nullable(),
+      acquisition: executableCommandSchema.nullable(),
+      subdirectory: nonEmptyString.nullable(),
+      receiptPath: absoluteFilesystemPath,
+      receiptHash: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .nullable(),
+    })
+    .optional(),
   adapterId: nonEmptyString,
   operationId: nonEmptyString,
   availability: z.discriminatedUnion("kind", [
@@ -1092,6 +1119,7 @@ const pluginBoundarySchema = z.strictObject({
       scope: scopeSchema,
       root: absoluteFilesystemPath,
       source: nonEmptyString.nullable(),
+      checkout: antigravityCheckoutSchema.optional(),
       treeHash: z
         .string()
         .regex(/^[a-f0-9]{64}$/)
@@ -1105,6 +1133,7 @@ const pluginBoundarySchema = z.strictObject({
       name: nonEmptyString,
       pluginKey: nonEmptyString.nullable(),
       ownerScope: nonEmptyString.optional(),
+      antigravityIssue: nonEmptyString.optional(),
       scope: scopeSchema,
     })
     .optional(),

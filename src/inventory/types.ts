@@ -69,6 +69,7 @@ export interface InventoryScanEnvironment {
   readonly homeDirectory: string;
   readonly workspaceDirectory: string;
   readonly configDirectory?: string;
+  readonly lampwrightConfigDirectory?: string;
   /**
    * The value of `XDG_STATE_HOME`, or `null` when it is unset.
    *
@@ -101,6 +102,7 @@ export interface InventoryScanEnvironment {
 }
 
 export interface InventoryCommand {
+  readonly isolatedEnvironment?: boolean;
   readonly executable: string;
   readonly arguments: readonly string[];
   readonly environment?: Readonly<Record<string, string>>;

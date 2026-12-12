@@ -25,7 +25,7 @@ async function readRecord<T>(path: string, schema: z.ZodType<T>) {
   return { parsed, hash: file ? digest(file.bytes).digest : null };
 }
 
-async function records(
+export async function records(
   configPath: string,
   importsPath: string,
   exclude?: string,
@@ -36,6 +36,9 @@ async function records(
   if (config.parsed.plugins && !Object.keys(config.parsed.plugins).length)
     delete config.parsed.plugins;
   return {
+    selectedImport: imports.parsed.imports?.find(
+      (item) => item.name === exclude,
+    ),
     config: config.hash,
     imports: imports.hash,
     contents: stringifyModel(
