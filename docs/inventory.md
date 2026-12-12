@@ -387,8 +387,8 @@ identifiers, so the terminal can show one Antigravity label on a compact row.
 The CLI also reads `~/.gemini/antigravity-cli/skills` and `~/.gemini/skills`.
 If Inventory finds Antigravity CLI and Gemini CLI does not use this user
 directory, Lampwright treats standalone Skills there as filesystem-owned.
-Lampwright has no native availability control for Antigravity. It never uses
-Gemini CLI commands or settings to control Antigravity.
+Lampwright has no native availability control for standalone Antigravity
+Skills. It never uses Gemini CLI commands or settings to control Antigravity.
 
 ## Gemini CLI reconciliation
 
