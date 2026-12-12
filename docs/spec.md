@@ -42,7 +42,7 @@ automation and agent sessions.
 5. **Recoverability.** Brute-force cleanup moves artifacts into quarantine instead of permanently deleting them.
 6. **Native disable before suspension.** Prefer a harness-supported availability control and displace only a complete, planner-authorized artifact set when no safe native control exists.
 7. **Strong identity.** Skill names and content hashes alone never merge installations into one logical skill or authorize a name-wide availability change.
-8. **Project source is protected.** Lampwright protects non-ignored files in Git worktrees. Section 9.2 defines the Codex marketplace exception.
+8. **Project source is protected.** Lampwright protects non-ignored files in Git worktrees. Section 9.2 defines the exceptions for verified owner checkouts.
 9. **Pluggable support without executable extensions.** Tool support is described through local, versioned JSONC adapters.
 10. **Cross-platform behavior.** macOS, Linux, and Windows are first-class; adapters do not assume a shell or POSIX paths.
 11. **Owner-controlled Update.** Update uses the current Owner operation and
@@ -331,7 +331,11 @@ records this narrow refinement of the complete-Plugin boundary.
 
 For every path inside a Git worktree, the planner asks Git whether the path is
 ignored. If Git does not classify it as ignored, the path is Git-protected and
-Lampwright blocks mutation. Only the verified native Codex marketplace upgrade can replace its own checkout as specified in [ADR 0018](./adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md). Force cannot grant that authority.
+Lampwright blocks mutation. A native Codex marketplace upgrade can replace its own
+verified checkout under [ADR 0018](./adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md).
+An Antigravity Update can replace only the verified user Plugin clone under
+[ADR 0019](./adr/0019-allow-antigravity-to-refresh-verified-plugin-clones.md).
+All other operations retain Git protection. Force cannot grant that authority.
 Inventory uses a bounded ancestor search for a `.git` directory or file before
 it starts a Git process. When that search proves that an Artifact is outside a
 worktree, Inventory does not run `git rev-parse` for that Artifact. Linked

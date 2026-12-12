@@ -246,7 +246,7 @@ function requireAbsoluteStateRoot(stateRoot: string): void {
   }
 }
 
-async function ensureStateDirectory(
+export async function ensureStateDirectory(
   stateRoot: string,
   segments: readonly string[],
 ): Promise<void> {

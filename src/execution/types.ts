@@ -34,6 +34,8 @@ export interface ExecutionModule {
 }
 
 export interface ExecutionProcessRequest {
+  /** Use only the supplied environment for a private staging process. */
+  readonly isolatedEnvironment?: boolean;
   readonly command: ExecutableCommand;
   readonly cwd?: string;
   readonly environment?: Readonly<Record<string, string>>;

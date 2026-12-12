@@ -403,9 +403,9 @@ describe("Codex Git marketplace Update evidence", () => {
     expect((await scan())[0]!.update.kind).toBe("unresolved");
   });
 
-  it("matches the same marketplace and Plugin in native Codex and Claude records", async () => {
+  async function crossOwnerFixture() {
     const {
-      scanner,
+      runner,
       source,
       clone,
       cache,
@@ -416,6 +416,23 @@ describe("Codex Git marketplace Update evidence", () => {
       url,
       git,
     } = await marketplaceFixture();
+    const scanner = createInventoryScanner({
+      now: () => new Date(0),
+      environment: {
+        homeDirectory: env.home,
+        workspaceDirectory: env.workspace,
+        configDirectory: env.config,
+        stateDirectory: env.state,
+        agentProcessEnvironment: { LOCALAPPDATA: env.state },
+      },
+      executablePresent: async () => true,
+      commandRunner: {
+        run: async (command) =>
+          command.executable === "claude"
+            ? { exitCode: 0, stdout: "2.1.224 (Claude Code)\n" }
+            : runner.run(command),
+      },
+    });
     const origin = "https://github.com/example/diagram-design.git";
     await git(clone, "remote", "set-url", "origin", origin);
     await writeFile(config, configText.replace(url, origin));
@@ -464,6 +481,143 @@ describe("Codex Git marketplace Update evidence", () => {
         },
       });
     await register("example/diagram-design");
+    return {
+      scanner,
+      source,
+      config,
+      configText,
+      env,
+      json,
+      url,
+      register,
+      known,
+      marketplace,
+      origin,
+      runner,
+    };
+  }
+  it("executes the selected Antigravity mirror plus Claude and all affected Codex copies", async () => {
+    const { env, scanner, json, runner } = await crossOwnerFixture();
+    const scan = () => scanner.scan({});
+    const name = "diagram-design";
+    const copy = (await scan()).plugins.find(
+      (item) => item.pluginId === name + "@design",
+    )!;
+    const base = join(env.home, ".gemini", "config");
+    const root = join(base, "plugins", name);
+    const upstream = join(env.root, "mirror");
+    await json(join(root, "plugin.json"), { name, version: "1" });
+    await json(join(upstream, "plugin.json"), { name, version: "2" });
+    const path = join(env.config, "lampwright", "antigravity-updates.json");
+    const binding = {
+      name,
+      source: { path: upstream },
+      method: "install",
+      treeHash: await hashSkillDirectory(root),
+      marketplace: {
+        id: copy.marketplace!.id,
+        pluginKey: copy.marketplace!.pluginKey,
+      },
+    };
+    await json(path, { version: 1, plugins: [binding] });
+    const inventory = await scan();
+    const target = {
+      kind: "marketplace-plugin" as const,
+      pluginBoundaryId: copy.id,
+    };
+    const getPlan = async () =>
+      planUpdate(await scan(), { target, force: false });
+    const review = await getPlan();
+    expect(review.blocks).toEqual([]);
+    expect(review.actions).toHaveLength(3);
+    expect(review.verificationChecks).toHaveLength(4);
+    const text = formatCliOutput({ kind: "update-plan", plan: review }, false);
+    expect(text).toContain(upstream);
+    expect(text).toContain("icons@diagram-design");
+    const now = () => new Date(0);
+    const calls: string[] = [];
+    const execution = createExecutionModule({
+      scan,
+      replan: plan,
+      replanUpdate: planUpdate,
+      now,
+      stateRoot: join(env.state, "lampwright"),
+      quarantine: createQuarantineModule({
+        stateRoot: env.state,
+        now,
+        createId: () => "unused",
+        fileSystem: nodeQuarantineFileSystem,
+      }),
+      processRunner: {
+        async run({ command, cwd, environment, isolatedEnvironment }) {
+          if (!isolatedEnvironment) calls.push(command.executable);
+          if (command.executable === "agy") {
+            const dir = isolatedEnvironment
+              ? join(environment!.HOME!, ".gemini", "config")
+              : base;
+            await cp(join(cwd!, "input", name), join(dir, "plugins", name), {
+              recursive: true,
+            });
+            await json(join(dir, "import_manifest.json"), {
+              imports: [
+                {
+                  name,
+                  source: "antigravity",
+                  importedAt: now().toISOString(),
+                  components: ["skills"],
+                },
+              ],
+            });
+          }
+          return { exitCode: 0, stdout: "", stderr: "" };
+        },
+      },
+      inspectGitProtection: (path, type) =>
+        inspectGitProtection(path, type?.kind === "directory", runner),
+      auditWriter: { write: vi.fn() },
+      updateAuditWriter: { write: vi.fn() },
+      packageTrustStore: { isTrusted: vi.fn(), trust: vi.fn() },
+    });
+    const report = await execution.executeUpdate(review, {
+      grants: [{ kind: "confirmation" }],
+    });
+    expect(calls.sort()).toEqual(["agy", "claude", "codex"]);
+    expect(report.pluginResults?.map((item) => item.status).sort()).toEqual([
+      "unchanged",
+      "unchanged",
+      "unchanged",
+      "updated",
+    ]);
+    const direct = planUpdate(inventory, {
+      target: {
+        kind: "plugin",
+        pluginBoundaryId: inventory.plugins.find(
+          (plugin) => plugin.antigravity,
+        )!.id,
+      },
+      force: false,
+    });
+    expect(direct.actions).toHaveLength(1);
+    await json(join(root, "notes"), {});
+    expect((await getPlan()).actions).toEqual([]);
+    await rm(root, { recursive: true });
+    expect((await getPlan()).actions).toEqual([]);
+    await json(path, { version: 1, plugins: [binding, binding] });
+    expect((await getPlan()).actions).toEqual([]);
+  });
+  it("matches the same marketplace and Plugin in native Codex and Claude records", async () => {
+    const {
+      scanner,
+      source,
+      config,
+      configText,
+      json,
+      url,
+      register,
+      known,
+      marketplace,
+      origin,
+    } = await crossOwnerFixture();
     const readCopies = async () =>
       (await scanner.scan({})).plugins.filter((p) =>
         p.pluginId.startsWith("diagram-design@"),

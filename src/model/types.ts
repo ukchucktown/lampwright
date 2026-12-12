@@ -610,7 +610,10 @@ export type UpdateLocalChangeEvidence =
 
 export interface ManagedUpdateEffect {
   readonly kind:
-    "mutation-root" | "configuration-path" | "codex-marketplace-checkout";
+    | "mutation-root"
+    | "configuration-path"
+    | "codex-marketplace-checkout"
+    | "antigravity-plugin-checkout";
   readonly path: string;
   readonly exists: boolean;
   readonly protection: ProtectionStatus;
@@ -642,7 +645,24 @@ export type ManagedUpdateVerificationEvidence =
       readonly successExitCodes: readonly number[];
     };
 
+export interface AntigravityCheckout {
+  readonly origin: string;
+  readonly head: string;
+  readonly branch: string;
+}
+
 export interface ManagedUpdateEvidence {
+  /** Antigravity stages a verified source before refreshing a single user Plugin. */
+  readonly antigravity?: {
+    readonly checkout?: AntigravityCheckout;
+    readonly method: "install" | "import";
+    readonly binding: string;
+    readonly sourceHash: string | null;
+    readonly acquisition: ExecutableCommand | null;
+    readonly subdirectory: string | null;
+    readonly receiptPath: string;
+    readonly receiptHash: string | null;
+  };
   readonly adapterId: string;
   readonly operationId: string;
   readonly availability: ManagedUpdateAvailability;
@@ -805,6 +825,7 @@ export interface GeminiExtensionUpdatePolicy {
 
 /** Local owner evidence for grouping installed Plugins across harnesses. */
 export interface PluginMarketplace {
+  readonly antigravityIssue?: string;
   readonly ownerScope?: string;
   readonly id: string;
   readonly name: string;
@@ -815,6 +836,7 @@ export interface PluginMarketplace {
 export interface PluginBoundary {
   /** Local origin and fingerprints for the Antigravity Plugin directory and owner records. */
   readonly antigravity?: {
+    readonly checkout?: AntigravityCheckout;
     readonly scope: Scope;
     readonly root: string;
     readonly source: string | null;

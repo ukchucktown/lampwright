@@ -21,6 +21,7 @@ import {
   parseRecord,
   pluginName,
 } from "./antigravity-records.js";
+import { antigravityCheckout } from "./antigravity-checkout.js";
 import { readAvailabilityDocument } from "./availability-evidence.js";
 import { hashSkillDirectory } from "./content-hash.js";
 import { pathKey, readStableRegularFile } from "./evidence.js";
@@ -173,6 +174,13 @@ function selectSkills(
 
 async function inspectBundle(root: string, runner: InventoryCommandRunner) {
   const resources: PluginResource[] = [];
+  const hasGit = await lstat(join(root, ".git")).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
+  );
+  const cloneProtection = hasGit
+    ? { kind: "protected" as const, worktreeRoot: root }
+    : undefined;
   let unsafe = false;
   async function visit(path: string): Promise<void> {
     const key = relative(root, path).split(sep).join("/");
@@ -180,13 +188,15 @@ async function inspectBundle(root: string, runner: InventoryCommandRunner) {
     if (
       stats.isSymbolicLink() ||
       (!stats.isDirectory() && (!stats.isFile() || stats.nlink !== 1)) ||
-      basename(path) === ".git"
+      basename(path).toLowerCase() === ".git"
     ) {
       unsafe = true;
       return;
     }
     const protection: ProtectionStatus = {
-      git: await inspectGitProtection(path, stats.isDirectory(), runner),
+      git:
+        cloneProtection ??
+        (await inspectGitProtection(path, stats.isDirectory(), runner)),
       system: { kind: "none" },
       filesystem: await access(path, constants.W_OK)
         .then(() => ({ kind: "writable" as const }))
@@ -196,7 +206,7 @@ async function inspectBundle(root: string, runner: InventoryCommandRunner) {
         })),
     };
     if (
-      protection.git.kind === "protected" ||
+      (!hasGit && protection.git.kind === "protected") ||
       protection.filesystem.kind !== "writable"
     )
       unsafe = true;
@@ -214,7 +224,7 @@ async function inspectBundle(root: string, runner: InventoryCommandRunner) {
           cleanupId: null,
         });
       for (const entry of (await readdir(path)).sort())
-        await visit(join(path, entry));
+        if (path !== root || entry !== ".git") await visit(join(path, entry));
     } else
       resources.push({
         id: key,
@@ -246,11 +256,13 @@ async function inspectBundle(root: string, runner: InventoryCommandRunner) {
     : null;
   const treeHash = unsafe
     ? null
-    : await hashSkillDirectory(root).catch(() => null);
+    : await hashSkillDirectory(root, [".git"]).catch(() => null);
   const mcp = resources.find((item) => item.id === "mcp_config.json")?.location;
   const setup = mcp ? await requiresMcpSetup(mcp.path) : false;
   return {
     ...selectSkills(resources, manifest?.skills),
+    hasGit,
+    cloneProtection,
     manifest,
     treeHash,
     setup,
@@ -324,6 +336,7 @@ export async function scanAntigravityPlugins(
   materialize: (
     root: Extract<DiscoveryRoot, { kind: "plugin" }>,
     file: string,
+    cloneProtection?: ProtectionStatus["git"],
   ) => Promise<Installation>,
 ) {
   const home = join(environment.homeDirectory, ".gemini");
@@ -379,7 +392,9 @@ export async function scanAntigravityPlugins(
     resources,
     skills,
     scope,
-    treeHash,
+    treeHash: contentHash,
+    hasGit,
+    cloneProtection,
     valid,
     setup,
   } of bundles) {
@@ -401,6 +416,22 @@ export async function scanAntigravityPlugins(
         : null;
     const record = imports?.imports?.find((item) => item.name === name);
     const source = publicSource(record?.source ?? manifest?.source);
+    const proof =
+      hasGit &&
+      contentHash &&
+      manifest?.name === folder &&
+      record?.source === "antigravity" &&
+      !duplicate
+        ? await antigravityCheckout(root, runner).catch(() => null)
+        : null;
+    const checkout = typeof proof === "string" ? null : proof;
+    const checkoutIssue =
+      hasGit && !checkout
+        ? typeof proof === "string"
+          ? proof
+          : "Cannot verify the Antigravity checkout. Check its manifest, user import record, links and Git history."
+        : null;
+    const treeHash = hasGit && !checkout ? null : contentHash;
     const children: Installation[] = [];
     for (const file of skills) {
       const child = await materialize(
@@ -414,6 +445,7 @@ export async function scanAntigravityPlugins(
           independentlySelectable: false,
         },
         file,
+        cloneProtection,
       ).catch(() => null);
       if (!child) continue;
       children.push({
@@ -462,7 +494,11 @@ export async function scanAntigravityPlugins(
         : availability(
             user[0],
             name,
-            available ? null : "The agy executable is unavailable",
+            !available
+              ? "The agy executable is unavailable"
+              : checkout
+                ? "Git protects this Antigravity Plugin clone from availability changes"
+                : null,
             setup === true,
           );
     const removalIssue =
@@ -480,6 +516,7 @@ export async function scanAntigravityPlugins(
       adapterId,
       exposedTo,
       antigravity: {
+        ...(checkout ? { checkout } : {}),
         scope,
         root,
         source,
@@ -496,10 +533,13 @@ export async function scanAntigravityPlugins(
       installationIds: children.map((item) => item.id),
       resources,
       availability: state,
-      update: {
-        kind: "unsupported",
-        reason: "Antigravity does not support Plugin Update",
-      },
+      update: checkoutIssue
+        ? { kind: "unresolved", reason: checkoutIssue }
+        : {
+            kind: "unsupported",
+            reason:
+              "Associate a clean user Plugin with a source in antigravity-updates.json to enable Update",
+          },
       removal: {
         fallback,
         recordCleanups: [],

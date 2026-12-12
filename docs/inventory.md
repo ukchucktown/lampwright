@@ -557,8 +557,9 @@ matches its directory before a change. It blocks changes for ambiguous
 manifests, unsafe links, and protected resources. A review shows the scope,
 root, affected Skills, other resources, and applicable configuration files.
 The [availability rules](./availability-controls.md#antigravity-plugins)
-apply to the complete Plugin. Antigravity has no supported Plugin Update
-operation, and Lampwright provides no filesystem fallback.
+apply to the complete Plugin. For [Antigravity Update](./update.md#antigravity-plugins),
+Lampwright requires a separate source association and a clean baseline for
+the user copy. It provides no filesystem fallback.
 
 ## Codex plugin reconciliation
 

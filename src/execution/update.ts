@@ -1,6 +1,8 @@
 import { lstat, rmdir, unlink } from "node:fs/promises";
 import { dirname, posix, win32 } from "node:path";
 
+import { ANTIGRAVITY_PLUGIN_ADAPTER_ID } from "../adapter/built-ins.js";
+import { refreshAntigravity } from "./antigravity-update.js";
 import { stringifyModel } from "../model/json.js";
 import type {
   ApprovalRequirement,
@@ -382,7 +384,8 @@ async function executeAction(
     for (const effect of action.operation.effects) {
       const protection = await options.inspectGitProtection(
         effect.path,
-        effect.kind === "codex-marketplace-checkout"
+        effect.kind === "codex-marketplace-checkout" ||
+          effect.kind === "antigravity-plugin-checkout"
           ? { kind: "directory" }
           : undefined,
       );
@@ -394,7 +397,8 @@ async function executeAction(
           startedAt,
           completedAt: timestamp(options.now()),
           reason:
-            effect.kind === "codex-marketplace-checkout"
+            effect.kind === "codex-marketplace-checkout" ||
+            effect.kind === "antigravity-plugin-checkout"
               ? `${gitBlock}: ${effect.path}`
               : `declared Update effect became Git-protected: ${effect.path}`,
         };
@@ -427,6 +431,8 @@ async function invoke(
   options: ExecutionModuleOptions,
   markAttempted: () => void,
 ): Promise<Record<string, string | number | boolean | null>> {
+  if (operation.adapterId === ANTIGRAVITY_PLUGIN_ADAPTER_ID)
+    return refreshAntigravity(operation, options, markAttempted);
   let result: ExecutionProcessResult;
   let cleanupSucceeded = true;
   if (operation.invocation.kind === "direct") {
@@ -880,8 +886,10 @@ async function verifyCheck(
       );
   }
   const revisionChanged =
+    action.operation.antigravity?.checkout?.head !==
+      finalOperation.antigravity?.checkout?.head ||
     stringifyModel(check.currentRevision, 0) !==
-    stringifyModel(finalOperation.currentRevision, 0);
+      stringifyModel(finalOperation.currentRevision, 0);
   const selectedPlugin = action.selectedPlugin;
   if (
     selectedPlugin !== null &&
@@ -953,7 +961,9 @@ function pluginResourceKeys(
       .filter((installation) => installation.pluginBoundaryId === plugin.id)
       .flatMap((installation) =>
         installation.identity.strongEvidence.flatMap((evidence) =>
-          evidence.kind === "plugin" && evidence.pluginId === plugin.pluginId
+          evidence.kind === "plugin" &&
+          evidence.pluginId ===
+            (plugin.antigravity ? plugin.id : plugin.pluginId)
             ? [`skill:${evidence.skillId}`]
             : [],
         ),

@@ -370,6 +370,132 @@ version and owned-resource changes inside the stable extension boundary.
 Gemini standalone Skills remain unsupported because the Owner has no standalone
 Skill Update operation.
 
+### Antigravity Plugins
+
+Antigravity records the type of import but can omit the original repository
+or directory. Lampwright needs your choice of source and the hash of a
+known clean installation. Only an existing user Plugin qualifies. Workspace
+Plugins and individual Skills remain outside this operation.
+
+#### Associate the installed copies
+
+First, check the installed files against a copy you trust. An Update can
+overwrite local edits. If you accept a hash from a modified copy, Lampwright
+will treat those edits as part of the clean baseline.
+
+Run this command with `jq` to see the user copies and the marketplace
+entries for pstack. The first `id` in each result identifies the installed
+copy. The `marketplace` object identifies the marketplace and its entry.
+
+```sh
+lampwright scan --json | jq '
+  .plugins[]
+  | select(.antigravity.scope.kind == "user" or (.pluginId | startswith("pstack@")))
+  | {id, pluginId, exposedTo, antigravity, marketplace}'
+```
+
+Create `antigravity-updates.json` in the Lampwright configuration directory.
+Lampwright uses `$XDG_CONFIG_HOME/lampwright` when you set `XDG_CONFIG_HOME`.
+Otherwise it uses `%APPDATA%/lampwright` on Windows and `~/.config/lampwright`
+on macOS and Linux. Keep the file under your control because it authorizes
+the source of an Update.
+
+This example associates pstack with a marketplace entry and sets a separate
+source for Matt Pocock’s Claude Code import. Keep only the entries you need.
+Replace each hash placeholder with `antigravity.treeHash` from the corresponding
+clean copy. For pstack, copy `marketplace.id` and `marketplace.pluginKey` from
+the matching Claude Code or Codex entry. Check that both entries have the same
+values if you expect to update both copies together.
+
+```json
+{
+  "version": 1,
+  "plugins": [
+    {
+      "name": "pstack",
+      "method": "install",
+      "source": { "github": "backnotprop/pstack" },
+      "treeHash": "<clean pstack treeHash>",
+      "marketplace": {
+        "id": "<marketplace.id>",
+        "pluginKey": "<marketplace.pluginKey>"
+      }
+    },
+    {
+      "name": "mattpocock-skills",
+      "method": "import",
+      "source": { "github": "mattpocock/skills" },
+      "treeHash": "<clean mattpocock-skills treeHash>"
+    }
+  ]
+}
+```
+
+For a local source, replace the source object with
+`{ "path": "<absolute path to the Plugin directory>" }`. The path must
+identify the actual directory without links. For a Plugin inside a public
+GitHub repository, add a relative `subdirectory` to the `github` source.
+Lampwright uses the default branch. It rejects credentials, arbitrary URLs,
+links, and submodules in the selected source. Use `install` for a native
+Antigravity Plugin and `import` for a Claude Code Plugin.
+
+#### Verify a Git clone
+
+When Antigravity installs a Plugin directly from GitHub, the user directory
+can contain a Git clone. Inventory checks the Antigravity import record,
+manifest, origin, default branch, and local Git state before it reports
+`antigravity.checkout`. The `treeHash` covers Plugin content without
+`.git`. A clean hash alone grants no permission to replace the clone.
+
+Use `install` with the exact GitHub repository from the HTTPS origin.
+A local source, a repository subdirectory, or a Claude import cannot
+replace this clone. If Inventory cannot verify a clean checkout, inspect
+`git status --ignored` in the Plugin directory. Local changes, extra
+branches, tags, hooks, and hidden index changes block replacement.
+
+The review names the `antigravity-plugin-checkout` effect and the
+installed commit. Execution downloads the default branch with its history
+and checks that it contains the installed commit. The staged and installed
+clones must agree on the new commit, branch, origin, and Plugin content.
+The receipt records the new commit and content hash. This
+[Git exception](./adr/0019-allow-antigravity-to-refresh-verified-plugin-clones.md)
+applies only to Antigravity Update. Removal and availability controls
+retain Git protection.
+
+#### Review and run an Update
+
+To update only Antigravity, use its installed copy ID. In the terminal,
+expand the marketplace row and press `u` on the Antigravity copy.
+For an independent Plugin, press `u` on the Plugin row.
+
+```sh
+lampwright update plugin:<antigravity-boundary-id> --dry-run
+```
+
+To review all copies of the same marketplace entry, press `u` on the
+marketplace Plugin row or use the following selector. The review lists
+the source for each copy and any additional Plugins that Codex can refresh.
+
+```sh
+lampwright update marketplace-plugin:<plugin-boundary-id> --dry-run
+```
+
+After review, replace `--dry-run` with `--yes`. The scan and review stay
+offline. Execution obtains the source and runs `agy plugin install` or
+`agy plugin import` with `--force` for the import only. It first runs the
+command in a temporary home to check the Plugin identity and expected files.
+If the content already matches, Lampwright skips replacement. Otherwise it
+asks Antigravity to refresh the same copy without a prior uninstall.
+
+A fresh scan checks the result against the temporary copy and verifies
+availability and unrelated owner records. After a verified replacement,
+Lampwright saves the new hash in `antigravity-v1` under its
+[state root](./adr/0012-use-one-canonical-lampwright-state-root.md).
+The receipt applies only to the same association and installation path.
+Leave the original `treeHash` in the configuration for subsequent Updates.
+Local edits block the next Update. A change to the source or marketplace
+association requires a new review of the clean baseline.
+
 ### Codex Plugins and filesystem ownership
 
 A marketplace groups Plugins by their recorded source. A Plugin row combines

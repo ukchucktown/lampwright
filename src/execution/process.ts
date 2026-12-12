@@ -19,7 +19,11 @@ export const systemExecutionProcessRunner: ExecutionProcessRunner = {
           ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
           ...(request.environment === undefined
             ? {}
-            : { env: { ...process.env, ...request.environment } }),
+            : {
+                env: request.isolatedEnvironment
+                  ? request.environment
+                  : { ...process.env, ...request.environment },
+              }),
         },
       );
       let stdout = "";

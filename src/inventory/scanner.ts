@@ -62,6 +62,8 @@ import {
 import { readSkillMetadata, type ParsedSkillMetadata } from "./metadata.js";
 import { systemCommandRunner } from "./process.js";
 import { parseScanRequest } from "./request-schema.js";
+import { lampwrightConfigDirectory } from "../preferences/themes.js";
+import { associateAntigravityUpdates } from "./antigravity-update.js";
 import { scanAntigravityPlugins } from "./antigravity-plugins.js";
 import { scanClaudeCodePlugins } from "./claude-code-plugins.js";
 import { scanCodexPlugins } from "./codex-plugins.js";
@@ -114,6 +116,11 @@ export function defaultInventoryScanEnvironment(): InventoryScanEnvironment {
     workspaceDirectory: process.cwd(),
     configDirectory:
       process.env.XDG_CONFIG_HOME || join(homeDirectory, ".config"),
+    lampwrightConfigDirectory: lampwrightConfigDirectory({
+      homeDirectory,
+      platform: process.platform,
+      environment: process.env,
+    }),
     stateDirectory: process.env.XDG_STATE_HOME || null,
     cacheDirectory: process.env.XDG_CACHE_HOME || join(homeDirectory, ".cache"),
     codexSystemConfigDirectory:
@@ -159,6 +166,7 @@ function agentProcessEnvironment(): Readonly<Record<string, string>> {
     "CURSOR_EXTENSION_HOST_ROLE",
     "OPENCODE",
     "APPDATA",
+    "LOCALAPPDATA",
     "FLATPAK_XDG_CONFIG_HOME",
   ]);
   return Object.fromEntries(
@@ -183,6 +191,7 @@ function agentProcessEnvironment(): Readonly<Record<string, string>> {
       "COPILOT_ALLOW_ALL",
       "COPILOT_GITHUB_TOKEN",
       "APPDATA",
+      "LOCALAPPDATA",
       "FLATPAK_XDG_CONFIG_HOME",
     ].flatMap((name) => {
       const value = process.env[name];
@@ -335,7 +344,7 @@ async function scanWithOptions(
     options.environment,
     options.commandRunner,
     isExecutablePresent,
-    async (root, skillFilePath) => {
+    async (root, skillFilePath, cloneProtection) => {
       const path = dirname(skillFilePath);
       const child = await materializeCandidate(
         {
@@ -347,6 +356,7 @@ async function scanWithOptions(
           skillFilePath,
         },
         options.commandRunner,
+        cloneProtection,
       );
       if (!isInstallation(child))
         throw new Error("Expected an Antigravity Plugin Skill");
@@ -487,15 +497,20 @@ async function scanWithOptions(
     ...gemini.plugins,
     ...antigravity.plugins,
   ].sort((left, right) => compareText(left.id, right.id));
-  const plugins = await Promise.all(
-    rawPlugins.map(async (plugin) => ({
-      ...plugin,
-      availability: await materializePluginAvailability(
-        plugin,
-        options.environment,
-        readAvailabilityDocument,
-      ),
-    })),
+  const plugins = await associateAntigravityUpdates(
+    await Promise.all(
+      rawPlugins.map(async (plugin) => ({
+        ...plugin,
+        availability: await materializePluginAvailability(
+          plugin,
+          options.environment,
+          readAvailabilityDocument,
+        ),
+      })),
+    ),
+    options.environment,
+    options.commandRunner,
+    isExecutablePresent,
   );
   const snapshot = {
     installations,
@@ -709,6 +724,8 @@ function validateEnvironment(options: InventoryScannerOptions): void {
     options.environment === undefined ||
     !isAbsolute(options.environment.homeDirectory) ||
     !isAbsolute(options.environment.workspaceDirectory) ||
+    (options.environment.lampwrightConfigDirectory !== undefined &&
+      !isAbsolute(options.environment.lampwrightConfigDirectory)) ||
     (options.environment.configDirectory !== undefined &&
       !isAbsolute(options.environment.configDirectory)) ||
     (options.environment.stateDirectory !== undefined &&
@@ -1365,6 +1382,7 @@ async function linkedArtifactType(
 async function materializeCandidate(
   candidate: Candidate,
   commandRunner: InventoryCommandRunner,
+  cloneProtection?: ProtectionStatus["git"],
 ): Promise<Installation | NonInstallationFinding> {
   const metadata = await metadataForCandidate(candidate);
   const contentHash = candidate.broken
@@ -1381,11 +1399,13 @@ async function materializeCandidate(
     artifactType: candidate.artifactType,
   };
   const protection: ProtectionStatus = {
-    git: await inspectGitProtection(
-      candidate.path,
-      candidate.artifactType.kind === "directory",
-      commandRunner,
-    ),
+    git:
+      cloneProtection ??
+      (await inspectGitProtection(
+        candidate.path,
+        candidate.artifactType.kind === "directory",
+        commandRunner,
+      )),
     system:
       candidate.root.kind === "system"
         ? { kind: "system-skill", agentId: candidate.root.agentId }

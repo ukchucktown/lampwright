@@ -79,28 +79,50 @@ function planResolved(
   siblings: readonly PluginBoundary[] = [],
 ): UpdatePlan {
   const units = planningUnits(resolved);
-  let blocks = sortUnique([
-    ...units.flatMap((unit) => blocksForUnit(unit, resolved.target)),
-    ...targetBoundaryBlocks(resolved),
-    ...authorityBoundaryBlocks(inventory, resolved, units, siblings),
-    ...(resolved.plugin !== null &&
-    resolved.installations.some((installation) =>
-      installation.harnessExposures.some(
-        (exposure) => exposure.status === "unresolved",
-      ),
-    )
-      ? [
-          {
-            kind: "unresolved-availability" as const,
-            target: resolved.target,
-            installationId: null,
-            path: null,
-            reason: "Plugin child availability must be resolved before Update",
-            overridable: false as const,
-          },
-        ]
-      : []),
-  ]);
+  // A rejected clone is one protected mutation root, even when it owns hundreds of files.
+  const plugin = resolved.plugin;
+  const protectedClone =
+    plugin?.antigravity &&
+    plugin.update.kind !== "managed" &&
+    plugin.resources.some(
+      (resource) =>
+        resource.location?.path === plugin.antigravity?.root &&
+        resource.protection?.git.kind === "protected",
+    );
+  let blocks: UpdateBlock[] = protectedClone
+    ? [
+        {
+          kind: "git-protection",
+          target: resolved.target,
+          installationId: null,
+          path: plugin.antigravity.root,
+          reason: plugin.update.reason,
+          overridable: false,
+        },
+      ]
+    : sortUnique([
+        ...units.flatMap((unit) => blocksForUnit(unit, resolved.target)),
+        ...targetBoundaryBlocks(resolved),
+        ...authorityBoundaryBlocks(inventory, resolved, units, siblings),
+        ...(resolved.plugin !== null &&
+        resolved.installations.some((installation) =>
+          installation.harnessExposures.some(
+            (exposure) => exposure.status === "unresolved",
+          ),
+        )
+          ? [
+              {
+                kind: "unresolved-availability" as const,
+                target: resolved.target,
+                installationId: null,
+                path: null,
+                reason:
+                  "Plugin child availability must be resolved before Update",
+                overridable: false as const,
+              },
+            ]
+          : []),
+      ]);
   if (blocks.length === 0 && hasSelectedDependencyCycle(resolved, inventory))
     blocks = [
       {
@@ -169,6 +191,15 @@ function planMarketplace(
   const operations = new Map<string, UpdateAction>();
   for (const plugin of members) {
     const target = { kind: "plugin" as const, pluginBoundaryId: plugin.id };
+    if (intent.target.kind !== "plugin" && plugin.marketplace?.antigravityIssue)
+      blocks.push({
+        kind: "ambiguous-owner",
+        target,
+        installationId: null,
+        path: null,
+        overridable: false,
+        reason: plugin.marketplace.antigravityIssue,
+      });
     const siblings =
       plugin.adapterId === CODEX_PLUGIN_ADAPTER_ID && plugin.marketplace
         ? members.filter(
@@ -806,7 +837,8 @@ function pluginResourceKeys(
     ...plugin.resources.map((resource) => `${resource.kind}:${resource.id}`),
     ...installations.flatMap((installation) =>
       installation.identity.strongEvidence.flatMap((evidence) =>
-        evidence.kind === "plugin" && evidence.pluginId === plugin.pluginId
+        evidence.kind === "plugin" &&
+        evidence.pluginId === (plugin.antigravity ? plugin.id : plugin.pluginId)
           ? [`skill:${evidence.skillId}`]
           : [],
       ),

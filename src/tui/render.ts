@@ -1816,15 +1816,43 @@ function updateActionGroupLines(
   const members = state.plan.verificationChecks.filter(
     (check) => check.actionId === action.id && check.pluginMember,
   );
+  const staging = operation.antigravity
+    ? [
+        "  Verify the selected source in a private home before the Owner refreshes this copy.",
+        ...(operation.antigravity.checkout
+          ? [
+              terminalText(
+                `  Verify ${operation.antigravity.checkout.head} in the published history of ${operation.antigravity.checkout.branch} before replacing the Git clone.`,
+              ),
+            ]
+          : []),
+        ...(operation.antigravity.acquisition
+          ? ["  git " + operation.antigravity.acquisition.arguments.join(" ")]
+          : []),
+      ]
+    : [];
   if (members.length)
     return [
-      ...members.map(
-        (check) =>
-          `• ${check.pluginId} · ${check.pluginMember!.agents.map(agentLabel).join(", ")} · ${describeUpdateScope(check.scope, check.pluginMember!.ownerScope)}`,
+      ...staging,
+      ...members.map((check) =>
+        terminalText(
+          `• ${check.pluginId} · ${check.pluginMember!.agents.map(agentLabel).join(", ")} · ${describeUpdateScope(check.scope, check.pluginMember!.ownerScope)} · ${check.source.id}`,
+        ),
       ),
       `  ${describeUpdateInvocation(operation.invocation)}`,
       ...(operation.network.kind === "required"
         ? [`  Network: ${operation.network.reason}`]
+        : []),
+    ];
+  if (operation.antigravity)
+    return [
+      terminalText(
+        `• ${operation.externalId} · Antigravity · user · ${operation.source.id}`,
+      ),
+      ...staging,
+      "  " + describeUpdateInvocation(operation.invocation),
+      ...(operation.network.kind === "required"
+        ? ["  Network: " + operation.network.reason]
         : []),
     ];
   const skillCount = affectedUpdateSkillCount(state, group.actions);

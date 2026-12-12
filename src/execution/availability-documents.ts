@@ -51,7 +51,10 @@ export async function prepareAvailabilityMutations(
 }
 
 export async function commitAvailabilityMutation(
-  mutation: NativeConfigurationMutation,
+  mutation: Pick<
+    NativeConfigurationMutation,
+    "path" | "exists" | "expectedPreimageHash"
+  >,
   postimage: Buffer,
 ): Promise<void> {
   if (!mutation.exists) {
