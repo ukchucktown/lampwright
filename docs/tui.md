@@ -438,11 +438,15 @@ row also shows a note where it departs from the section, such as `protected`,
 long to read in a row, so they are word-wrapped in the detail area with the
 physical paths.
 
-A Skill row uses the agent IDs to shorten the list of agents. If both
-Antigravity IDs appear, the row shows `antigravity` once. If only Antigravity
-CLI has the Skill, the row shows `antigravity-cli`. When the row includes
-`universal`, that label also covers `junie` and `pi`. Otherwise, the row shows
-each of those agents that has the Skill.
+Inventory shows `agy` once for the Antigravity App, the CLI, or both.
+This label applies to Skill rows, Plugin rows, marketplace rows, and
+each copy that you expand. The detail pane identifies the recorded
+agents as `Antigravity App`, `Antigravity CLI`, or `Antigravity App + CLI`.
+If the agents have different availability states, the detail pane shows
+the state of each agent. Action reviews retain the individual agent IDs.
+
+On a Skill row, `universal` also covers `junie` and `pi`. Without
+`universal`, the row lists Junie and Pi separately.
 
 The detail pane lists every recorded path, and the Add agent review lists
 every affected agent.

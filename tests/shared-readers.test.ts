@@ -217,8 +217,9 @@ describe("Shared Skill readers", () => {
     const rows = createTuiSections(inventory).flatMap(
       (section) => section.entries,
     );
-    expect(rows.find((row) => row.name === "common")?.rowAgentLabels).toEqual([
+    expect(rows.find((row) => row.name === "common")?.exposedTo).toEqual([
       "antigravity",
+      "antigravity-cli",
     ]);
     for (const name of ["private", "legacy"]) {
       expect(find(inventory, name)).toMatchObject({

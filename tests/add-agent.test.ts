@@ -249,41 +249,19 @@ describe("Add agent", () => {
     expect(sections[0]?.entries[0]?.exposedTo).toEqual(ids);
     for (const path of [f.source, ...links]) expect(frame).toContain(path);
     const row = frame.split("\n").find((line) => line.includes("[ ] review"));
-    expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe(
-      "antigravity claude universal",
-    );
+    expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe("agy claude universal");
   });
 
   it.each([
-    { label: "a shared link", paths: ["shared"], agents: ["antigravity"] },
-    {
-      label: "only the legacy CLI link",
-      paths: ["cli"],
-      agents: ["antigravity-cli"],
-    },
-    {
-      label: "two legacy links",
-      paths: ["app", "cli"],
-      agents: ["antigravity"],
-    },
-    {
-      label: "shared and legacy CLI links",
-      paths: ["shared", "cli"],
-      agents: ["antigravity"],
-    },
-    {
-      label: "a verified shared copy",
-      paths: ["copy"],
-      agents: ["antigravity"],
-    },
-    {
-      label: "an unverified shared copy",
-      paths: ["unverified"],
-      agents: ["antigravity"],
-    },
+    { label: "a shared link", paths: ["shared"] },
+    { label: "only the legacy CLI link", paths: ["cli"] },
+    { label: "two legacy links", paths: ["app", "cli"] },
+    { label: "shared and legacy CLI links", paths: ["shared", "cli"] },
+    { label: "a verified shared copy", paths: ["copy"] },
+    { label: "an unverified shared copy", paths: ["unverified"] },
   ])(
-    "displays the Antigravity agents for $label",
-    async ({ paths, agents }) => {
+    "shows agy once and identifies the Antigravity agents for $label",
+    async ({ paths }) => {
       const f = await fixture();
       const destinations = new Map([
         ["shared", f.destination],
@@ -330,11 +308,11 @@ describe("Add agent", () => {
       const row = rendered
         .split("\n")
         .find((line) => line.includes("[ ] review"));
-      const expectedAgents = inventoryAgents.filter(
-        (agent) => !agent.startsWith("antigravity") || agents.includes(agent),
-      );
-      expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe(
-        expectedAgents.join(" "),
+      expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe("agy universal");
+      expect(rendered).toContain(
+        paths.length === 1 && paths[0] === "cli"
+          ? "Antigravity CLI"
+          : "Antigravity App + CLI",
       );
     },
   );

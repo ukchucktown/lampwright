@@ -17,7 +17,11 @@ import {
   fullPaneSize,
 } from "./overlay.js";
 import { reviewedCommands } from "../update/marketplace.js";
-import { agentLabel } from "./agent-label.js";
+import {
+  agentLabel,
+  antigravityDetail,
+  inventoryAgentLabels,
+} from "./agent-label.js";
 import {
   agentPickerLabel,
   agentPickerLayout,
@@ -2961,7 +2965,7 @@ function entryCell(
   const displayName =
     entry.rowKind === "plugin-skill"
       ? `${entry.treeBranch === "last" ? "└─" : "├─"} ${entry.name}`
-      : entry.name;
+      : (entry.rowName ?? entry.name);
   if (width < 11) {
     const compact = fit(`${marker} ${displayName}`, width);
     if (focused) return style.focus(compact);
@@ -2969,19 +2973,23 @@ function entryCell(
   }
   // Every row names its own agents, so a section whose rows agree reads the
   // same way as one whose rows differ.
-  const exposureNote = (entry.rowAgentLabels ?? entry.exposedTo)
-    .map(agentLabel)
-    .join(" ");
-  const note =
-    entry.showNoteInRow === false
+  const exposureNote = inventoryAgentLabels(
+    entry.rowAgentLabels ?? entry.exposedTo,
+    "compact",
+  ).join(" ");
+  const rowNote =
+    entry.showNoteInRow === false ? null : (entry.rowNote ?? entry.note);
+  const hasAntigravity = antigravityDetail(entry.exposedTo) !== null;
+  const note = hasAntigravity
+    ? [entry.rowName ? null : exposureNote, rowNote].filter(Boolean).join(" · ")
+    : entry.showNoteInRow === false
       ? ""
-      : [
-          entry.note,
-          (entry.note?.includes(exposureNote) ?? false) ? null : exposureNote,
-        ]
-          .filter((value): value is string => value !== null && value !== "")
+      : [rowNote, rowNote?.includes(exposureNote) ? null : exposureNote]
+          .filter(Boolean)
           .join(" · ");
-  const nameWidth = Math.max(6, Math.min(44, width - 22));
+  const nameWidth = entry.rowName
+    ? width - 5
+    : Math.max(6, Math.min(44, width - 22));
   const head = `${marker} ${fit(displayName, nameWidth)} `;
   const tail = fit(note, Math.max(0, width - nameWidth - 5));
   if (focused) return style.focus(fit(head + tail, width));
