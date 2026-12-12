@@ -14,6 +14,7 @@ import {
   createExecutionModule,
   plan,
   planUpdate,
+  planAvailability,
   type ExecutionProcessRequest,
   type Inventory,
 } from "../src/index.js";
@@ -144,6 +145,112 @@ async function setup(method: "install" | "import" = "install") {
   };
 }
 describe("Antigravity Update", () => {
+  it("plans each operation from the same Plugin with only its own effects", async () => {
+    const f = await setup();
+    const inventory = await f.scan();
+    const target = {
+      kind: "plugin" as const,
+      pluginBoundaryId: inventory.plugins[0]!.id,
+    };
+    const config = join(f.base, "config.json");
+    const imports = join(f.base, "import_manifest.json");
+    const enable = planAvailability(inventory, [], {
+      operation: "enable",
+      targets: [target],
+      force: false,
+    });
+    expect(enable.actions).toMatchObject([
+      {
+        kind: "native-control",
+        mutations: [
+          {
+            path: config,
+            operation: { kind: "antigravity-plugin-enabled", enabled: true },
+          },
+        ],
+      },
+    ]);
+    const removal = plan(inventory, {
+      kind: "targets",
+      targets: [target],
+      mode: "managed-first",
+      force: false,
+    });
+    expect(removal.actions).toMatchObject([
+      {
+        kind: "managed-removal",
+        effects: expect.arrayContaining([
+          expect.objectContaining({ kind: "remove-path", path: f.root }),
+          expect.objectContaining({ kind: "modify-path", path: config }),
+          expect.objectContaining({ kind: "modify-path", path: imports }),
+        ]),
+      },
+    ]);
+    const action = removal.actions[0]!;
+    if (action.kind !== "managed-removal")
+      throw new Error("Expected managed removal");
+    expect(action.effects).toHaveLength(3);
+    const operation = f.review(inventory).actions[0]!.operation;
+    expect(operation.effects).toMatchObject([
+      { kind: "mutation-root", path: f.root, exists: true },
+      { kind: "configuration-path", path: config, exists: true },
+      { kind: "configuration-path", path: imports, exists: false },
+      {
+        kind: "configuration-path",
+        path: operation.antigravity!.receiptPath,
+        exists: false,
+      },
+    ]);
+    const paths = action.effects.map((effect) => effect.path);
+    for (const effect of operation.effects.filter((effect) =>
+      paths.includes(effect.path),
+    ))
+      expect(effect.protection).toEqual(
+        action.effects.find((other) => other.path === effect.path)?.protection,
+      );
+  });
+  it("keeps interactive setup exclusive to Enable and registry safety exclusive to owner rewrites", async () => {
+    const f = await setup();
+    const mcp = join(f.root, "mcp_config.json");
+    await put(mcp, {
+      mcpServers: { example: { variables: [{ name: "TOKEN" }] } },
+    });
+    await f.bind({
+      ...f.binding,
+      treeHash: (await f.scan()).plugins[0]!.antigravity!.treeHash,
+    });
+    const inventory = await f.scan();
+    const target = {
+      kind: "plugin" as const,
+      pluginBoundaryId: inventory.plugins[0]!.id,
+    };
+    const enable = (value: Inventory) =>
+      planAvailability(value, [], {
+        operation: "enable",
+        targets: [target],
+        force: false,
+      });
+    const remove = (value: Inventory) =>
+      plan(value, {
+        kind: "targets",
+        targets: [target],
+        mode: "managed-first",
+        force: false,
+      });
+    expect(enable(inventory).actions).toEqual([]);
+    expect(remove(inventory).actions).toHaveLength(1);
+    expect(f.review(inventory).actions).toHaveLength(1);
+    await rm(mcp);
+    await f.bind(f.binding);
+    await put(join(f.base, "import_manifest.json"), {
+      unexpected: "private metadata",
+    });
+    const unsafe = await f.scan();
+    expect(enable(unsafe).actions).toHaveLength(1);
+    expect(remove(unsafe).actions).toEqual([]);
+    expect(f.review(unsafe).actions).toEqual([]);
+    expect(JSON.stringify(unsafe)).not.toContain("private metadata");
+  });
   it.each(["install", "import"] as const)(
     "verifies a local %s and advances only its clean baseline",
     async (method) => {
