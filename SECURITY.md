@@ -2,12 +2,12 @@
 
 ## Supported versions
 
-The current supported release line is `0.6.x`. Security fixes also support the
-published `0.5.x`, `0.4.x`, `0.3.x`, `0.2.x`, and `0.1.x` lines when the fix applies to those
-lines.
+The current supported release line is `0.7.x`. We also provide security
+fixes for the earlier release lines in the table when the fix applies.
 
 | Version | Supported |
 | --- | --- |
+| `0.7.x` | Yes |
 | `0.6.x` | Yes |
 | `0.5.x` | Yes |
 | `0.4.x` | Yes |

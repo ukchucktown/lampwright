@@ -16,9 +16,9 @@ describe("release readiness", () => {
       // @ts-expect-error The exercised release helper is intentionally executable ESM.
       await import("../scripts/npm-pack-result.mjs");
     const pack = {
-      id: "lampwright@0.6.2",
+      id: "lampwright@0.7.0",
       name: "lampwright",
-      version: "0.6.2",
+      version: "0.7.0",
     };
 
     expect(normalizeNpmPackResult([pack], "lampwright")).toBe(pack);
@@ -44,11 +44,11 @@ describe("release readiness", () => {
     const command = join(repositoryRoot, "scripts", "verify-release.mjs");
     const authority = {
       ...process.env,
-      GITHUB_REF_NAME: "v0.6.2",
+      GITHUB_REF_NAME: "v0.7.0",
       GITHUB_REF_TYPE: "tag",
       GITHUB_REPOSITORY: "ukchucktown/lampwright",
-      RELEASE_CONFIRMATION: "lampwright@0.6.2",
-      GITHUB_RELEASE_CONFIRMATION: "v0.6.2",
+      RELEASE_CONFIRMATION: "lampwright@0.7.0",
+      GITHUB_RELEASE_CONFIRMATION: "v0.7.0",
       REPOSITORY_PRIVATE: "false",
     };
 
@@ -58,7 +58,7 @@ describe("release readiness", () => {
     if (supportsTrustedPublishingRuntime())
       await expect(exactAuthority).resolves.toMatchObject({
         stdout: expect.stringContaining(
-          "Release authority verified for lampwright@0.6.2",
+          "Release authority verified for lampwright@0.7.0",
         ),
       });
     else
@@ -304,13 +304,14 @@ describe("release readiness", () => {
           "README.md",
           "SECURITY.md",
           "docs/spec.md",
-          "docs/releases/0.6.2.md",
+          "docs/releases/0.7.0.md",
           "scripts/verify-package.mjs",
         ].map((path) => readFile(join(repositoryRoot, path), "utf8")),
       );
 
-    expect(readme).toContain("npx lampwright@0.6.2");
+    expect(readme).toContain("npx lampwright@0.7.0");
     expect(readme).not.toContain("No npm version has been published yet");
+    expect(security).toContain("`0.7.x`");
     expect(security).toContain("`0.6.x`");
     expect(security).toContain("`0.5.x`");
     expect(security).toContain("`0.4.x`");
@@ -320,17 +321,18 @@ describe("release readiness", () => {
     expect(security).toContain("security/advisories/new");
     expect(specification).toContain("npx lampwright@0.1.0");
     expect(specification).not.toContain("Future published invocation");
-    expect(verifier).toContain('"docs/releases/0.6.2.md"');
+    expect(verifier).toContain('"docs/releases/0.7.0.md"');
     for (const requiredTopic of [
-      "`antigravity`",
-      "`antigravity-cli`",
-      "`universal`",
-      "`junie`",
-      "`pi`",
-      "detail pane",
-      "legacy Pi link",
-      "npx lampwright@0.6.2",
-      "GitHub `v0.6.2` release",
+      "`.agents/skills`",
+      "Gemini CLI",
+      "Workspace Plugins remain read-only",
+      "`antigravity-updates.json`",
+      "`treeHash`",
+      "`marketplace-plugin:<plugin-boundary-id>`",
+      "`pluginResults`",
+      "Git protection",
+      "npx lampwright@0.7.0",
+      "GitHub `v0.7.0` release",
     ])
       expect(releaseNotes).toContain(requiredTopic);
   });
