@@ -50,6 +50,7 @@ import {
   readStableRegularFile,
 } from "./evidence.js";
 import { inspectGitProtection } from "./git-protection.js";
+import type { GeminiDiscovery } from "./shared-readers.js";
 import { stableId } from "./identity.js";
 import { readSkillMetadata } from "./metadata.js";
 import type {
@@ -103,67 +104,8 @@ type StableJsonResult =
 export async function scanGeminiCli(
   environment: InventoryScanEnvironment,
   commandRunner: InventoryCommandRunner,
-  managerAvailable: boolean,
-  antigravityOnlyRoot: string | null,
+  { home, managerAvailable, skillRoots }: GeminiDiscovery,
 ): Promise<GeminiCliScanResult> {
-  const home =
-    environment.agentHomeDirectories?.[agentId] ??
-    join(environment.homeDirectory, ".gemini");
-  const userGeminiSkills = join(home, "skills");
-  const workspaceGeminiSkills = join(
-    environment.workspaceDirectory,
-    ".gemini",
-    "skills",
-  );
-  const discoveredSkillRoots: readonly {
-    path: string;
-    source: "gemini" | "agents";
-    scope: Scope;
-    rank: number;
-  }[] = [
-    {
-      path: userGeminiSkills,
-      source: "gemini",
-      scope: { kind: "user" } as Scope,
-      rank: 1,
-    },
-    {
-      path: join(homeDirectory(environment), ".agents", "skills"),
-      source: "agents" as const,
-      scope: { kind: "user" } as Scope,
-      rank: 2,
-    },
-    {
-      path: workspaceGeminiSkills,
-      source: "gemini" as const,
-      scope: {
-        kind: "workspace",
-        workspacePath: environment.workspaceDirectory,
-      } as Scope,
-      rank: 3,
-    },
-    {
-      path: join(environment.workspaceDirectory, ".agents", "skills"),
-      source: "agents" as const,
-      scope: {
-        kind: "workspace",
-        workspacePath: environment.workspaceDirectory,
-      } as Scope,
-      rank: 4,
-    },
-  ];
-  const skillRoots = [
-    ...new Map(
-      discoveredSkillRoots
-        .filter((root) =>
-          root.source === "agents"
-            ? managerAvailable
-            : antigravityOnlyRoot === null ||
-              pathKey(root.path) !== pathKey(antigravityOnlyRoot),
-        )
-        .map((root) => [pathKey(root.path), root]),
-    ).values(),
-  ].sort((left, right) => left.rank - right.rank);
   const entries: {
     path: string;
     source: "gemini" | "agents" | "extension";
@@ -1328,9 +1270,6 @@ function extensionSettingsRecords(
   ];
 }
 
-function homeDirectory(environment: InventoryScanEnvironment): string {
-  return environment.homeDirectory;
-}
 async function immediateSkillDirectories(
   root: string,
 ): Promise<readonly string[]> {
