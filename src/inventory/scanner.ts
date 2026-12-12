@@ -510,7 +510,7 @@ async function scanWithOptions(
     ),
     options.environment,
     options.commandRunner,
-    isExecutablePresent,
+    antigravity.evidence,
   );
   const snapshot = {
     installations,

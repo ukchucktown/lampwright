@@ -3,6 +3,7 @@ import { access, lstat, realpath } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import {
   ANTIGRAVITY_EXECUTABLE,
+  ANTIGRAVITY_PLUGIN_ADAPTER_ID,
   CLAUDE_CODE_PLUGIN_ADAPTER_ID,
   CODEX_PLUGIN_ADAPTER_ID,
 } from "../adapter/built-ins.js";
@@ -21,7 +22,11 @@ import {
   regularFile,
   type AntigravityBinding,
 } from "./antigravity-source.js";
-import { parseRecord, importsSchema } from "./antigravity-records.js";
+import {
+  type AntigravityEvidence,
+  configIssue,
+} from "./antigravity-evidence.js";
+import { parseRecord } from "./antigravity-records.js";
 import { digest, pathKey } from "./evidence.js";
 import { inspectGitProtection } from "./git-protection.js";
 import type {
@@ -84,32 +89,26 @@ function contains(parent: string, path: string) {
 }
 
 async function updateEvidence(
-  plugin: PluginBoundary,
+  facts: AntigravityEvidence,
   entry: AntigravityBinding,
   stateRoot: string,
   runner: InventoryCommandRunner,
-  executablePresent: (name: string) => Promise<boolean>,
 ): Promise<UpdateEvidence> {
-  const bundle = plugin.antigravity!;
-  if (plugin.update.kind === "unresolved") return plugin.update;
-  const control = plugin.availability.control;
-  const managed = plugin.removal.managed;
+  const { bundle, user, checkoutIssue, bundleIssue, protection } = facts;
+  if (checkoutIssue) return unresolved(checkoutIssue);
   if (
+    !user ||
     !bundle.treeHash ||
     bundle.scope.kind !== "user" ||
-    !managed ||
-    control.kind !== "native" ||
-    control.mechanism !== "antigravity-plugin-enabled" ||
-    plugin.availability.status === "unresolved"
+    bundleIssue ||
+    !user.configValid
   )
     return unresolved(
       "Antigravity requires an unambiguous, verified user Plugin and safe settings",
     );
+  const { config, imports, record } = user;
   const checkout = bundle.checkout;
-  if (
-    checkout &&
-    !(await executablePresent(ANTIGRAVITY_EXECUTABLE).catch(() => false))
-  )
+  if (!user.executablePresent)
     return unresolved("The agy executable is unavailable");
   if (
     checkout &&
@@ -121,21 +120,18 @@ async function updateEvidence(
     return unresolved(
       "Only the exact public GitHub origin can refresh this Antigravity clone",
     );
-  if (!checkout && managed.availability.kind === "unavailable")
-    return unresolved(managed.availability.reason);
-  const config = control.layers[0]!;
-  const importsPath = join(dirname(config.path), "import_manifest.json");
-  const file = await regularFile(importsPath);
-  const imports = file
-    ? parseRecord(file.bytes.toString("utf8"), importsSchema)
-    : { imports: [] };
+  const unsafeConfig = configIssue(user);
+  if (!checkout && unsafeConfig) return unresolved(unsafeConfig);
+  if (!user.importsValid)
+    return unresolved("Antigravity import records are unsafe or unsupported");
+  // Recheck the reviewed bytes when granting authority. The selected record
+  // must still belong to the document that Inventory used for discovery.
+  const file = await regularFile(imports.path);
   if (
-    !imports ||
     (file ? digest(file.bytes).digest : null) !==
-      (bundle.importHash?.digest ?? null)
+    (bundle.importHash?.digest ?? null)
   )
     return unresolved("Antigravity import evidence is malformed or changed");
-  const record = imports.imports?.find((item) => item.name === entry.name);
   if (
     record &&
     record.source !==
@@ -190,23 +186,25 @@ async function updateEvidence(
       );
     sourceHash = await inspectSource(root, entry.name, entry.method);
   }
-  const effects: ManagedUpdateEffect[] = managed.effects.map((effect) => ({
-    ...effect,
-    kind:
-      effect.kind === "remove-path"
-        ? checkout
-          ? "antigravity-plugin-checkout"
-          : "mutation-root"
-        : "configuration-path",
-    exists:
-      effect.kind === "remove-path" ||
-      (effect.path === config.path ? config.exists : file !== null),
-  }));
-  effects.push(await receiptEffect(receiptPath, previous !== null, runner));
+  const effects: ManagedUpdateEffect[] = [
+    {
+      kind: checkout ? "antigravity-plugin-checkout" : "mutation-root",
+      path: bundle.root,
+      protection,
+      exists: true,
+    },
+    ...[config, imports].map((document) => ({
+      kind: "configuration-path" as const,
+      path: document.path,
+      exists: document.exists,
+      protection: document.protection,
+    })),
+    await receiptEffect(receiptPath, previous !== null, runner),
+  ];
   return {
     kind: "managed",
     operation: {
-      adapterId: managed.adapterId,
+      adapterId: ANTIGRAVITY_PLUGIN_ADAPTER_ID,
       operationId: "refresh-" + entry.method,
       availability: staleHead
         ? {
@@ -216,7 +214,7 @@ async function updateEvidence(
           }
         : { kind: "available" },
       trust: { kind: "trusted" },
-      owner: plugin.ownership,
+      owner: facts.ownership,
       externalId: entry.name,
       scope: bundle.scope,
       ref: null,
@@ -296,7 +294,7 @@ export async function associateAntigravityUpdates(
   plugins: readonly PluginBoundary[],
   environment: InventoryScanEnvironment,
   runner: InventoryCommandRunner,
-  executablePresent: (name: string) => Promise<boolean>,
+  evidence: ReadonlyMap<string, AntigravityEvidence>,
 ): Promise<readonly PluginBoundary[]> {
   if (
     !plugins.some(
@@ -421,12 +419,17 @@ export async function associateAntigravityUpdates(
             "The selected marketplace entry has no verified installed copy",
           ),
         };
+      const facts = evidence.get(plugin.id);
+      if (!facts)
+        return {
+          ...plugin,
+          update: unresolved("Antigravity Plugin evidence is unavailable"),
+        };
       const update = await updateEvidence(
-        plugin,
+        facts,
         entry,
         stateRoot,
         runner,
-        executablePresent,
       ).catch(() =>
         unresolved(
           "The Antigravity source, manifest, or Update receipt is missing, unsafe or inconsistent",
