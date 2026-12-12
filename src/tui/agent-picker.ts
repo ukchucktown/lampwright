@@ -1,12 +1,7 @@
 import type { AddAgentDestinationResult } from "../execution/add-agent.js";
 import { agentLabel } from "./agent-label.js";
 import { searchLayout, searchPosition } from "./search.js";
-import { currentEntry } from "./browse.js";
-import type {
-  TuiAddAgentState,
-  TuiBrowseState,
-  TuiAddAgentPickerModel,
-} from "./types.js";
+import type { TuiAddAgentState, TuiAddAgentPickerModel } from "./types.js";
 
 export function filteredAgents(
   picker: TuiAddAgentPickerModel,
@@ -73,13 +68,4 @@ export function agentPickerLayout(
     0,
   );
   return { matches, installedMatches, emptyMessage, grid, index, scroll };
-}
-
-export function addAgentEntry(state: TuiBrowseState) {
-  const selected = state.model.selected;
-  if (!selected.size) return currentEntry(state.model);
-  if (selected.size !== 1) return null;
-  return state.model.sections
-    .flatMap((section) => section.entries)
-    .find((entry) => selected.has(entry.key));
 }

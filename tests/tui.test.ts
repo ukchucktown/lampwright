@@ -3357,6 +3357,60 @@ describe("terminal removal interactions", () => {
     expect(second).not.toBe(first);
   });
 
+  it("moves up one visible line on the first key after a detailed removal review widens", async () => {
+    const controller = new TuiController(
+      { scan: async () => buildInventory(), plan, execute: vi.fn() },
+      { rows: 14, columns: 60 },
+    );
+    await controller.start();
+    await controller.dispatch({ kind: "select" });
+    await controller.dispatch({ kind: "toggle-details" });
+    const position = () => {
+      const state = controller.state;
+      if (state.screen !== "plan") throw new Error("Expected a Removal Plan");
+      const frame = renderTui(state, plainTuiTheme);
+      expect(frame).toContain("y remove");
+      const range = /review (\d+)-(\d+)\/(\d+)/u.exec(frame);
+      if (!range) throw new Error("Expected a scrollable review");
+      expect(state.scrollOffset).toBe(Number(range[1]) - 1);
+      return {
+        first: Number(range[1]),
+        last: Number(range[2]),
+        total: Number(range[3]),
+      };
+    };
+    const start = position();
+    await controller.dispatch({ kind: "page", delta: 1 });
+    expect(position().first).toBe(start.last + 1);
+    for (let page = 1; page < Math.ceil(start.total / start.last); page++)
+      await controller.dispatch({ kind: "page", delta: 1 });
+    expect(position().last).toBe(start.total);
+    await controller.dispatch({
+      kind: "viewport",
+      viewport: { rows: 14, columns: 120 },
+    });
+    const wide = position();
+    expect(wide.total).toBeLessThan(start.total);
+    expect(wide.last).toBe(wide.total);
+    await controller.dispatch(
+      parseRawTuiAction(controller.state, "", { name: "up" }),
+    );
+    expect(position().first).toBe(wide.first - 1);
+    const wheel = mouseAction(
+      controller.state,
+      { button: 64, column: 2, row: 2, pressed: true },
+      { dragging: false, doubleClick: false },
+    );
+    if (!wheel) throw new Error("Expected wheel action");
+    await controller.dispatch(wheel);
+    expect(position().first).toBe(wide.first - 2);
+    await controller.dispatch({ kind: "toggle-details" });
+    expect(controller.state).toMatchObject({
+      technicalDetails: false,
+      scrollOffset: 0,
+    });
+  });
+
   it("uses a compact plan prompt when the terminal is too small", async () => {
     const inventory = buildInventory();
     const controller = new TuiController(

@@ -578,6 +578,121 @@ describe("Update TUI", () => {
       "codex · 1.1 · user",
     );
   });
+  async function expandedMarketplace() {
+    const marketplace = {
+      id: "market",
+      name: "design",
+      pluginKey: "diagram",
+      scope: { kind: "user" as const },
+    };
+    const plugins = [
+      buildPluginBoundary({ id: "a", marketplace, exposedTo: ["claude-code"] }),
+      buildPluginBoundary({
+        id: "b",
+        marketplace,
+        exposedTo: ["codex"],
+        availability: {
+          status: "disabled",
+          control: { kind: "unsupported", reason: "fixture" },
+        },
+      }),
+      buildPluginBoundary({
+        id: "c",
+        marketplace: { ...marketplace, pluginKey: "other" },
+      }),
+    ];
+    const inventory = buildInventory({ installations: [], plugins });
+    const fixture = dependencies(inventory);
+    const removal = vi.fn(plan);
+    const availability = vi.fn();
+    const controller = new TuiController(
+      { ...fixture.value, plan: removal, planAvailability: availability },
+      { rows: 24, columns: 120 },
+    );
+    await controller.start();
+    await controller.dispatch({ kind: "focus", pane: "entries" });
+    await controller.dispatch({ kind: "select" });
+    return {
+      controller,
+      planner: fixture.planner,
+      removal,
+      availability,
+      inventory,
+    };
+  }
+
+  it("offers only Update review on the disabled marketplace copy, even at minimum width", async () => {
+    const { controller, planner, removal, availability, inventory } =
+      await expandedMarketplace();
+    await controller.dispatch({ kind: "move", delta: 2 });
+    const state = controller.state;
+    if (state.screen !== "browse")
+      throw new Error("expected expanded marketplace");
+    for (const columns of [120, 60, 9]) {
+      const frame = renderTui(
+        {
+          ...state,
+          model: { ...state.model, viewport: { rows: 24, columns } },
+        },
+        plainTuiTheme,
+      );
+      const hints = frame.split("\n")[1]!;
+      expect(hints).toContain("u update");
+      expect(hints).not.toMatch(/enter remove|d disable|space select/u);
+      expect([...hints].length).toBeLessThan(columns);
+    }
+    await controller.dispatch({ kind: "select" });
+    await controller.dispatch({ kind: "disable-review" });
+    expect(removal).not.toHaveBeenCalled();
+    expect(availability).not.toHaveBeenCalled();
+    await controller.dispatch(
+      parseRawTuiAction(controller.state, "u", { name: "u" }),
+    );
+    expect(planner).toHaveBeenCalledWith(inventory, {
+      force: false,
+      target: { kind: "plugin", pluginBoundaryId: "b" },
+    });
+  });
+
+  it.each([
+    {
+      selection: "marketplace",
+      index: null,
+      expected: { kind: "marketplace", marketplaceId: "market" },
+    },
+    {
+      selection: "Plugin row",
+      index: 0,
+      expected: { kind: "marketplace-plugin", pluginBoundaryId: "a" },
+    },
+    {
+      selection: "installed copy",
+      index: 1,
+      expected: { kind: "plugin", pluginBoundaryId: "a" },
+    },
+  ])(
+    "keeps the staged $selection ahead of the focused disabled copy",
+    async ({ index, expected }) => {
+      const { controller, planner, inventory } = await expandedMarketplace();
+      if (index === null)
+        await controller.dispatch({ kind: "focus", pane: "sections" });
+      else await controller.dispatch({ kind: "point-entry", index });
+      await controller.dispatch({ kind: "toggle-select" });
+      await controller.dispatch({ kind: "point-entry", index: 2 });
+      const hints = renderTui(controller.state, plainTuiTheme).split("\n")[1]!;
+      expect(hints).toContain("u update");
+      if (index === 1) {
+        expect(hints).toContain("enter remove");
+        expect(hints).toContain("d disable");
+      } else expect(hints).not.toMatch(/enter remove|d disable/u);
+      await controller.dispatch({ kind: "update-review" });
+      expect(planner).toHaveBeenCalledWith(inventory, {
+        force: false,
+        target: expected,
+      });
+    },
+  );
+
   it("keeps a runtime marketplace Plugin visible without exposing a selectable Update target", async () => {
     const ownedSkill = buildInstallation({
       classification: "managed-plugin-resource",

@@ -1,16 +1,13 @@
+import { browseActions } from "./browse-actions.js";
 import { settleHelp, navigateHelp } from "./help.js";
 import { installedAgentIds } from "../planning/add-agent.js";
 import {
   filteredAgents,
   agentPickerLayout,
-  addAgentEntry,
   addAgentResultMessage,
 } from "./agent-picker.js";
 import { stringifyModel } from "../model/json.js";
-import type {
-  AvailabilityPlan,
-  AvailabilityTarget,
-} from "../availability/types.js";
+import type { AvailabilityPlan } from "../availability/types.js";
 import type {
   ApprovalRequirement,
   Installation,
@@ -28,32 +25,18 @@ import type {
 import {
   createBrowseModel,
   currentEntry,
-  currentSection,
   togglePluginRow,
   reduceBrowse,
   type TuiBrowseCommand,
 } from "./browse.js";
+import { reviewOffset, type ReviewState } from "./review-scroll.js";
 import {
-  agentReviewScrollMetrics,
   resizeOnlyViewport,
-  availabilityPlanScrollMetrics,
-  availabilityReportScrollMetrics,
-  planScrollMetrics,
-  reportScrollMetrics,
-  trashReportScrollMetrics,
-  trashReviewScrollMetrics,
-  updatePlanScrollMetrics,
-  updateReportScrollMetrics,
+  // Wrapped body lines and pinned controls determine the available page size.
+  reviewScrollMetrics,
 } from "./render.js";
-import {
-  createDisabledSections,
-  disabledSelectionTargets,
-} from "./disabled.js";
-import {
-  createTuiSections,
-  entryTargets,
-  selectionTargets,
-} from "./sections.js";
+import { createDisabledSections } from "./disabled.js";
+import { createTuiSections } from "./sections.js";
 import { createTrashSections, type TrashRestoreReadiness } from "./trash.js";
 import { createSearchModel, reduceSearch, searchPosition } from "./search.js";
 import type { TuiThemeDefinition } from "./theme.js";
@@ -66,13 +49,11 @@ import type {
   TuiBrowseState,
   TuiBrowseSnapshot,
   TuiDependencies,
-  TuiExecutingState,
   TuiPlanState,
   TuiReportState,
   TuiUpdatePlanState,
   TuiUpdateReportState,
   TuiTrashReviewState,
-  TuiHelpState,
   TuiSearchState,
   TuiThemeState,
   TuiState,
@@ -166,53 +147,6 @@ export class TuiController {
       return;
     }
     if (action.kind === "viewport") {
-      if (
-        state.screen === "add-agent-installation" ||
-        state.screen === "add-agent" ||
-        state.screen === "trash-review" ||
-        state.screen === "trash-report" ||
-        state.screen === "trash-executing" ||
-        state.screen === "availability-executing" ||
-        state.screen === "update-executing"
-      ) {
-        const resized = {
-          ...state,
-          browse: resizeBrowse(state.browse, action.viewport),
-        };
-        if (resized.screen === "add-agent" && resized.stage === "selection") {
-          const { index, scroll } = agentPickerLayout(resized);
-          this.stateValue = {
-            ...resized,
-            picker: { ...resized.picker, index, scroll },
-          };
-        } else if (
-          resized.screen === "add-agent" &&
-          (resized.stage === "review" || resized.stage === "result")
-        ) {
-          const max = agentReviewScrollMetrics(resized).maximumOffset;
-          this.stateValue = {
-            ...resized,
-            scrollOffset: Math.min(resized.scrollOffset, max),
-          };
-        } else if (resized.screen === "trash-review") {
-          this.stateValue = {
-            ...resized,
-            scrollOffset: Math.min(
-              resized.scrollOffset,
-              trashReviewScrollMetrics(resized).maximumOffset,
-            ),
-          };
-        } else if (resized.screen === "trash-report") {
-          this.stateValue = {
-            ...resized,
-            scrollOffset: Math.min(
-              resized.scrollOffset,
-              trashReportScrollMetrics(resized).maximumOffset,
-            ),
-          };
-        } else this.stateValue = resized;
-        return;
-      }
       this.stateValue = resizeState(state, action.viewport);
       return;
     }
@@ -233,6 +167,27 @@ export class TuiController {
     )
       return;
     try {
+      if (state.screen !== "help" && "scrollOffset" in state) {
+        if (action.kind === "move" || action.kind === "page") {
+          this.stateValue = {
+            ...state,
+            scrollOffset: reviewOffset(
+              state.scrollOffset,
+              reviewScrollMetrics(state),
+              action,
+            ),
+          };
+          return;
+        }
+        if (action.kind === "toggle-details" && "technicalDetails" in state) {
+          this.stateValue = {
+            ...state,
+            technicalDetails: !state.technicalDetails,
+            scrollOffset: 0,
+          };
+          return;
+        }
+      }
       if (state.screen === "browse") await this.browseAction(state, action);
       else if (state.screen === "search") this.searchAction(state, action);
       else if (
@@ -532,7 +487,7 @@ export class TuiController {
     }
 
     if (action.kind === "add-agent" && state.view === "inventory") {
-      const entry = addAgentEntry(state);
+      const entry = browseActions(state).agentEntry;
       const installations = entry?.addAgentInstallations ?? [];
       let notice = "Select one installed Skill to add an agent.";
       if (entry) {
@@ -654,15 +609,11 @@ export class TuiController {
     }
     if (state.view !== "inventory") return;
     if (action.kind !== "select" && action.kind !== "confirm") return;
-    const entry = currentEntry(state.model);
-    if (
-      entry?.expandable &&
-      (state.model.selected.size === 0 || state.model.selected.has(entry.key))
-    ) {
+    const { enter, removal: targets } = browseActions(state);
+    if (enter === "expand" || enter === "collapse") {
       this.stateValue = { ...state, model: togglePluginRow(state.model) };
       return;
     }
-    const targets = this.targetsFor(state);
     if (targets.length === 0) {
       this.stateValue = {
         ...state,
@@ -825,18 +776,7 @@ export class TuiController {
       }
       return;
     }
-    if (action.kind === "move" || action.kind === "page") {
-      const { pageRows: rows, maximumOffset } = agentReviewScrollMetrics(state);
-      const delta =
-        action.delta * (action.kind === "page" ? Math.max(1, rows) : 1);
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.max(
-          0,
-          Math.min(maximumOffset, state.scrollOffset + delta),
-        ),
-      };
-    } else if (state.stage === "result") {
+    if (state.stage === "result") {
       if (action.kind === "cancel" || action.kind === "select")
         await this.start(state.browse.model.viewport);
     } else if (action.kind === "cancel") {
@@ -859,7 +799,7 @@ export class TuiController {
       };
       return;
     }
-    const resolved = updateSelection(state);
+    const resolved = browseActions(state).update;
     if (resolved.target === null) {
       this.stateValue = {
         ...state,
@@ -895,7 +835,7 @@ export class TuiController {
       };
       return;
     }
-    const targets = this.availabilityTargetsFor(state, operation);
+    const targets = browseActions(state).availability;
     if (targets.length === 0) {
       this.stateValue = {
         ...state,
@@ -931,32 +871,6 @@ export class TuiController {
       technicalDetails: false,
       scrollOffset: 0,
     };
-  }
-
-  private availabilityTargetsFor(
-    state: TuiBrowseState,
-    operation: "disable" | "enable",
-  ): readonly AvailabilityTarget[] {
-    if (operation === "enable") {
-      const selected = disabledSelectionTargets(
-        state.model.sections,
-        state.model.selected,
-      );
-      if (selected.length > 0) return selected;
-      return currentEntry(state.model)?.availabilityTargets ?? [];
-    }
-    return this.targetsFor(state).map((target): AvailabilityTarget => {
-      switch (target.kind) {
-        case "installation":
-          return target;
-        case "logical-skill":
-          return target;
-        case "source-group":
-          return target;
-        case "plugin":
-          return target;
-      }
-    });
   }
 
   private searchAction(state: TuiSearchState, action: TuiAction): void {
@@ -1056,17 +970,6 @@ export class TuiController {
     }
   }
 
-  /** An explicit selection, or the row under the cursor when there is none. */
-  private targetsFor(state: TuiBrowseState) {
-    const selected = selectionTargets(
-      state.model.sections,
-      state.model.selected,
-    );
-    if (state.model.selected.size > 0) return selected;
-    const entry = currentEntry(state.model);
-    return entry === null ? [] : entryTargets(entry);
-  }
-
   private async planAction(
     state: TuiPlanState,
     action: TuiAction,
@@ -1082,27 +985,6 @@ export class TuiController {
       this.stateValue = state.returnReport ?? {
         screen: "browse",
         ...state.browse,
-      };
-      return;
-    }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = planScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
       };
       return;
     }
@@ -1143,27 +1025,6 @@ export class TuiController {
     }
     if (action.kind === "cancel") {
       this.stateValue = { screen: "browse", ...state.browse };
-      return;
-    }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = availabilityPlanScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
       return;
     }
     if (action.kind === "force") {
@@ -1212,26 +1073,6 @@ export class TuiController {
       await this.refreshAfterAvailability(state);
       return;
     }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = availabilityReportScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
-    }
   }
 
   private async updatePlanAction(
@@ -1244,27 +1085,6 @@ export class TuiController {
     }
     if (action.kind === "cancel") {
       this.stateValue = { screen: "browse", ...state.browse };
-      return;
-    }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = updatePlanScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
       return;
     }
     if (
@@ -1293,26 +1113,6 @@ export class TuiController {
     if (action.kind === "cancel") {
       await this.refreshAfterUpdate(state);
       return;
-    }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = updateReportScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
     }
   }
 
@@ -1447,27 +1247,6 @@ export class TuiController {
       await this.refreshAfterRemoval(state);
       return;
     }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = reportScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
-      return;
-    }
     if (action.kind === "select-fallback") {
       this.stateValue = {
         ...state,
@@ -1574,27 +1353,6 @@ export class TuiController {
       this.stateValue = { screen: "browse", ...state.browse };
       return;
     }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = trashReviewScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
-      return;
-    }
     if (action.kind !== "confirm") return;
     const quarantine = this.dependencies.quarantine;
     if (quarantine === undefined) return;
@@ -1628,26 +1386,6 @@ export class TuiController {
     if (action.kind === "cancel") {
       await this.openTrash({ screen: "browse", ...state.browse });
       return;
-    }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = trashReportScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
     }
   }
 
@@ -1770,120 +1508,51 @@ async function previewOperationPurge(
   return quarantine.previewPurgeOperation(operation);
 }
 
-function resizeState(
-  state:
-    | TuiBrowseState
-    | TuiSearchState
-    | TuiThemeState
-    | TuiHelpState
-    | TuiPlanState
-    | TuiExecutingState
-    | TuiReportState
-    | TuiAvailabilityPlanState
-    | TuiAvailabilityReportState
-    | import("./types.js").TuiAvailabilityExecutingState
-    | TuiUpdatePlanState
-    | TuiUpdateReportState
-    | import("./types.js").TuiUpdateExecutingState,
+function resizeReview<T extends ReviewState>(
+  state: T,
   viewport: TuiBrowseState["model"]["viewport"],
-):
-  | TuiBrowseState
-  | TuiSearchState
-  | TuiThemeState
-  | TuiHelpState
-  | TuiPlanState
-  | TuiExecutingState
-  | TuiReportState
-  | TuiAvailabilityPlanState
-  | TuiAvailabilityReportState
-  | import("./types.js").TuiAvailabilityExecutingState
-  | TuiUpdatePlanState
-  | TuiUpdateReportState
-  | import("./types.js").TuiUpdateExecutingState {
+): T {
+  const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
+  return {
+    ...resized,
+    scrollOffset: reviewOffset(
+      state.scrollOffset,
+      reviewScrollMetrics(resized),
+    ),
+  };
+}
+
+function resizeState(
+  state: Exclude<TuiState, { screen: "loading" | "error" | "done" }>,
+  viewport: TuiBrowseState["model"]["viewport"],
+): TuiState {
   if (state.screen === "browse")
     return { screen: "browse", ...resizeBrowse(state, viewport) };
-  if (state.screen === "theme")
-    return { ...state, browse: resizeBrowse(state.browse, viewport) };
-  if (state.screen === "help") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return settleHelp(resized);
-  }
-  if (state.screen === "search")
-    return {
+  if (state.screen === "help")
+    return settleHelp({
       ...state,
       browse: resizeBrowse(state.browse, viewport),
-      model: reduceSearch(state.model, state.browse.model.sections, {
+    });
+  if (state.screen === "plan" && state.returnReport)
+    return resizeReview(
+      { ...state, returnReport: resizeReview(state.returnReport, viewport) },
+      viewport,
+    );
+  if ("scrollOffset" in state) return resizeReview(state, viewport);
+  const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
+  if (resized.screen === "search")
+    return {
+      ...resized,
+      model: reduceSearch(resized.model, state.browse.model.sections, {
         kind: "viewport",
         viewport,
       }),
     };
-  if (state.screen === "report") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        reportScrollMetrics(resized).maximumOffset,
-      ),
-    };
+  if (resized.screen === "add-agent" && resized.stage === "selection") {
+    const { index, scroll } = agentPickerLayout(resized);
+    return { ...resized, picker: { ...resized.picker, index, scroll } };
   }
-  if (state.screen === "availability-report") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        availabilityReportScrollMetrics(resized).maximumOffset,
-      ),
-    };
-  }
-  if (state.screen === "availability-plan") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        availabilityPlanScrollMetrics(resized).maximumOffset,
-      ),
-    };
-  }
-  if (state.screen === "availability-executing")
-    return { ...state, browse: resizeBrowse(state.browse, viewport) };
-  if (state.screen === "update-report") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        updateReportScrollMetrics(resized).maximumOffset,
-      ),
-    };
-  }
-  if (state.screen === "update-plan") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        updatePlanScrollMetrics(resized).maximumOffset,
-      ),
-    };
-  }
-  if (state.screen === "update-executing")
-    return { ...state, browse: resizeBrowse(state.browse, viewport) };
-  if (state.screen === "executing")
-    return { ...state, browse: resizeBrowse(state.browse, viewport) };
-  return {
-    ...state,
-    browse: resizeBrowse(state.browse, viewport),
-    returnReport:
-      state.returnReport === null
-        ? null
-        : {
-            ...state.returnReport,
-            browse: resizeBrowse(state.returnReport.browse, viewport),
-          },
-  };
+  return resized;
 }
 
 export function availabilityApprovalGrants(
@@ -2053,108 +1722,6 @@ function browseSelectionLabel(model: TuiBrowseState["model"]): string {
     );
   }
   return `${String(model.selected.size)} selected capabilities`;
-}
-
-function updateSelection(state: TuiBrowseState): {
-  readonly target: UpdateTarget | null;
-  readonly notice: string;
-} {
-  const entries = state.model.sections.flatMap((section) => section.entries);
-  const selectedEntries = entries.filter((entry) =>
-    state.model.selected.has(entry.key),
-  );
-  if (
-    state.view === "disabled" &&
-    selectedEntries.some((entry) => entry.key.startsWith("disabled-entry:"))
-  )
-    return {
-      target: null,
-      notice: "Enable a Suspended target before Update.",
-    };
-  if (selectedEntries.length > 0) {
-    if (selectedEntries.some((entry) => entry.expandable)) {
-      const marketplace = state.model.sections.find(
-        (section) =>
-          section.updateTarget &&
-          section.entries.filter((entry) => entry.expandable).length ===
-            selectedEntries.length &&
-          selectedEntries.every(
-            (entry) => entry.expandable && section.entries.includes(entry),
-          ),
-      );
-      if (marketplace?.updateTarget)
-        return { target: marketplace.updateTarget, notice: "" };
-      return selectedEntries.length === 1 && selectedEntries[0]!.updateTarget
-        ? { target: selectedEntries[0]!.updateTarget!, notice: "" }
-        : { target: null, notice: "Update requires exactly one target." };
-    }
-    const targets =
-      state.view === "disabled"
-        ? disabledSelectionTargets(state.model.sections, state.model.selected)
-        : selectionTargets(state.model.sections, state.model.selected);
-    if (targets.length !== 1)
-      return {
-        target: null,
-        notice: "Update requires exactly one target.",
-      };
-    const target = targets[0]!;
-    return {
-      target:
-        state.view === "disabled"
-          ? availabilityUpdateTarget(state.inventory, target)
-          : (target as UpdateTarget),
-      notice: "",
-    };
-  }
-  const section = currentSection(state.model);
-  if (section?.key === "system-plugins")
-    return { target: null, notice: "Runtime-default Plugins are read-only." };
-  if (state.model.focus === "sections" && section?.updateTarget)
-    return { target: section.updateTarget, notice: "" };
-  const entry = currentEntry(state.model);
-  if (entry?.updateTarget) return { target: entry.updateTarget, notice: "" };
-  if (entry === null)
-    return { target: null, notice: "Nothing eligible is focused." };
-  if (entry.key.startsWith("disabled-entry:"))
-    return {
-      target: null,
-      notice: "Enable a Suspended target before Update.",
-    };
-  if (entry.rowKind === "plugin-skill")
-    return {
-      target: null,
-      notice: "Plugin-owned Skills are read-only. Select the complete Plugin.",
-    };
-  if (entry.key.startsWith("finding:"))
-    return { target: null, notice: "System Skills are read-only." };
-  if (entry.targets !== undefined)
-    return {
-      target: null,
-      notice:
-        "This row combines identical copies. Update accepts one target only.",
-    };
-  const target =
-    state.view === "disabled"
-      ? availabilityUpdateTarget(
-          state.inventory,
-          entry.availabilityTargets?.[0],
-        )
-      : entry.target;
-  return target === undefined || target === null
-    ? { target: null, notice: "This row is read-only for Update." }
-    : { target, notice: "" };
-}
-
-function availabilityUpdateTarget(
-  inventory: Inventory,
-  target: AvailabilityTarget | undefined,
-): UpdateTarget | null {
-  if (target === undefined) return null;
-  if (target.kind !== "source-group") return target;
-  const group = inventory.groups.find((item) => item.id === target.groupId);
-  return group === undefined
-    ? null
-    : { kind: "source-group", groupId: group.id };
 }
 
 function updateTargetLabel(inventory: Inventory, target: UpdateTarget): string {

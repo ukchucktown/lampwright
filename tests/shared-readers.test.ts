@@ -1,4 +1,4 @@
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -12,7 +12,11 @@ import { createIsolatedTestEnvironmentFixture } from "./support/isolated-test-en
 
 const fixture = createIsolatedTestEnvironmentFixture();
 
-async function setup(customGeminiHome = false) {
+async function setup({
+  customGeminiHome = false,
+  fromHome = false,
+  explicit = false,
+} = {}) {
   const { home, workspace } = await fixture();
   async function skill(root: string, name: string) {
     const path = join(root, "skills", name);
@@ -27,7 +31,7 @@ async function setup(customGeminiHome = false) {
     return createInventoryScanner({
       environment: {
         homeDirectory: home,
-        workspaceDirectory: workspace,
+        workspaceDirectory: fromHome ? home : workspace,
         nodeVersion: "22.20.0",
         ...(customGeminiHome
           ? { agentHomeDirectories: { "gemini-cli": join(home, "custom") } }
@@ -42,7 +46,20 @@ async function setup(customGeminiHome = false) {
         },
       },
       executablePresent: async (name) => executables.includes(name),
-    }).scan({});
+    }).scan(
+      explicit
+        ? {
+            roots: [
+              {
+                kind: "user",
+                path: join(home, "explicit"),
+                agentId: "antigravity-cli",
+                adapterId: null,
+              },
+            ],
+          }
+        : {},
+    );
   }
   return { home, workspace, skill, scan };
 }
@@ -52,6 +69,94 @@ function find(inventory: Inventory, name: string) {
 }
 
 describe("Shared Skill readers", () => {
+  it("uses workspace precedence once when home is the workspace and preserves the native owner", async () => {
+    const { home, scan, skill } = await setup({ fromHome: true });
+    await skill(join(home, ".agents"), "shared");
+    await skill(join(home, ".gemini"), "native");
+    const before = await readdir(home);
+    const inventory = await scan("gemini", "codex", "agy");
+    expect(inventory.installations).toHaveLength(2);
+    expect(find(inventory, "shared")).toMatchObject({
+      scope: { kind: "workspace", workspacePath: home },
+      exposedTo: ["antigravity-cli", "codex", "gemini-cli"],
+      ownership: { kind: "filesystem" },
+      manager: null,
+      removal: { managed: null },
+    });
+    const native = find(inventory, "native");
+    expect(native).toMatchObject({
+      scope: { kind: "workspace", workspacePath: home },
+      exposedTo: ["antigravity-cli", "gemini-cli"],
+      manager: { id: "gemini-cli" },
+    });
+    expect(
+      plan(inventory, {
+        kind: "targets",
+        targets: [{ kind: "installation", installationId: native.id }],
+        mode: "managed-first",
+        force: false,
+      }).actions,
+    ).toMatchObject([
+      {
+        kind: "managed-removal",
+        invocation: {
+          command: {
+            executable: "gemini",
+            arguments: [
+              "skills",
+              "uninstall",
+              "native",
+              "--scope",
+              "workspace",
+            ],
+          },
+        },
+      },
+    ]);
+    expect(await readdir(home)).toEqual(before);
+  });
+  it("keeps custom Gemini ownership separate from Antigravity and preserves explicit recursive roots", async () => {
+    const { home, workspace, skill, scan } = await setup({
+      customGeminiHome: true,
+      explicit: true,
+    });
+    await skill(join(home, "custom"), "native");
+    await skill(join(home, ".gemini"), "legacy");
+    await skill(join(home, "explicit", "nested"), "declared");
+    await skill(
+      join(home, ".gemini", "antigravity-cli", "skills", "nested"),
+      "hidden",
+    );
+    const snapshot = await scan("agy");
+    expect(snapshot.installations).toHaveLength(3);
+    expect(find(snapshot, "declared")).toMatchObject({
+      ownership: { kind: "filesystem" },
+      exposedTo: ["antigravity-cli"],
+    });
+    expect(find(snapshot, "legacy")).toMatchObject({
+      manager: null,
+      harnessExposures: [
+        { harnessId: "antigravity-cli", control: { kind: "unsupported" } },
+      ],
+    });
+    expect(find(snapshot, "native")).toMatchObject({
+      manager: { id: "gemini-cli" },
+      removal: { managed: { availability: { kind: "unavailable" } } },
+      harnessExposures: [
+        {
+          harnessId: "gemini-cli",
+          control: {
+            kind: "native",
+            writableLayerPaths: [
+              join(home, "custom", "settings.json"),
+              join(workspace, ".gemini", "settings.json"),
+            ],
+          },
+        },
+      ],
+    });
+    expect((await scan("agy")).id).toBe(snapshot.id);
+  });
   it("keeps standalone Skills visible without harnesses and reads Codex rules from the user home", async () => {
     const { home, workspace, skill, scan } = await setup();
     const path = await skill(join(home, ".agents"), "personal");
@@ -134,7 +239,7 @@ describe("Shared Skill readers", () => {
     });
   });
   it("keeps the Gemini reader of a shared Vercel Skill with an Antigravity link and a custom Gemini home", async () => {
-    const { home, skill, scan } = await setup(true);
+    const { home, skill, scan } = await setup({ customGeminiHome: true });
     const source = await skill(join(home, ".agents"), "review");
     await skill(join(home, "custom"), "native");
     await writeFile(

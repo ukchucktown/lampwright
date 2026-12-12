@@ -14,15 +14,15 @@ import type {
   ProtectionStatus,
   Scope,
   PluginAvailability,
+  RemovalEvidence,
 } from "../model/types.js";
-import {
-  configSchema,
-  importsSchema,
-  parseRecord,
-  pluginName,
-} from "./antigravity-records.js";
+import { parseRecord, pluginName } from "./antigravity-records.js";
 import { antigravityCheckout } from "./antigravity-checkout.js";
-import { readAvailabilityDocument } from "./availability-evidence.js";
+import {
+  type AntigravityEvidence,
+  configIssue,
+  readAntigravityRecords,
+} from "./antigravity-evidence.js";
 import { hashSkillDirectory } from "./content-hash.js";
 import { pathKey, readStableRegularFile } from "./evidence.js";
 import { inspectGitProtection } from "./git-protection.js";
@@ -33,6 +33,9 @@ import type {
   InventoryCommandRunner,
 } from "./types.js";
 
+// Preserve the shared explanation in existing Inventory fingerprints.
+const cloneProtectionReason =
+  "Git protects this Antigravity Plugin clone from availability changes";
 const exposedTo = ["antigravity", "antigravity-cli"];
 const manifestSchema = z.looseObject({
   name: pluginName,
@@ -269,38 +272,33 @@ async function inspectBundle(root: string, runner: InventoryCommandRunner) {
   };
 }
 
-type Document = Awaited<ReturnType<typeof readAvailabilityDocument>>;
-
-function availability(
-  document: Document,
-  name: string,
-  reason: string | null,
-  requiresSetup: boolean,
-): PluginAvailability {
-  const config = document.unsafe
-    ? null
-    : parseRecord(document.text ?? "{}", configSchema);
-  const enabled = config?.plugins?.[name]?.enabled ?? null;
+function availability(facts: AntigravityEvidence): PluginAvailability {
+  const { name, user, bundleIssue, requiresSetup, bundle } = facts;
+  if (bundleIssue || !user)
+    return {
+      status: "unresolved",
+      control: {
+        kind: "unsupported",
+        reason:
+          bundleIssue ?? "Antigravity cannot verify workspace Plugin controls",
+      },
+    };
+  const { enabled, config, configValid } = user;
   const mechanism = "antigravity-plugin-enabled";
-  const protection = document.evidence.protection;
-  const blocked =
-    reason ??
-    (config === null
-      ? "Antigravity configuration is malformed or unsafe"
-      : protection.git.kind === "protected" ||
-          protection.filesystem.kind !== "writable"
-        ? "Antigravity configuration is protected or read-only"
-        : null);
+  const blocked = !user.executablePresent
+    ? "The agy executable is unavailable"
+    : bundle.checkout
+      ? cloneProtectionReason
+      : configIssue(user);
   const operation = blocked
     ? { kind: "unavailable" as const, reason: blocked }
     : { kind: "available" as const };
   return {
-    status:
-      config === null
-        ? "unresolved"
-        : (enabled ?? !requiresSetup) === false
-          ? "disabled"
-          : "enabled",
+    status: !configValid
+      ? "unresolved"
+      : (enabled ?? !requiresSetup) === false
+        ? "disabled"
+        : "enabled",
     control: {
       kind: "native",
       mechanism,
@@ -317,14 +315,66 @@ function availability(
       selector: { kind: "plugin-id", value: name },
       layers: [
         {
-          ...document.evidence,
-          selectorValue:
-            config === null
-              ? null
-              : { kind: mechanism, enabled, requiresSetup },
+          ...config,
+          selectorValue: !configValid
+            ? null
+            : { kind: mechanism, enabled, requiresSetup },
         },
       ],
-      writableLayerPaths: [document.evidence.path],
+      writableLayerPaths: [config.path],
+    },
+  };
+}
+
+function removal(facts: AntigravityEvidence): RemovalEvidence {
+  const { user, bundleIssue, bundle, protection, name, nameMatches } = facts;
+  const base = { fallback, recordCleanups: [] };
+  if (!user || !nameMatches) return { ...base, managed: null };
+  const issue =
+    bundleIssue ??
+    (!user.executablePresent
+      ? "The agy executable is unavailable"
+      : bundle.checkout
+        ? cloneProtectionReason
+        : (configIssue(user) ??
+          (!user.importsValid
+            ? "Antigravity import records are unsafe or unsupported"
+            : null)));
+  return {
+    ...base,
+    managed: {
+      adapterId,
+      operationId: "uninstall-plugin",
+      externalId: name,
+      trust: { kind: "trusted" },
+      availability: issue
+        ? { kind: "unavailable", reason: issue }
+        : { kind: "available" },
+      invocation: {
+        kind: "direct",
+        command: {
+          executable: ANTIGRAVITY_EXECUTABLE,
+          arguments: ["plugin", "uninstall", name],
+        },
+        workingDirectory: { kind: "isolated-temporary" },
+      },
+      effects: [
+        { kind: "remove-path", path: bundle.root, protection },
+        ...[user.config, user.imports].map((document) => ({
+          kind: "modify-path" as const,
+          path: document.path,
+          protection: document.protection,
+        })),
+      ],
+      verifications: [
+        { kind: "path-absent", path: bundle.root },
+        {
+          kind: "record-absent",
+          path: user.config.path,
+          format: "json",
+          recordPointer: "/plugins/" + name,
+        },
+      ],
     },
   };
 }
@@ -368,23 +418,10 @@ export async function scanAntigravityPlugins(
       bundles.push({ ...bundle, root, scope, folder });
     }
   }
-  if (!bundles.length) return { installations, plugins };
-  const hasUser = bundles.some((bundle) => bundle.scope.kind === "user");
-  const read = (name: string) =>
-    readAvailabilityDocument(
-      join(configRoot, name),
-      "json",
-      { kind: "user" },
-      "user",
-      true,
-      runner,
-    );
-  const documents = hasUser
-    ? await Promise.all([read("config.json"), read("import_manifest.json")])
+  const evidence = new Map<string, AntigravityEvidence>();
+  const userRecords = bundles.some((bundle) => bundle.scope.kind === "user")
+    ? await readAntigravityRecords(configRoot, runner, executablePresent)
     : null;
-  const available =
-    hasUser &&
-    (await executablePresent(ANTIGRAVITY_EXECUTABLE).catch(() => false));
   for (const {
     root,
     manifest,
@@ -409,12 +446,8 @@ export async function scanAntigravityPlugins(
           (value) => value?.toLowerCase() === name.toLowerCase(),
         ),
     );
-    const user = scope.kind === "user" ? documents : null;
-    const imports =
-      user && !user[1].unsafe
-        ? parseRecord(user[1].text ?? "{}", importsSchema)
-        : null;
-    const record = imports?.imports?.find((item) => item.name === name);
+    const user = scope.kind === "user" ? userRecords!(name) : null;
+    const record = user?.record;
     const source = publicSource(record?.source ?? manifest?.source);
     const proof =
       hasGit &&
@@ -477,62 +510,44 @@ export async function scanAntigravityPlugins(
         ),
       ).size !== children.length ||
       children.some((child) => child.status !== "active");
-    const reason = invalid
-      ? "Antigravity Plugin name, manifest, or bundle is unsafe or ambiguous"
-      : !user
-        ? "Antigravity cannot verify workspace Plugin controls"
-        : null;
-    const state: PluginAvailability =
-      reason || !user
-        ? {
-            status: "unresolved",
-            control: {
-              kind: "unsupported",
-              reason: reason ?? "Unsupported Antigravity Plugin",
-            },
-          }
-        : availability(
-            user[0],
-            name,
-            !available
-              ? "The agy executable is unavailable"
-              : checkout
-                ? "Git protects this Antigravity Plugin clone from availability changes"
-                : null,
-            setup === true,
-          );
-    const removalIssue =
-      state.control.kind === "unsupported"
-        ? state.control.reason
-        : state.control.availability.disable.kind === "unavailable"
-          ? state.control.availability.disable.reason
-          : imports === null
-            ? "Antigravity import records are unsafe or unsupported"
-            : null;
-    plugins.push({
-      id,
-      pluginId: name,
-      version,
-      adapterId,
-      exposedTo,
-      antigravity: {
-        ...(checkout ? { checkout } : {}),
-        scope,
-        root,
-        source,
-        treeHash,
-        importHash: user?.[1].evidence.preimageHash ?? null,
-      },
+    const facts: AntigravityEvidence = {
       ownership: {
         kind: "plugin",
         pluginId: name,
         independentlySelectable: false,
         confidence: "declared",
       },
+      name,
+      user,
+      nameMatches: manifest !== null && name === folder,
+      bundle: {
+        ...(checkout ? { checkout } : {}),
+        scope,
+        root,
+        source,
+        treeHash,
+        importHash: user?.imports.preimageHash ?? null,
+      },
+      protection: resources[0]!.protection!,
+      checkoutIssue,
+      requiresSetup: setup === true,
+      bundleIssue: invalid
+        ? "Antigravity Plugin name, manifest, or bundle is unsafe or ambiguous"
+        : null,
+    };
+    evidence.set(id, facts);
+    plugins.push({
+      id,
+      pluginId: name,
+      version,
+      adapterId,
+      exposedTo,
+      antigravity: facts.bundle,
+      ownership: facts.ownership,
       runtimeDefault: false,
       installationIds: children.map((item) => item.id),
       resources,
-      availability: state,
+      availability: availability(facts),
       update: checkoutIssue
         ? { kind: "unresolved", reason: checkoutIssue }
         : {
@@ -540,53 +555,9 @@ export async function scanAntigravityPlugins(
             reason:
               "Associate a clean user Plugin with a source in antigravity-updates.json to enable Update",
           },
-      removal: {
-        fallback,
-        recordCleanups: [],
-        managed:
-          user && manifest && name === folder
-            ? {
-                adapterId,
-                operationId: "uninstall-plugin",
-                externalId: name,
-                trust: { kind: "trusted" },
-                availability: removalIssue
-                  ? { kind: "unavailable", reason: removalIssue }
-                  : { kind: "available" },
-                invocation: {
-                  kind: "direct",
-                  command: {
-                    executable: ANTIGRAVITY_EXECUTABLE,
-                    arguments: ["plugin", "uninstall", name],
-                  },
-                  workingDirectory: { kind: "isolated-temporary" },
-                },
-                effects: [
-                  {
-                    kind: "remove-path",
-                    path: root,
-                    protection: resources[0]!.protection!,
-                  },
-                  ...user.map(({ evidence }) => ({
-                    kind: "modify-path" as const,
-                    path: evidence.path,
-                    protection: evidence.protection,
-                  })),
-                ],
-                verifications: [
-                  { kind: "path-absent", path: root },
-                  {
-                    kind: "record-absent",
-                    path: user[0].evidence.path,
-                    format: "json",
-                    recordPointer: "/plugins/" + name,
-                  },
-                ],
-              }
-            : null,
-      },
+      removal: removal(facts),
     });
     installations.push(...children);
   }
-  return { installations, plugins };
+  return { installations, plugins, evidence };
 }

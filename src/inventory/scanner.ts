@@ -81,7 +81,6 @@ import {
 } from "./types.js";
 
 const skillDefinitionName = "SKILL.md";
-const genericAgentId = "agent-skills";
 
 interface Candidate {
   readonly root: DiscoveryRoot;
@@ -263,15 +262,10 @@ async function scanWithOptions(
 
   const candidatesByPath = new Map<string, Candidate>();
   for (const root of roots) {
-    const immediateOnly =
-      root.adapterId === null &&
-      readers.roots.some(
-        ({ path }) => pathComparisonKey(path) === pathComparisonKey(root.path),
-      );
     const candidates = await discoverRoot(
       root,
       options.commandRunner,
-      immediateOnly,
+      readers.immediateOnly(root),
     );
     for (const candidate of candidates) {
       const key = await candidateComparisonKey(candidate);
@@ -376,7 +370,6 @@ async function scanWithOptions(
     options.environment,
     options.commandRunner,
     readers.gemini,
-    readers.antigravityOnlyRoot,
   );
   const geminiInstallations = gemini.installations.filter(
     (installation) =>
@@ -510,7 +503,7 @@ async function scanWithOptions(
     ),
     options.environment,
     options.commandRunner,
-    isExecutablePresent,
+    antigravity.evidence,
   );
   const snapshot = {
     installations,
@@ -658,7 +651,7 @@ async function validateAndNormalizeRequest(
   );
   const declaredRoots = [
     ...readers.roots,
-    ...(await defaultDiscoveryRoots(options.environment)),
+    ...(await defaultDiscoveryRoots(options.environment, readers.codexRoot)),
     ...(parsedRequest.roots ?? []),
   ];
   const seen = new Map<string, DiscoveryRoot>();
@@ -763,30 +756,8 @@ const codexSystemSkillsMarkerName = ".codex-system-skills.marker";
 
 async function defaultDiscoveryRoots(
   environment: InventoryScannerOptions["environment"],
+  codexRoot: DiscoveryRoot,
 ): Promise<readonly DiscoveryRoot[]> {
-  const userRoot: DiscoveryRoot = {
-    kind: "user",
-    path: join(environment.homeDirectory, ".agents", "skills"),
-    agentId: genericAgentId,
-    adapterId: null,
-  };
-  const workspaceRoot: DiscoveryRoot = {
-    kind: "workspace",
-    path: join(environment.workspaceDirectory, ".agents", "skills"),
-    workspacePath: environment.workspaceDirectory,
-    agentId: genericAgentId,
-    adapterId: null,
-  };
-  const codexRoot: DiscoveryRoot = {
-    kind: "agent",
-    path: join(
-      environment.agentHomeDirectories?.codex ??
-        join(environment.homeDirectory, ".codex"),
-      "skills",
-    ),
-    agentId: "codex",
-    adapterId: null,
-  };
   const claudeConfigDirectory =
     environment.agentHomeDirectories?.["claude-code"] ??
     join(environment.homeDirectory, ".claude");
@@ -816,10 +787,6 @@ async function defaultDiscoveryRoots(
         },
       ]
     : [];
-  const genericRoots =
-    pathComparisonKey(userRoot.path) === pathComparisonKey(workspaceRoot.path)
-      ? [workspaceRoot]
-      : [userRoot, workspaceRoot];
   const claudeRoots =
     pathComparisonKey(claudeUserRoot.path) ===
     pathComparisonKey(claudeWorkspaceRoot.path)
@@ -833,13 +800,7 @@ async function defaultDiscoveryRoots(
       adapterId: null,
     }),
   );
-  return [
-    ...genericRoots,
-    codexRoot,
-    ...codexSystemRoots,
-    ...claudeRoots,
-    ...claudeSyncedRoots,
-  ];
+  return [codexRoot, ...codexSystemRoots, ...claudeRoots, ...claudeSyncedRoots];
 }
 
 /** Finding metadata key that carries the source a Claude synced Skill declares. */
