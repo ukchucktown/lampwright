@@ -67,6 +67,7 @@ import { associateAntigravityUpdates } from "./antigravity-update.js";
 import { scanAntigravityPlugins } from "./antigravity-plugins.js";
 import { scanClaudeCodePlugins } from "./claude-code-plugins.js";
 import { scanCodexPlugins } from "./codex-plugins.js";
+import { sharedReaders } from "./shared-readers.js";
 import { scanGeminiCli } from "./gemini-cli.js";
 import { scanVercelSkills } from "./vercel-skills.js";
 import {
@@ -221,8 +222,11 @@ async function scanWithOptions(
   request: ScanRequest,
   options: InventoryScannerOptions,
 ): Promise<Inventory> {
-  const { roots: requestRoots, explicitRootKeys } =
-    await validateAndNormalizeRequest(request, options);
+  const {
+    roots: requestRoots,
+    explicitRootKeys,
+    readers,
+  } = await validateAndNormalizeRequest(request, options);
   if (
     options.adapterCatalog?.adapters.some((adapter) =>
       requestRoots.some((root) => root.adapterId === adapter.id),
@@ -259,7 +263,16 @@ async function scanWithOptions(
 
   const candidatesByPath = new Map<string, Candidate>();
   for (const root of roots) {
-    const candidates = await discoverRoot(root, options.commandRunner);
+    const immediateOnly =
+      root.adapterId === null &&
+      readers.roots.some(
+        ({ path }) => pathComparisonKey(path) === pathComparisonKey(root.path),
+      );
+    const candidates = await discoverRoot(
+      root,
+      options.commandRunner,
+      immediateOnly,
+    );
     for (const candidate of candidates) {
       const key = await candidateComparisonKey(candidate);
       const existing = candidatesByPath.get(key);
@@ -362,7 +375,8 @@ async function scanWithOptions(
   const gemini = await scanGeminiCli(
     options.environment,
     options.commandRunner,
-    isExecutablePresent,
+    readers.gemini,
+    readers.antigravityOnlyRoot,
   );
   const geminiInstallations = gemini.installations.filter(
     (installation) =>
@@ -426,7 +440,7 @@ async function scanWithOptions(
     adapterEvidence.installations.map(async (rawInstallation) => {
       const installation = {
         ...rawInstallation,
-        exposedTo: [...new Set(rawInstallation.exposedTo)].sort(compareText),
+        exposedTo: [...readers.exposedTo(rawInstallation)].sort(compareText),
       };
       const harnessExposures = await materializeHarnessExposures(
         installation,
@@ -617,6 +631,7 @@ function pathIsWithin(rootPath: string, candidatePath: string): boolean {
 }
 
 interface NormalizedRequestRoots {
+  readonly readers: Awaited<ReturnType<typeof sharedReaders>>;
   readonly roots: readonly DiscoveryRoot[];
   /** Paths the caller supplied for this invocation, not declared evidence. */
   readonly explicitRootKeys: ReadonlySet<string>;
@@ -637,7 +652,12 @@ async function validateAndNormalizeRequest(
   }
 
   validateEnvironment(options);
+  const readers = await sharedReaders(
+    options.environment,
+    options.executablePresent ?? executablePresent,
+  );
   const declaredRoots = [
+    ...readers.roots,
     ...(await defaultDiscoveryRoots(options.environment)),
     ...(parsedRequest.roots ?? []),
   ];
@@ -686,6 +706,7 @@ async function validateAndNormalizeRequest(
   });
 
   return {
+    readers,
     roots: roots.sort((left, right) =>
       compareText(
         `${pathComparisonKey(left.path)}\0${left.kind}`,
@@ -1214,12 +1235,14 @@ function normalizeWorkspaceRoot(
 async function discoverRoot(
   root: DiscoveryRoot,
   commandRunner: InventoryCommandRunner,
+  immediateOnly: boolean,
 ): Promise<readonly Candidate[]> {
   const stats = await lstatIfAvailable(root.path);
   if (stats === null) {
     return [];
   }
 
+  if (immediateOnly && !stats.isDirectory()) return [];
   if (stats.isSymbolicLink()) {
     const linkedCandidate = await inspectLinkedCandidate(
       root.path,
@@ -1232,15 +1255,19 @@ async function discoverRoot(
   if (!stats.isDirectory()) {
     return [];
   }
-  return walkDirectory(root.path, root, commandRunner);
+  return walkDirectory(root.path, root, commandRunner, immediateOnly);
 }
 
 async function walkDirectory(
   directoryPath: string,
   root: DiscoveryRoot,
   commandRunner: InventoryCommandRunner,
+  immediateOnly: boolean,
 ): Promise<readonly Candidate[]> {
-  const skillFilePath = await findSkillFile(directoryPath);
+  const skillFilePath =
+    immediateOnly && directoryPath === root.path
+      ? null
+      : await findSkillFile(directoryPath);
   if (skillFilePath !== null) {
     return [
       {
@@ -1254,6 +1281,7 @@ async function walkDirectory(
     ];
   }
 
+  if (immediateOnly && directoryPath !== root.path) return [];
   const entries = await readdirWithContext(directoryPath);
   const candidates: Candidate[] = [];
   for (const entry of entries.sort((left, right) =>
@@ -1274,7 +1302,9 @@ async function walkDirectory(
         candidates.push(candidate);
       }
     } else if (stats.isDirectory()) {
-      candidates.push(...(await walkDirectory(entryPath, root, commandRunner)));
+      candidates.push(
+        ...(await walkDirectory(entryPath, root, commandRunner, immediateOnly)),
+      );
     }
   }
   return candidates;
