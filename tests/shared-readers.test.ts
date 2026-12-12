@@ -28,6 +28,7 @@ async function setup(customGeminiHome = false) {
       environment: {
         homeDirectory: home,
         workspaceDirectory: workspace,
+        nodeVersion: "22.20.0",
         ...(customGeminiHome
           ? { agentHomeDirectories: { "gemini-cli": join(home, "custom") } }
           : {}),
