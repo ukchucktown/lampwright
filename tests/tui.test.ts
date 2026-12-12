@@ -1878,8 +1878,8 @@ describe("terminal section projection", () => {
   });
 
   it.each([
-    { other: "codex", expected: ["antigravity", "codex"] },
-    { other: "antigravity-cli", expected: ["antigravity"] },
+    { other: "codex", expected: "agy codex" },
+    { other: "antigravity-cli", expected: "agy" },
   ])(
     "keeps the correct Antigravity labels when combining with a $other copy",
     ({ other, expected }) => {
@@ -1902,7 +1902,6 @@ describe("terminal section projection", () => {
       const standAlone = buildInventory({ installations: [shared] });
       expect(createTuiSections(standAlone)[0]?.entries[0]).toMatchObject({
         exposedTo: agents,
-        rowAgentLabels: ["antigravity"],
       });
 
       const combined = buildInventory({
@@ -1914,7 +1913,14 @@ describe("terminal section projection", () => {
       expect(results).toHaveLength(1);
       const entry = results[0]!.entry;
       expect(entry.exposedTo).toEqual([...new Set([...agents, other])].sort());
-      expect(entry.rowAgentLabels ?? entry.exposedTo).toEqual(expected);
+      const model = createBrowseModel(sections, { rows: 24, columns: 150 });
+      const frame = renderBrowseLines(
+        { screen: "browse", inventory: combined, model },
+        plainTuiTheme,
+      );
+      const row = frame.find((line) => line.includes("[ ] shared-skill"));
+      expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe(expected);
+      expect(frame.join("\n")).toContain("Antigravity App + CLI");
     },
   );
 

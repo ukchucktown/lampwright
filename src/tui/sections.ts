@@ -7,7 +7,12 @@ import type {
   PluginBoundary,
   RemovalTarget,
 } from "../model/types.js";
-import { agentLabel, skillRowAgentIds } from "./agent-label.js";
+import {
+  agentLabel,
+  skillRowAgentIds,
+  antigravityDetail,
+  inventoryAgentLabels,
+} from "./agent-label.js";
 import type { TuiEntry, TuiSection } from "./types.js";
 
 /**
@@ -50,7 +55,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
       ...skillAgents(members),
       paths,
       owner: ownerLabel(members),
-      note: entryNote(logical, members),
+      ...entryNotes(logical, members),
       target: { kind: "logical-skill", logicalSkillId: logical.id },
       addAgentInstallations: members.filter(
         (item) => item.agentDestinations?.length,
@@ -98,7 +103,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
         ),
       ],
       owner: item.manager?.id ?? item.ownership.kind,
-      note: entryNote(null, [item]),
+      ...entryNotes(null, [item]),
       target: { kind: "installation", installationId: item.id },
       addAgentInstallations: item.agentDestinations?.length ? [item] : [],
       availabilityTargets: [{ kind: "installation", installationId: item.id }],
@@ -212,11 +217,30 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
           const scopeLabel = marketplaceScopeLabel(copy.marketplace!);
           const [boundary, ...skills] = pluginEntries(copy, installations);
           const enabled = copy.availability.status !== "disabled";
+          const suffix = [
+            copy.version ?? "unknown version",
+            scopeLabel,
+            copy.availability.status,
+          ].join(" · ");
+          const name = (agents: readonly string[]) =>
+            `  ${agents.join(", ")} · ${suffix}`;
           return [
             {
               ...boundary!,
               parentKey: key,
-              name: `  ${copy.exposedTo.map(agentLabel).join(", ")} · ${copy.version ?? "unknown version"} · ${scopeLabel} · ${copy.availability.status}`,
+              name: name(copy.exposedTo.map(agentLabel)),
+              ...(antigravityDetail(copy.exposedTo)
+                ? {
+                    rowName: name(
+                      inventoryAgentLabels(copy.exposedTo, "compact"),
+                    ),
+                    detailName: name(
+                      inventoryAgentLabels(copy.exposedTo, "detail"),
+                    ),
+                    note: null,
+                    showNoteInRow: false,
+                  }
+                : {}),
               target: enabled ? boundary!.target : null,
               availabilityTargets: enabled
                 ? (boundary!.availabilityTargets ?? [])
@@ -392,7 +416,7 @@ function combineIdenticalCopies(
       ...skillAgents(members),
       paths: ordered.flatMap((row) => row.entry.paths),
       owner: [...new Set(ordered.map((row) => row.entry.owner))].join(", "),
-      note: entryNote(null, members),
+      ...entryNotes(null, members),
       target: first.target,
       addAgentInstallations: ordered.flatMap(
         (row) => row.entry.addAgentInstallations ?? [],
@@ -460,7 +484,9 @@ export function pluginEntries(
     paths: [...new Set(resources)],
     owner: plugin.adapterId ?? "plugin",
     note: [
-      plugin.exposedTo.map(agentLabel).join(", "),
+      antigravityDetail(plugin.exposedTo)
+        ? null
+        : plugin.exposedTo.map(agentLabel).join(", "),
       plugin.antigravity
         ? plugin.antigravity.scope.kind + " · " + plugin.availability.status
         : plugin.runtimeDefault
@@ -524,41 +550,32 @@ function pluginDisplayName(plugin: PluginBoundary): string {
 }
 
 /** Only worth a column when it departs from what the section already says. */
-function entryNote(
+function entryNotes(
   logical: LogicalSkill | null,
   members: readonly Installation[],
-): string | null {
-  const notes: string[] = [];
-  if (logical?.spansGroups === true) notes.push("spans groups");
+): Pick<TuiEntry, "note" | "rowNote"> {
+  const prefix = logical?.spansGroups ? ["spans groups"] : [];
   const exposures = members.flatMap((item) => item.harnessExposures);
-  const disabled = [
-    ...new Set(
-      exposures
-        .filter((exposure) => exposure.status === "disabled")
-        .map((exposure) => exposure.harnessId),
-    ),
-  ].sort(compare);
-  const enabled = [
-    ...new Set(
-      exposures
-        .filter((exposure) => exposure.status === "enabled")
-        .map((exposure) => exposure.harnessId),
-    ),
-  ].sort(compare);
-  const unresolved = [
-    ...new Set(
-      exposures
-        .filter((exposure) => exposure.status === "unresolved")
-        .map((exposure) => exposure.harnessId),
-    ),
-  ].sort(compare);
-  if (disabled.length > 0 && enabled.length + unresolved.length > 0) {
-    notes.push(`disabled in ${disabled.map(agentLabel).join(", ")}`);
-    if (enabled.length > 0)
-      notes.push(`enabled in ${enabled.map(agentLabel).join(", ")}`);
-    if (unresolved.length > 0)
-      notes.push(`unresolved in ${unresolved.map(agentLabel).join(", ")}`);
+  const hasAntigravity =
+    antigravityDetail(exposures.map((item) => item.harnessId)) !== null;
+  const statuses: string[] = [];
+  const states = new Set(exposures.map((item) => item.status));
+  if (states.size > 1 && (states.has("disabled") || hasAntigravity)) {
+    for (const status of ["disabled", "enabled", "unresolved"] as const) {
+      if (!states.has(status)) continue;
+      const agents = [
+        ...new Set(
+          exposures
+            .filter((item) => item.status === status)
+            .map((item) => item.harnessId),
+        ),
+      ].sort(compare);
+      statuses.push(
+        `${status} in ${inventoryAgentLabels(agents, "detail").join(", ")}`,
+      );
+    }
   }
+  const notes: string[] = [];
   if (
     members.some(
       (item) =>
@@ -569,7 +586,15 @@ function entryNote(
   )
     notes.push("protected");
   if (members.some((item) => item.status === "broken")) notes.push("broken");
-  return notes.length === 0 ? null : notes.join(" · ");
+  const rowNote =
+    hasAntigravity && statuses.length
+      ? [...prefix, ...notes, "mixed availability"].join(" · ")
+      : undefined;
+  const detail = [...prefix, ...statuses, ...notes];
+  return {
+    note: detail.length ? detail.join(" · ") : null,
+    ...(rowNote ? { rowNote } : {}),
+  };
 }
 
 function ownerLabel(members: readonly Installation[]): string {

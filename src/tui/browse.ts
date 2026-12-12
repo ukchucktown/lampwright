@@ -1,3 +1,5 @@
+import { antigravityDetail, inventoryAgentLabels } from "./agent-label.js";
+import { wrapTerminalLine } from "./text.js";
 import type {
   TuiBrowseModel,
   TuiEntry,
@@ -186,12 +188,22 @@ export interface TuiDetailLine {
 export function detailLines(model: TuiBrowseModel): readonly TuiDetailLine[] {
   const entry = currentEntry(model);
   if (entry === null) return [];
-  const lines: TuiDetailLine[] = [
-    {
-      kind: "heading",
-      text: `${entry.name}   ${entry.owner}${entry.note === null ? "" : ` · ${entry.note}`}`,
-    },
-  ];
+  const heading = `${entry.detailName ?? entry.name}   ${entry.owner}${entry.note === null ? "" : ` · ${entry.note}`}`;
+  const hasAntigravity = antigravityDetail(entry.exposedTo) !== null;
+  const lines: TuiDetailLine[] = (
+    hasAntigravity
+      ? wrapTerminalLine(heading, layout(model).usable - 1, "words")
+      : [heading]
+  ).map((text) => ({ kind: "heading", text }));
+  if (hasAntigravity && !entry.detailName) {
+    const agents = inventoryAgentLabels(entry.exposedTo, "detail").join(", ");
+    for (const text of wrapTerminalLine(
+      "  " + agents,
+      layout(model).usable - 1,
+      "words",
+    ))
+      lines.push({ kind: "description", text });
+  }
   // Two columns indent detail text and one carries its scrollbar.
   for (const line of wrap(entry.description ?? "", layout(model).usable - 3))
     lines.push({ kind: "description", text: `  ${line}` });
