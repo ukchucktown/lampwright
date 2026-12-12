@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -25,8 +25,13 @@ async function put(path: string, value: unknown) {
   await writeFile(path, JSON.stringify(value));
 }
 
-async function cloneFixture() {
+async function cloneFixture(autoCrlf = false) {
   const env = await fixture();
+  if (autoCrlf)
+    await writeFile(
+      join(env.home, ".gitconfig"),
+      "[core]\n  autocrlf = true\n",
+    );
   const base = join(env.home, ".gemini", "config");
   const root = join(base, "plugins", "example");
   const repo = join(env.root, "published");
@@ -60,6 +65,8 @@ async function cloneFixture() {
   const clone = async (destination: string, initial = false) => {
     await git(
       env.root,
+      // Production clones the staged source without user or system Git settings.
+      ...(initial ? [] : ["-c", "core.autocrlf=false"]),
       "clone",
       "-q",
       ...(initial ? ["--depth=1"] : ["--single-branch", "--no-tags"]),
@@ -69,6 +76,12 @@ async function cloneFixture() {
     await git(destination, "remote", "set-url", "origin", origin);
   };
   await clone(root, true);
+  if (autoCrlf) {
+    const tracked = join(root, ".gitignore");
+    expect(await readFile(tracked, "utf8")).toBe("*.local\r\n");
+    // A copied checkout must pass a content check, independent of index timestamps.
+    await utimes(tracked, new Date(0), new Date(0));
+  }
   const record = {
     imports: [
       {
@@ -89,12 +102,33 @@ async function cloneFixture() {
       stateDirectory: env.state,
       agentProcessEnvironment: { LOCALAPPDATA: env.state },
     },
-    commandRunner: systemCommandRunner,
+    commandRunner: {
+      run(command) {
+        if (command.isolatedEnvironment)
+          return systemCommandRunner.run(command);
+        return systemCommandRunner.run({
+          ...command,
+          isolatedEnvironment: true,
+          environment: {
+            ...Object.fromEntries(
+              Object.entries(env.environmentVariables).filter(
+                (entry): entry is [string, string] => entry[1] !== undefined,
+              ),
+            ),
+            ...command.environment,
+          },
+        });
+      },
+    },
     executablePresent: async () => true,
   });
   const scan = () => scanner.scan({});
   const unbound = await scan();
   const plugin = unbound.plugins[0]!;
+  expect(
+    plugin.antigravity?.checkout?.head,
+    JSON.stringify(plugin.update),
+  ).toBe(first);
   const target = { kind: "plugin" as const, pluginBoundaryId: plugin.id };
   const binding = {
     name: "example",
@@ -189,7 +223,6 @@ async function cloneFixture() {
 describe("Antigravity user Plugin Git clones", () => {
   it("exposes a clean hash but permits only the approved published Update", async () => {
     const f = await cloneFixture();
-    expect(f.unbound.plugins[0]?.antigravity?.checkout?.head).toBe(f.first);
     expect(f.review(f.unbound).actions).toEqual([]);
     const current = await f.scan();
     expect(
@@ -238,6 +271,16 @@ describe("Antigravity user Plugin Git clones", () => {
     const updated = await f.scan();
     expect(updated.plugins[0]?.antigravity?.checkout?.head).toBe(next);
     expect(f.review(updated).blocks).toEqual([]);
+  }, 30000);
+  it("checks a clean CRLF checkout without overlooking tracked edits", async () => {
+    const f = await cloneFixture(true);
+    expect(f.review(await f.scan()).blocks).toEqual([]);
+    await writeFile(join(f.root, ".gitignore"), "*.local\r\nnotes\r\n");
+    const changed = f.review(await f.scan());
+    expect(changed.actions).toEqual([]);
+    expect(changed.blocks).toMatchObject([
+      { kind: "git-protection", path: f.root },
+    ]);
   }, 30000);
   it("allows only an empty legacy Git branches directory", async () => {
     const f = await cloneFixture();
