@@ -42,13 +42,13 @@ Lampwright scans. See
 
 | Feature | What Lampwright does |
 | --- | --- |
-| Live Inventory | Finds standalone, Manager-owned, and Plugin-owned Skills in Codex, Claude Code, and Gemini CLI, in the shared `.agents/skills` directories that many harnesses read, and in the agent directories of the Vercel `skills` Manager. |
+| Live Inventory | Finds standalone, Manager-owned, and Plugin-owned Skills in Codex, Claude Code, Gemini CLI, and Antigravity, in the shared `.agents/skills` directories that many harnesses read, and in the agent directories of the Vercel `skills` Manager. |
 | Reversible disable and enable | Uses native harness controls when possible, or safely suspends complete supported artifact sets in Disabled Storage. |
 | Plugin availability | Disables or enables a supported Plugin as one complete boundary while its files stay installed. |
 | Add an agent | Links an existing Vercel-managed Skill to the directory of a selected agent, including Antigravity CLI. |
 | Owner-managed Update | Asks the current Owner to update an existing target, then rescans and verifies the local result. |
 | Safe removal | Uses the Owner's removal operation first. A separately confirmed filesystem fallback moves content to recoverable Quarantine. |
-| Built-in protection | Blocks changes to System Skills, non-ignored Git worktree content, read-only paths, and incomplete ownership boundaries. |
+| Built-in protection | Protects System Skills, Git worktrees, read-only paths, and incomplete ownership boundaries. Only verified Owner Updates can replace eligible Plugin checkouts. |
 | Terminal and automation interfaces | Provides an interactive terminal UI, dry runs, stable JSON, and a non-interactive CLI. |
 | Themes | Uses the colors of your terminal by default. You can add custom themes as TOML files, and a theme picker previews each theme on the real screen. |
 | Cross-platform support | Runs on macOS, Linux, and Windows with Node.js 20 or newer. |
@@ -56,20 +56,35 @@ Lampwright scans. See
 
 ## Supported harnesses
 
-Lampwright covers a harness at one of three levels. The level depends on the
-controls that the harness has and on the directory that holds the Skill.
+Support depends on the harness, the location of the Skill or Plugin, and
+the controls that its Owner provides.
 
-| Level | Harnesses | What Lampwright can do |
+| Type of support | Harnesses | What Lampwright can do |
 | --- | --- | --- |
 | Native controls | Codex, Claude Code, and Gemini CLI | Disable and enable a Skill or a complete Plugin through the configuration of the harness. Lampwright also finds and removes the Plugins of these harnesses, and it updates a Plugin through its Owner. For Codex Git marketplaces, the review lists every installed Plugin the upgrade can refresh. |
+| Native Plugin controls | Antigravity App and CLI | Find standalone Skills and bundled Skills. Disable, enable, or remove eligible user Plugins as a unit. Update a user Plugin after a one-time source association. Workspace Plugins remain read-only. |
 | Shared directory | Each harness that reads `~/.agents/skills` or `<workspace>/.agents/skills`. The path registry of `skills@1.9.0` lists 22 agents that read the project directory, for example Cursor, GitHub Copilot, OpenCode, and Pi. | Find each Skill, disable it through Disabled Storage, and remove it. |
 | Vercel `skills` Manager | The 76 agents in the path registry of `skills@1.9.0`, for example Junie, Windsurf, and Continue | Find a Skill that the Manager owns in the directory of each agent, update it and remove it through the Manager, and disable it through Disabled Storage. |
 
 The Agents column of the Inventory shows the harnesses that can load each
 Skill. The name `universal` in that column is the shared `.agents/skills`
 directory. Lampwright does not scan the private directory of a harness outside
-these three levels unless a local Adapter that you load with `--adapter`
-declares the directory as a root. See [Adapter runtime](./docs/adapters.md).
+this table unless a local Adapter that you load with `--adapter` declares
+the directory as a root. See [Adapter runtime](./docs/adapters.md).
+
+## Antigravity Plugins
+
+To update an existing user Plugin, first verify that its installed files are
+clean. In `antigravity-updates.json`, associate the Plugin with a local
+directory or public GitHub repository and the clean `treeHash` from
+`lampwright scan --json`. Lampwright records the new hash after a verified
+replacement, so you only need to set the baseline once for that association.
+
+To review the same Plugin across Claude Code, Codex, and Antigravity,
+associate the Antigravity copy with the exact marketplace entry. Press `u`
+on the Plugin row for a combined review. To update only Antigravity, expand
+the row and press `u` on that copy. See the
+[setup examples for pstack and Matt Pocock’s Skills](./docs/update.md#antigravity-plugins).
 
 ## How Lampwright compares
 
@@ -97,7 +112,7 @@ The primary interface is an interactive terminal Inventory. The supported,
 version-pinned invocation for the current release is:
 
 ```console
-npx lampwright@0.6.2
+npx lampwright@0.7.0
 ```
 
 This command downloads the package to npm's cache. Lampwright does not install
@@ -148,8 +163,14 @@ attributes ownership before it creates a plan. It prefers the Owner's supported
 Managed Removal and never silently substitutes a filesystem fallback. A
 separately confirmed Brute-force Removal moves artifacts into Quarantine.
 
-Non-ignored Git worktree content and System Skills cannot be mutated, including
-with force. Matching names and hashes do not merge Skill identities. Ordinary
+Lampwright protects System Skills and non-ignored Git files even with
+`--force`. A native Update can replace a verified
+[Codex marketplace checkout](./docs/adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md)
+or [Antigravity user Plugin clone](./docs/adr/0019-allow-antigravity-to-refresh-verified-plugin-clones.md).
+Local changes block replacement. The exceptions do not apply to removal or
+availability changes.
+
+Matching names and hashes do not merge Skill identities. Ordinary
 remove-all excludes Plugins. Lampwright cannot disable Plugin-owned Skills
 individually. When a harness exposes a safe native control, Lampwright can
 disable or enable the complete Plugin and keep its files installed.
@@ -201,7 +222,7 @@ the format of a theme file, and the order in which Lampwright selects a theme.
 - [Lampwright and similar tools](./docs/comparison.md)
 - [Terminal UI](./docs/tui.md)
 - [Non-interactive CLI](./docs/cli.md)
-- [0.6.2 release notes](./docs/releases/0.6.2.md)
+- [0.7.0 release notes](./docs/releases/0.7.0.md)
 - [Release readiness](./docs/release.md)
 - [Product ideas](./docs/ideas.md) — unapproved directions under consideration
 - [Architectural decisions](./docs/adr/)
