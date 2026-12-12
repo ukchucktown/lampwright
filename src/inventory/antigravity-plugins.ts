@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { access, lstat, readdir, realpath } from "node:fs/promises";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, posix, relative, sep } from "node:path";
 import { z } from "zod";
 
 import {
@@ -112,9 +112,67 @@ async function requiresMcpSetup(path: string): Promise<boolean | null> {
   );
 }
 
+/** Match portable manifest paths only against ordinary files already inside the bundle. */
+function selectSkills(
+  resources: readonly PluginResource[],
+  declaration: unknown,
+) {
+  const files = resources.filter((resource) =>
+    resource.id.endsWith("/SKILL.md"),
+  );
+  const byPath = new Map<string, PluginResource>();
+  const categories = new Map<string, PluginResource[]>();
+  for (const file of files) {
+    const directory = posix.dirname(file.id);
+    byPath.set(file.id, file);
+    byPath.set(directory, file);
+    const category = posix.dirname(directory);
+    const children = categories.get(category) ?? [];
+    children.push(file);
+    categories.set(category, children);
+  }
+  const selected = new Set(categories.get("skills"));
+  const entries: readonly unknown[] =
+    declaration === undefined
+      ? []
+      : Array.isArray(declaration)
+        ? declaration
+        : [declaration];
+  let valid = true;
+  for (const entry of entries) {
+    if (typeof entry !== "string" || /[\\:\p{Cc}]/u.test(entry)) {
+      valid = false;
+      continue;
+    }
+    const key = entry.replace(/^\.\//u, "").replace(/\/$/u, "");
+    if (
+      key
+        .split("/")
+        .some((part) => !part.trim() || part === "." || part === "..")
+    ) {
+      valid = false;
+      continue;
+    }
+    const direct = byPath.get(key);
+    if (direct) {
+      selected.add(direct);
+      continue;
+    }
+    const children = categories.get(key);
+    if (!children) valid = false;
+    else for (const child of children) selected.add(child);
+  }
+  return {
+    valid,
+    skills: files
+      .filter((file) => selected.has(file))
+      .map((file) => file.location!.path),
+    resources: resources.filter((file) => !selected.has(file)),
+  };
+}
+
 async function inspectBundle(root: string, runner: InventoryCommandRunner) {
   const resources: PluginResource[] = [];
-  const skills: string[] = [];
   let unsafe = false;
   async function visit(path: string): Promise<void> {
     const key = relative(root, path).split(sep).join("/");
@@ -157,8 +215,7 @@ async function inspectBundle(root: string, runner: InventoryCommandRunner) {
         });
       for (const entry of (await readdir(path)).sort())
         await visit(join(path, entry));
-    } else if (/^skills\/[^/]+\/SKILL\.md$/.test(key)) skills.push(path);
-    else
+    } else
       resources.push({
         id: key,
         kind: resourceKind(key),
@@ -192,7 +249,12 @@ async function inspectBundle(root: string, runner: InventoryCommandRunner) {
     : await hashSkillDirectory(root).catch(() => null);
   const mcp = resources.find((item) => item.id === "mcp_config.json")?.location;
   const setup = mcp ? await requiresMcpSetup(mcp.path) : false;
-  return { resources, skills, manifest, treeHash, setup };
+  return {
+    ...selectSkills(resources, manifest?.skills),
+    manifest,
+    treeHash,
+    setup,
+  };
 }
 
 type Document = Awaited<ReturnType<typeof readAvailabilityDocument>>;
@@ -318,6 +380,7 @@ export async function scanAntigravityPlugins(
     skills,
     scope,
     treeHash,
+    valid,
     setup,
   } of bundles) {
     const name = manifest?.name ?? folder;
@@ -369,13 +432,18 @@ export async function scanAntigravityPlugins(
     const invalid =
       !manifest ||
       setup === null ||
-      manifest.skills !== undefined ||
+      !valid ||
       manifest.permissions !== undefined ||
       manifest.variables !== undefined ||
       name !== folder ||
       duplicate ||
       treeHash === null ||
       children.length !== skills.length ||
+      new Set(
+        children.map((child) =>
+          child.skill.name.normalize("NFKC").toLowerCase(),
+        ),
+      ).size !== children.length ||
       children.some((child) => child.status !== "active");
     const reason = invalid
       ? "Antigravity Plugin name, manifest, or bundle is unsafe or ambiguous"

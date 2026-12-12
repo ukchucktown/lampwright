@@ -502,7 +502,19 @@ Inventory reports that state as `unresolved` and blocks changes.
 The `antigravity.plugins` adapter records the App and CLI on one boundary.
 A Skill under `skills/<name>/SKILL.md` belongs to that boundary. A copy in
 another scope, a standalone Skill, and a Gemini extension remain separate.
-The `resources` array identifies the root and other files in the bundle.
+
+The manifest can also list a path or an array of paths in `skills`. Each
+path starts at the Plugin root and identifies a Skill directory, its
+`SKILL.md` file, or a category directory such as `./skills/engineering`.
+If a directory has its own `SKILL.md`, Inventory selects that Skill.
+Otherwise, Inventory selects the immediate child Skills of the directory.
+
+Inventory counts each path once and keeps the default Skills. A missing or
+unsafe path blocks changes to the Plugin. The same restriction applies when
+different paths declare Skills with the same name. The `resources`
+array identifies the root and other files in the bundle, including any
+nested `SKILL.md` files outside the selected paths.
+
 The `antigravity` object records the scope, root path, source, and hashes
 of the bundle and import document. Inventory prefers the source of the exact
 user import record over the manifest source. It omits credentials and uses

@@ -155,6 +155,139 @@ function toggle(
   });
 }
 describe("Antigravity Plugins", () => {
+  it("adds nested directory, file and category declarations to the default Skills exactly once", async () => {
+    const f = await setup();
+    const root = await f.plugin("pack");
+    const files = [
+      "skills/engineering/tdd",
+      "skills/engineering/refactor",
+      "guides/editorial/style",
+      "guides/editorial/copy",
+      "guides/editorial/deeper/hidden",
+      "skills/undeclared/extra",
+    ];
+    for (const key of files) await put(join(root, key, "SKILL.md"), "# test");
+    await put(join(root, "plugin.json"), {
+      name: "pack",
+      skills: [
+        "./skills/engineering/tdd",
+        "skills/engineering/refactor/SKILL.md",
+        "./guides/editorial/",
+        "skills/sample",
+        "skills/engineering/tdd/SKILL.md",
+      ],
+    });
+    const inventory = await f.scan();
+    const plugin = inventory.plugins[0]!;
+    expect(
+      inventory.installations.map((item) => item.skill.name).sort(),
+    ).toEqual(["copy", "refactor", "sample", "style", "tdd"]);
+    expect(plugin.installationIds).toHaveLength(inventory.installations.length);
+    expect(
+      inventory.installations.every(
+        (item) => item.pluginBoundaryId === plugin.id,
+      ),
+    ).toBe(true);
+    expect(
+      plugin.resources
+        .filter((resource) => resource.id.endsWith("SKILL.md"))
+        .map((resource) => resource.id),
+    ).toEqual([
+      "guides/editorial/deeper/hidden/SKILL.md",
+      "skills/undeclared/extra/SKILL.md",
+    ]);
+    expect(toggle(inventory).actions).toHaveLength(1);
+    expect(remove(inventory).actions).toHaveLength(1);
+    expect(
+      formatCliOutput(
+        { kind: "availability-plan", plan: toggle(inventory) },
+        false,
+      ),
+    ).toContain("skill:tdd");
+  });
+  it("resolves one category relative to the Plugin root in both scopes", async () => {
+    const f = await setup();
+    for (const [name, parent] of [
+      ["global", f.user],
+      ["local", f.project],
+    ] as const) {
+      const root = join(parent, name);
+      await put(join(root, ".antigravity-plugin", "plugin.json"), {
+        name,
+        skills: "./skills/engineering",
+      });
+      await put(
+        join(root, "skills", "engineering", "tdd", "SKILL.md"),
+        "# TDD",
+      );
+    }
+    const inventory = await f.scan();
+    expect(
+      inventory.installations.map((item) => item.scope.kind).sort(),
+    ).toEqual(["user", "workspace"]);
+    expect(inventory.logicalSkills).toHaveLength(2);
+    expect(
+      toggle(
+        inventory,
+        "disable",
+        inventory.plugins.find((item) => item.pluginId === "local")!,
+      ).actions,
+    ).toEqual([]);
+  });
+  it("prefers the named directory and adds a child only when separately declared", async () => {
+    const f = await setup();
+    const root = await f.plugin("demo");
+    const direct = "guides/python";
+    const child = "guides/python/format";
+    for (const key of [direct, child])
+      await put(join(root, key, "SKILL.md"), "# guide");
+    await put(join(root, "plugin.json"), { name: "demo", skills: direct });
+    const first = await f.scan();
+    expect(first.installations.map((item) => item.skill.name).sort()).toEqual([
+      "python",
+      "sample",
+    ]);
+    expect(toggle(first).actions).toHaveLength(1);
+    await put(join(root, "plugin.json"), {
+      name: "demo",
+      skills: [direct, child],
+    });
+    const second = await f.scan();
+    expect(second.installations.map((item) => item.skill.name).sort()).toEqual([
+      "format",
+      "python",
+      "sample",
+    ]);
+    expect(remove(second).actions).toHaveLength(1);
+    await put(join(root, child, "SKILL.md"), "---\nname: sample\n---\n");
+    const duplicate = await f.scan();
+    expect(duplicate.installations).toHaveLength(3);
+    expect(toggle(duplicate).actions).toEqual([]);
+    expect(remove(duplicate).actions).toEqual([]);
+  });
+  it.each([
+    "../outside",
+    "/outside",
+    "C:/outside",
+    "..\\outside",
+    "./skills/missing",
+    false,
+    null,
+  ])(
+    "blocks unsafe or ambiguous declaration %j while retaining ordinary Skills",
+    async (skills) => {
+      const f = await setup();
+      const root = await f.plugin("demo");
+      await put(join(root, "plugin.json"), { name: "demo", skills });
+      await put(join(f.user, "outside", "SKILL.md"), "# outside");
+      const inventory = await f.scan();
+      expect(
+        inventory.installations.map((item) => item.skill.name).sort(),
+      ).toEqual(["sample"]);
+      expect(toggle(inventory).actions).toEqual([]);
+      expect(remove(inventory).actions).toEqual([]);
+    },
+  );
   it("separates the App and CLI bundle from workspace, Gemini and standalone copies without starting an owner", async () => {
     const f = await setup();
     const root = await f.plugin("global");
