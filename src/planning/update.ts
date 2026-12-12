@@ -1,4 +1,3 @@
-import { CODEX_PLUGIN_ADAPTER_ID } from "../adapter/built-ins.js";
 import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 
@@ -29,8 +28,9 @@ import {
   approvedCheckout,
   effectGitBlock,
   isMarketplaceUpgrade,
-  installedCopyIds,
-  marketplaceMembers,
+  marketplaceSelection,
+  groupMarketplaceUpdates,
+  pluginResourceKeys,
 } from "../update/marketplace.js";
 import { parseUpdateIntent, parseUpdatePlan } from "../update/validation.js";
 import { PlanningError } from "./types.js";
@@ -55,16 +55,8 @@ export function planUpdate(
 ): UpdatePlan {
   const inventory = parseInventory(inventoryInput);
   const intent = parseUpdateIntent(intentInput);
-  const members = marketplaceMembers(inventory, intent.target);
-  if (
-    intent.target.kind === "marketplace" ||
-    intent.target.kind === "marketplace-plugin" ||
-    members.some(
-      (plugin) =>
-        plugin.marketplace && plugin.adapterId === CODEX_PLUGIN_ADAPTER_ID,
-    )
-  )
-    return planMarketplace(inventory, intent, members);
+  const selection = marketplaceSelection(inventory, intent.target);
+  if (selection) return planMarketplace(inventory, intent, selection.affected);
   return planResolved(
     inventory,
     intent,
@@ -185,134 +177,20 @@ function planMarketplace(
   members: readonly PluginBoundary[],
 ): UpdatePlan {
   if (!members.length) throw targetNotFound(intent.target);
-  const blocks: UpdateBlock[] = [];
-  const warnings: UpdateWarning[] = [];
-  const checks: UpdateVerificationCheck[] = [];
-  const operations = new Map<string, UpdateAction>();
-  for (const plugin of members) {
-    const target = { kind: "plugin" as const, pluginBoundaryId: plugin.id };
-    if (intent.target.kind !== "plugin" && plugin.marketplace?.antigravityIssue)
-      blocks.push({
-        kind: "ambiguous-owner",
-        target,
-        installationId: null,
-        path: null,
-        overridable: false,
-        reason: plugin.marketplace.antigravityIssue,
-      });
-    const siblings =
-      plugin.adapterId === CODEX_PLUGIN_ADAPTER_ID && plugin.marketplace
-        ? members.filter(
-            (member) =>
-              member.adapterId === plugin.adapterId &&
-              member.marketplace?.name === plugin.marketplace?.name,
-          )
-        : [];
-    if (
-      siblings.some(
-        (member) => member.marketplace?.id !== plugin.marketplace?.id,
-      )
-    ) {
-      blocks.push({
-        kind: "ambiguous-owner",
-        target,
-        installationId: null,
-        path: null,
-        overridable: false,
-        reason: `The Codex marketplace name for ${plugin.pluginId} identifies multiple sources`,
-      });
-      continue;
-    }
-    const plan = planResolved(
-      inventory,
-      { target, force: intent.force },
-      resolveTarget(inventory, target),
-      siblings,
-    );
-    const member = plugin.marketplace;
-    for (const block of plan.blocks)
-      blocks.push({
-        ...block,
-        reason: `${plugin.pluginId} (${plugin.exposedTo.join(", ")}): ${block.reason}`,
-      });
-    if (!member && !plan.blocks.length)
-      blocks.push({
-        kind: "unresolved-update",
-        target,
-        installationId: null,
-        path: null,
-        overridable: false,
-        reason: `Marketplace source evidence is missing for ${plugin.pluginId}`,
-      });
-    if (!member || plan.blocks.length) continue;
-    const action = plan.actions[0]!;
-    const operation = action.operation;
-    const key = isMarketplaceUpgrade(operation)
-      ? `codex-marketplace:${member.name}`
-      : action.id;
-    const prior = operations.get(key);
-    if (
-      prior &&
-      (stringifyModel(prior.operation.invocation, 0) !==
-        stringifyModel(operation.invocation, 0) ||
-        stringifyModel(prior.operation.source, 0) !==
-          stringifyModel(operation.source, 0) ||
-        prior.operation.ref !== operation.ref ||
-        stringifyModel(prior.operation.scope, 0) !==
-          stringifyModel(operation.scope, 0))
-    ) {
-      blocks.push({
-        kind: "incomplete-authority",
-        target,
-        installationId: null,
-        path: null,
-        overridable: false,
-        reason: `The installed Plugins disagree on the source, ref, scope, or command for ${member.name}`,
-      });
-      continue;
-    }
-    const actionId = prior?.id ?? action.id;
-    operations.set(
-      key,
-      prior
-        ? {
-            ...prior,
-            affectedInstallationIds: [
-              ...prior.affectedInstallationIds,
-              ...action.affectedInstallationIds,
-            ],
-            selectedInstallations: [
-              ...prior.selectedInstallations,
-              ...action.selectedInstallations,
-            ],
-            operation: {
-              ...prior.operation,
-              effects: sortUnique([
-                ...prior.operation.effects,
-                ...operation.effects,
-              ]),
-            },
-          }
-        : { ...action, target: intent.target },
-    );
-    checks.push({
-      ...plan.verificationChecks[0]!,
-      target: intent.target,
-      actionId,
-      pluginMember: {
-        agents: plugin.exposedTo,
-        ...(member.ownerScope ? { ownerScope: member.ownerScope } : {}),
-        installedCopyIds: installedCopyIds(inventory, plugin),
-        marketplaceId: member.id,
-        pluginKey: member.pluginKey,
-        selectedPlugin: action.selectedPlugin!,
-        operation,
-      },
-    });
-    for (const warning of plan.warnings)
-      warnings.push("actionId" in warning ? { ...warning, actionId } : warning);
-  }
-  const actions = addDependencyOrdering([...operations.values()], inventory);
+  const grouped = groupMarketplaceUpdates(
+    inventory,
+    intent.target,
+    members,
+    (target, siblings) =>
+      planResolved(
+        inventory,
+        { target, force: intent.force },
+        resolveTarget(inventory, target),
+        siblings,
+      ),
+  );
+  const { blocks, warnings, checks } = grouped;
+  const actions = addDependencyOrdering(grouped.actions, inventory);
   const edges = new Map(
     actions.map((action) => [action.id, new Set(action.dependsOn)]),
   );
@@ -827,25 +705,6 @@ function actionForUnit(
             lifecycle: lifecycleFacts(operation),
           },
   };
-}
-
-function pluginResourceKeys(
-  plugin: PluginBoundary,
-  installations: readonly Installation[],
-): readonly string[] {
-  return [
-    ...plugin.resources.map((resource) => `${resource.kind}:${resource.id}`),
-    ...installations.flatMap((installation) =>
-      installation.identity.strongEvidence.flatMap((evidence) =>
-        evidence.kind === "plugin" &&
-        evidence.pluginId === (plugin.antigravity ? plugin.id : plugin.pluginId)
-          ? [`skill:${evidence.skillId}`]
-          : [],
-      ),
-    ),
-  ]
-    .filter((value, index, values) => values.indexOf(value) === index)
-    .sort(compare);
 }
 
 function availabilityExpectation(

@@ -1,4 +1,4 @@
-import { isMarketplaceUpgrade } from "./marketplace.js";
+import { isMarketplaceUpgrade, reviewedCommands } from "./marketplace.js";
 import { z } from "zod";
 
 import {
@@ -388,11 +388,10 @@ export function parseUpdatePlan(value: unknown): UpdatePlan {
     throw new TypeError(
       "invalid Update Plan: verification is not bound to an action",
     );
+  const { commands } = reviewedCommands(plan);
   if (
     plan.actions.some((action) => {
-      const checks = plan.verificationChecks.filter(
-        (check) => check.actionId === action.id,
-      );
+      const { checks } = commands.get(action.id)!;
       return (
         checks.length === 0 ||
         (checks.length > 1 &&
@@ -407,7 +406,7 @@ export function parseUpdatePlan(value: unknown): UpdatePlan {
       "invalid Update Plan: every affected boundary requires one verification",
     );
   for (const check of plan.verificationChecks) {
-    const action = plan.actions.find((item) => item.id === check.actionId)!;
+    const { action } = commands.get(check.actionId)!;
     const operation = check.pluginMember?.operation ?? action.operation;
     if (
       check.pluginMember &&
