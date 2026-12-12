@@ -16,6 +16,7 @@ import {
   modalSurface,
   fullPaneSize,
 } from "./overlay.js";
+import { reviewedCommands } from "../update/marketplace.js";
 import { agentLabel } from "./agent-label.js";
 import {
   agentPickerLabel,
@@ -1436,6 +1437,7 @@ function updatePlanBodyLines(
   style: TuiPaint,
 ): readonly string[] {
   const { plan } = state;
+  const review = reviewedCommands(plan);
   const width = Math.max(1, state.browse.model.viewport.columns - 1);
   const lines: string[] = [
     style.title(`Lampwright - Update ${state.label}`),
@@ -1470,7 +1472,7 @@ function updatePlanBodyLines(
     lines.push(
       style.title("Planned updates"),
       ...groupUpdateActions(plan.actions, plan.warnings).flatMap((group) =>
-        updateActionGroupLines(group, state).flatMap((line) =>
+        updateActionGroupLines(group, state, review).flatMap((line) =>
           wrapPlanLine(line, width).map(style.muted),
         ),
       ),
@@ -1539,10 +1541,8 @@ function updatePlanBodyLines(
         "",
       );
     for (const action of plan.actions) {
-      const hasPerCopyChecks = plan.verificationChecks.some(
-        (check) =>
-          check.actionId === action.id && check.pluginMember !== undefined,
-      );
+      const hasPerCopyChecks =
+        review.commands.get(action.id)!.copies.length > 0;
       lines.push(
         style.title(`Action ID: ${action.id}`),
         ...updateActionLines(action).flatMap((line) =>
@@ -1761,12 +1761,11 @@ function groupUpdateActions(
 function updateActionGroupLines(
   group: UpdateActionGroup,
   state: TuiUpdatePlanState,
+  review: ReturnType<typeof reviewedCommands>,
 ): readonly string[] {
   const action = group.actions[0];
   const operation = action.operation;
-  const members = state.plan.verificationChecks.filter(
-    (check) => check.actionId === action.id && check.pluginMember,
-  );
+  const members = review.commands.get(action.id)!.copies;
   const staging = operation.antigravity
     ? [
         "  Verify the selected source in a private home before the Owner refreshes this copy.",
@@ -1787,7 +1786,7 @@ function updateActionGroupLines(
       ...staging,
       ...members.map((check) =>
         terminalText(
-          `• ${check.pluginId} · ${check.pluginMember!.agents.map(agentLabel).join(", ")} · ${describeUpdateScope(check.scope, check.pluginMember!.ownerScope)} · ${check.source.id}`,
+          `• ${check.pluginId} · ${check.pluginMember.agents.map(agentLabel).join(", ")} · ${describeUpdateScope(check.scope, check.pluginMember.ownerScope)} · ${check.source.id}`,
         ),
       ),
       `  ${describeUpdateInvocation(operation.invocation)}`,

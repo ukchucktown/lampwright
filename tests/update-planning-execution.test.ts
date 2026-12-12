@@ -1,3 +1,4 @@
+import { formatCliOutput } from "../src/cli.js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -1244,6 +1245,93 @@ describe("installed marketplace Plugin Update", () => {
       expect(reportText).toContain(
         `${label}: ${label.includes(" · local ") ? "failed" : "unchanged"}`,
       );
+  });
+
+  it("keeps each copy's evidence through serialization and stops after a failed owner changes membership", async () => {
+    const sibling = {
+      ...icons,
+      availability: { ...icons.availability, status: "disabled" as const },
+    };
+    const inventory = buildInventory({
+      installations: [],
+      plugins: [codex, sibling, claude],
+    });
+    const review = planUpdate(inventory, {
+      target: { kind: "marketplace-plugin", pluginBoundaryId: claude.id },
+      force: false,
+    });
+    const parsed = parseUpdatePlan(JSON.parse(stringifyModel(review)));
+    expect(parsed).toEqual(review);
+    const command = parsed.actions.find(
+      (action) => action.operation.adapterId === "codex.plugins",
+    )!;
+    const checks = parsed.verificationChecks.filter(
+      (check) => check.actionId === command.id,
+    );
+    expect(
+      checks.map((check) => [
+        check.pluginBoundaryId,
+        check.availabilityExpectation.pluginStatus,
+      ]),
+    ).toEqual([
+      [codex.id, "enabled"],
+      [sibling.id, "disabled"],
+    ]);
+    const cli = formatCliOutput({ kind: "update-plan", plan: parsed }, false);
+    const terminal = renderTui(
+      {
+        screen: "update-plan",
+        plan: parsed,
+        browse: {
+          inventory,
+          model: createBrowseModel(createTuiSections(inventory), {
+            rows: 500,
+            columns: 180,
+          }),
+        },
+        label: "diagram-design",
+        technicalDetails: false,
+        scrollOffset: 0,
+      },
+      plainTuiTheme,
+    );
+    for (const text of [cli, terminal]) {
+      expect(text.match(/codex plugin marketplace upgrade/g)).toHaveLength(1);
+      for (const check of parsed.verificationChecks) {
+        expect(text).toContain(
+          check.pluginId! + " · " + check.pluginMember!.agents.join(", "),
+        );
+        expect(text).toContain(check.source.id);
+      }
+    }
+    let current = inventory;
+    const run = vi.fn(async () => {
+      current = buildInventory({
+        installations: [],
+        plugins: [codex, sibling, claude, copy("codex", "new-sibling")],
+      });
+      return { exitCode: 1, stdout: "", stderr: "Owner failed" };
+    });
+    const report = await createExecutionModule({
+      ...options(inventory, inventory, parsed, { run }),
+      scan: async () => current,
+    }).executeUpdate(parsed, { grants: [{ kind: "confirmation" }] });
+    expect(run).toHaveBeenCalledOnce();
+    expect(report.actionResults.map((action) => action.status)).toEqual([
+      "failed",
+      "skipped",
+    ]);
+    expect(report.pluginResults).toHaveLength(parsed.verificationChecks.length);
+    for (const result of report.pluginResults!) {
+      expect(result.status).toBe(
+        result.actionId === report.actionResults[0]!.actionId
+          ? "failed"
+          : "blocked",
+      );
+    }
+    expect(parseUpdateReport(JSON.parse(stringifyModel(report)))).toEqual(
+      report,
+    );
   });
 
   it("blocks the whole review when a Codex sibling cannot be verified", () => {

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 import { terminalText } from "./terminal-text.js";
+import { reviewedCommands } from "./update/marketplace.js";
+import { parseUpdatePlan } from "./update/validation.js";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1469,20 +1471,21 @@ function humanUpdatePlan(plan: unknown): string {
   const checks = Array.isArray(plan.verificationChecks)
     ? plan.verificationChecks.filter(isRecord)
     : [];
+  const review = checks.some((check) => check.pluginMember)
+    ? reviewedCommands(parseUpdatePlan(plan))
+    : null;
   const lines = [
     `Update Plan: ${target}; ${actions.length} Owner action(s), ${blocks.length} block(s), ${warnings.length} warning(s).`,
   ];
   for (const action of actions) {
     const operation = isRecord(action.operation) ? action.operation : {};
     lines.push(`Action ${String(action.id)}:`);
-    const copies = checks.filter(
-      (check) => check.actionId === action.id && isRecord(check.pluginMember),
-    );
+    const copies = review?.commands.get(String(action.id))?.copies ?? [];
     for (const check of copies) {
-      const member = check.pluginMember as Record<string, unknown>;
-      const reviewed = isRecord(member.operation) ? member.operation : {};
+      const member = check.pluginMember;
+      const reviewed = member.operation;
       lines.push(
-        `- Plugin: ${String(check.pluginId)} · ${Array.isArray(member.agents) ? member.agents.join(", ") : ""} · ${describeScope(check.scope, member.ownerScope)}`,
+        `- Plugin: ${check.pluginId} · ${member.agents.join(", ")} · ${describeScope(check.scope, member.ownerScope)}`,
         `  Owner: ${describeOwner(check.owner)}`,
         terminalText(`  Source: ${describeSource(reviewed.source)}`),
         ...reviewedEvidence(
