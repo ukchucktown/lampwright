@@ -62,6 +62,7 @@ import {
 import { readSkillMetadata, type ParsedSkillMetadata } from "./metadata.js";
 import { systemCommandRunner } from "./process.js";
 import { parseScanRequest } from "./request-schema.js";
+import { scanAntigravityPlugins } from "./antigravity-plugins.js";
 import { scanClaudeCodePlugins } from "./claude-code-plugins.js";
 import { scanCodexPlugins } from "./codex-plugins.js";
 import { scanGeminiCli } from "./gemini-cli.js";
@@ -317,6 +318,28 @@ async function scanWithOptions(
     options.environment,
     options.commandRunner,
   );
+  const antigravity = await scanAntigravityPlugins(
+    options.environment,
+    options.commandRunner,
+    isExecutablePresent,
+    async (root, skillFilePath) => {
+      const path = dirname(skillFilePath);
+      const child = await materializeCandidate(
+        {
+          root,
+          path,
+          canonicalPath: await realpath(path),
+          artifactType: { kind: "directory" },
+          broken: false,
+          skillFilePath,
+        },
+        options.commandRunner,
+      );
+      if (!isInstallation(child))
+        throw new Error("Expected an Antigravity Plugin Skill");
+      return child;
+    },
+  );
   const claudeCode = await scanClaudeCodePlugins(
     options.environment,
     options.commandRunner,
@@ -360,6 +383,7 @@ async function scanWithOptions(
       ...claudeCode.installations,
       ...codex.installations,
       ...geminiInstallations,
+      ...antigravity.installations,
     ].flatMap((installation) => [
       pathComparisonKey(installation.location.path),
       ...(installation.removal.supplementalArtifacts ?? []).map((artifact) =>
@@ -377,6 +401,7 @@ async function scanWithOptions(
       ...claudeCode.installations,
       ...codex.installations,
       ...geminiInstallations,
+      ...antigravity.installations,
     ].sort(compareRecordPath),
     options.adapterCatalog,
     options.commandRunner,
@@ -431,6 +456,7 @@ async function scanWithOptions(
       ...claudeCode.installations,
       ...codex.installations,
       ...geminiInstallations,
+      ...antigravity.installations,
     ].map((installation) => installation.id),
   );
   const genericPlugins = await createPluginBoundaries(
@@ -445,6 +471,7 @@ async function scanWithOptions(
     ...claudeCode.plugins,
     ...codex.plugins,
     ...gemini.plugins,
+    ...antigravity.plugins,
   ].sort((left, right) => compareText(left.id, right.id));
   const plugins = await Promise.all(
     rawPlugins.map(async (plugin) => ({

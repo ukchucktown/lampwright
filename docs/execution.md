@@ -70,6 +70,22 @@ that exists stays, because content belongs to Quarantine and not to Managed
 Removal. The `path-absent` check of that path then fails, and the report can
 offer the Brute-force fallback with its own confirmation.
 
+## Antigravity Plugin removal
+
+For a user Plugin, Lampwright runs `agy plugin uninstall <name>` in an
+isolated directory. The `plugin-impact` warning includes the Plugin scope
+and root in its `antigravity` object. The action declares the Plugin root
+and both owner documents under `~/.gemini/config`, `config.json` and
+`import_manifest.json`.
+
+Before the command, Execution checks the bundle and both documents against
+the hashes from the review. Unknown import fields block removal because
+the owner can discard those fields. After the command, Execution verifies
+that the owner removed the selected records and preserved unrelated settings
+and imports. A fresh scan and a path check confirm removal of the Plugin.
+When several Plugins share these documents, each command uses the verified
+result of the previous command.
+
 ## Scheduling and fallback
 
 The bounded scheduler starts only actions whose `dependsOn` results are

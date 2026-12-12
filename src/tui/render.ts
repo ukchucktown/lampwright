@@ -1,3 +1,4 @@
+import { terminalText } from "../terminal-text.js";
 import { helpLayout, helpSectionLabel } from "./help.js";
 import { wrapTerminalLine as wrapPlanLine } from "./text.js";
 import {
@@ -1097,12 +1098,12 @@ function availabilityPlanBodyLines(
         (effect) => "pluginBoundaryId" in effect,
       );
       if (pluginEffects.length > 0) {
-        const plugins = pluginEffects.flatMap((effect) => {
-          const plugin = state.browse.inventory.plugins.find(
-            (candidate) => candidate.id === effect.pluginBoundaryId,
-          );
-          return plugin === undefined ? [] : [plugin];
-        });
+        const boundaryIds = new Set(
+          pluginEffects.map((effect) => effect.pluginBoundaryId),
+        );
+        const plugins = state.browse.inventory.plugins.filter((plugin) =>
+          boundaryIds.has(plugin.id),
+        );
         const ownedSkills = new Set(
           plugins.flatMap((plugin) =>
             plugin.installationIds.flatMap((id) => {
@@ -1125,6 +1126,25 @@ function availabilityPlanBodyLines(
             width,
           ).map(style.active),
         );
+        for (const check of state.plan.verificationChecks) {
+          if (
+            check.kind === "plugin-state" &&
+            check.bundle &&
+            check.actionId === action.id
+          )
+            lines.push(
+              ...wrapPlanLine(
+                terminalText(
+                  check.bundle.scope +
+                    " · " +
+                    check.bundle.root +
+                    " · " +
+                    check.bundle.resources.join(", "),
+                ),
+                width,
+              ).map(style.muted),
+            );
+        }
         if (pluginEffects.length === action.effects.length) continue;
       }
       const skills = [
@@ -3580,7 +3600,19 @@ function describePlainWarning(warning: PlanWarning): readonly string[] {
     ];
   if (warning.kind === "plugin-impact")
     return [
-      `  • Removing Plugin ${warning.pluginId} also affects: ${warning.affectedResources.map(describePluginResource).join(", ") || "other Plugin resources"}`,
+      ...(warning.antigravity
+        ? [
+            terminalText(
+              "  Antigravity · " +
+                warning.antigravity.scope.kind +
+                " · " +
+                warning.antigravity.root,
+            ),
+          ]
+        : []),
+      terminalText(
+        `  • Removing Plugin ${warning.pluginId} also affects: ${warning.affectedResources.map(describePluginResource).join(", ") || "other Plugin resources"}`,
+      ),
     ];
   if (warning.kind === "ephemeral-download") {
     const item = warning.packageExecution;
@@ -4091,7 +4123,9 @@ function describeWarning(warning: PlanWarning): string {
   if (warning.kind === "soft-reference")
     return `${warning.kind}: ${warning.reference.evidence}`;
   if (warning.kind === "plugin-impact")
-    return `${warning.kind}: Plugin ${warning.pluginId}; collateral ${warning.affectedResources.join(", ") || "none"}`;
+    return terminalText(
+      `${warning.kind}: Plugin ${warning.pluginId}; collateral ${warning.affectedResources.join(", ") || "none"}`,
+    );
   if (warning.kind === "ephemeral-download") {
     const item = warning.packageExecution;
     return `${warning.kind}: ${item.runner} ${item.packageName}@${item.packageVersion} may download/cache; adapter ${item.adapterHash}`;

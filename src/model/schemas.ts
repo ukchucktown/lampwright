@@ -564,6 +564,11 @@ const nativeControlSelectorValueSchema = z.discriminatedUnion("kind", [
     disabled: z.boolean(),
   }),
   z.strictObject({
+    kind: z.literal("antigravity-plugin-enabled"),
+    requiresSetup: z.boolean(),
+    enabled: z.boolean().nullable(),
+  }),
+  z.strictObject({
     kind: z.literal("codex-plugin-enabled"),
     enabled: z.boolean().nullable(),
   }),
@@ -1045,6 +1050,7 @@ const pluginAvailabilitySchema = z.strictObject({
     z.strictObject({
       kind: z.literal("native"),
       mechanism: z.enum([
+        "antigravity-plugin-enabled",
         "codex-plugin-enabled",
         "claude-enabled-plugins",
         "gemini-extension-enablement",
@@ -1081,6 +1087,18 @@ export const pluginSettingsRecordSnapshotSchema = z.discriminatedUnion(
 );
 
 const pluginBoundarySchema = z.strictObject({
+  antigravity: z
+    .strictObject({
+      scope: scopeSchema,
+      root: absoluteFilesystemPath,
+      source: nonEmptyString.nullable(),
+      treeHash: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .nullable(),
+      importHash: sha256DigestSchema.nullable(),
+    })
+    .optional(),
   marketplace: z
     .strictObject({
       id: nonEmptyString,
@@ -1286,6 +1304,9 @@ const planWarningSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("plugin-impact"),
+    antigravity: z
+      .strictObject({ scope: scopeSchema, root: absoluteFilesystemPath })
+      .optional(),
     target: removalTargetSchema,
     pluginId: nonEmptyString,
     affectedResources: z.array(nonEmptyString).min(1),

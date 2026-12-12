@@ -967,7 +967,17 @@ function validatePluginAvailability(
       : control.mechanism === "claude-enabled-plugins"
         ? "claude-code"
         : "gemini-cli";
-  if (plugin.exposedTo.length !== 1 || plugin.exposedTo[0] !== expectedHarness)
+  if (control.mechanism === "antigravity-plugin-enabled") {
+    if (
+      plugin.adapterId !== "antigravity.plugins" ||
+      plugin.antigravity?.scope.kind !== "user" ||
+      plugin.exposedTo.join(",") !== "antigravity,antigravity-cli"
+    )
+      fail("Antigravity Plugin availability requires a shared user Plugin");
+  } else if (
+    plugin.exposedTo.length !== 1 ||
+    plugin.exposedTo[0] !== expectedHarness
+  )
     fail(
       "Plugin availability mechanism must exclusively control its exposed harness",
     );
@@ -1002,7 +1012,22 @@ function validatePluginAvailability(
   }
   const values = control.layers.map((layer) => layer.selectorValue);
   const allSafe = values.every((value) => value !== null);
-  if (control.mechanism === "codex-plugin-enabled") {
+  if (control.mechanism === "antigravity-plugin-enabled") {
+    if (
+      control.layers.length !== 1 ||
+      control.layers[0]?.format !== "json" ||
+      control.layers[0]?.documentScope !== "user" ||
+      control.layers[0]?.scope.kind !== "user" ||
+      values.some((value) => value !== null && value.kind !== control.mechanism)
+    )
+      fail("Antigravity Plugin availability requires one user JSON layer");
+    if (
+      values[0]?.kind === control.mechanism &&
+      values[0].requiresSetup &&
+      control.availability.enable.kind === "available"
+    )
+      fail("Antigravity must configure MCP variables before enable");
+  } else if (control.mechanism === "codex-plugin-enabled") {
     if (
       control.layers.length !== 1 ||
       control.layers[0]?.format !== "toml" ||
@@ -1044,20 +1069,22 @@ function validatePluginAvailability(
     fail("unresolved Plugin availability must block both operations");
   if (allSafe && plugin.availability.status !== "unresolved") {
     const enabled =
-      control.mechanism === "codex-plugin-enabled"
-        ? values[0]?.kind === "codex-plugin-enabled" &&
-          values[0].enabled !== false
-        : control.mechanism === "claude-enabled-plugins"
-          ? values
-              .flatMap((value) =>
-                value?.kind === "claude-enabled-plugins" &&
-                value.enabled !== null
-                  ? [value.enabled]
-                  : [],
-              )
-              .at(-1) !== false
-          : values[0]?.kind === "gemini-extension-enablement" &&
-            values[0].enabled;
+      control.mechanism === "antigravity-plugin-enabled"
+        ? values[0]?.kind === control.mechanism &&
+          (values[0].enabled ?? !values[0].requiresSetup)
+        : control.mechanism === "codex-plugin-enabled"
+          ? values[0]?.kind === control.mechanism && values[0].enabled !== false
+          : control.mechanism === "claude-enabled-plugins"
+            ? values
+                .flatMap((value) =>
+                  value?.kind === "claude-enabled-plugins" &&
+                  value.enabled !== null
+                    ? [value.enabled]
+                    : [],
+                )
+                .at(-1) !== false
+            : values[0]?.kind === "gemini-extension-enablement" &&
+              values[0].enabled;
     if ((enabled ? "enabled" : "disabled") !== plugin.availability.status)
       fail("Plugin availability status must match its effective evidence");
   }

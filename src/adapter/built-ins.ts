@@ -94,6 +94,8 @@ export const CLAUDE_CODE_EXECUTABLE = "claude";
 
 export const CODEX_PLUGIN_ADAPTER_ID = "codex.plugins";
 export const CODEX_EXECUTABLE = "codex";
+export const ANTIGRAVITY_PLUGIN_ADAPTER_ID = "antigravity.plugins";
+export const ANTIGRAVITY_EXECUTABLE = "agy";
 export const GEMINI_CLI_ADAPTER_ID = "gemini-cli";
 export const GEMINI_CLI_EXECUTABLE = "gemini";
 
@@ -447,6 +449,39 @@ export const GEMINI_CLI_ADAPTER_HASH = createHash("sha256")
   .update(geminiCliContent)
   .digest("hex");
 
+const antigravityPlugins = {
+  schemaVersion: 1,
+  id: ANTIGRAVITY_PLUGIN_ADAPTER_ID,
+  name: "Antigravity Plugins",
+  platforms: ["darwin", "linux", "win32"],
+  probes: [
+    {
+      id: "agy-executable",
+      kind: "executable",
+      executable: { default: ANTIGRAVITY_EXECUTABLE },
+    },
+  ],
+  actions: [
+    {
+      id: "uninstall-plugin",
+      kind: "managed",
+      ownerKind: "plugin",
+      operationId: "uninstall-plugin",
+      requiresProbes: ["agy-executable"],
+      command: {
+        default: {
+          executable: ANTIGRAVITY_EXECUTABLE,
+          arguments: [
+            { kind: "literal", value: "plugin" },
+            { kind: "literal", value: "uninstall" },
+            { kind: "value", from: "externalId" },
+          ],
+        },
+      },
+    },
+  ],
+} as const;
+
 // Keeping the source list outside the public Adapter module prevents callers
 // from marking arbitrary local content as package-trusted built-in content.
 export const builtInAdapterSources: readonly BuiltInAdapterSource[] = [
@@ -463,4 +498,8 @@ export const builtInAdapterSources: readonly BuiltInAdapterSource[] = [
     content: vercelSkillsContent,
   },
   { name: "gemini-cli.jsonc", content: geminiCliContent },
+  {
+    name: "antigravity-plugins.jsonc",
+    content: JSON.stringify(antigravityPlugins, null, 2) + "\n",
+  },
 ];

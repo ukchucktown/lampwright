@@ -119,12 +119,17 @@ function mutate(text: string, mutation: NativeConfigurationMutation): string {
       ),
     );
   }
-  if (mutation.operation.kind === "claude-enabled-plugins") {
+  if (
+    mutation.operation.kind === "claude-enabled-plugins" ||
+    mutation.operation.kind === "antigravity-plugin-enabled"
+  ) {
     return applyEdits(
       text,
       modify(
         text,
-        ["enabledPlugins", mutation.operation.pluginId],
+        mutation.operation.kind === "antigravity-plugin-enabled"
+          ? ["plugins", mutation.operation.pluginId, "enabled"]
+          : ["enabledPlugins", mutation.operation.pluginId],
         mutation.operation.enabled,
         { formattingOptions },
       ),

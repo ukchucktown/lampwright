@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { terminalText } from "./terminal-text.js";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1341,7 +1342,16 @@ function human(output: unknown): string {
   if (typeof output === "string") return output;
   if (!isRecord(output)) return `${String(output)}\n`;
   if (isInventory(output)) {
-    return `Found ${output.installations.length} Installation(s), ${output.logicalSkills.length} Logical Skill(s), ${output.plugins.length} Plugin(s), and ${output.otherFindings.length} other finding(s).\n`;
+    const details = output.plugins.flatMap((plugin) =>
+      plugin.antigravity
+        ? [
+            terminalText(
+              `Antigravity ${plugin.pluginId} · ${plugin.antigravity.scope.kind} · ${plugin.version ?? "unknown version"} · ${plugin.antigravity.source ?? "unknown source"} · ${plugin.availability.status} · ${plugin.antigravity.root} · plugin:${plugin.id}`,
+            ) + "\n",
+          ]
+        : [],
+    );
+    return `Found ${output.installations.length} Installation(s), ${output.logicalSkills.length} Logical Skill(s), ${output.plugins.length} Plugin(s), and ${output.otherFindings.length} other finding(s).\n${details.join("")}`;
   }
   if (output.kind === "error")
     return `${String(output.code)}: ${String(output.message)}\n`;
@@ -1729,7 +1739,21 @@ function humanAvailabilityPlan(plan: unknown): string {
     blocks.length === 0
       ? ""
       : `${blocks.map((block) => `- ${describeBlock(block)}`).join("\n")}\nResolve the blocks or use --force only where the plan marks a block overridable.\n`;
-  return `Availability ${operation} plan: ${targets} target(s), ${actions} action(s), ${blocks.length} block(s).\n${blockSummary}${approvalGuidance(plan)}`;
+  const details = Array.isArray(plan.verificationChecks)
+    ? plan.verificationChecks.filter(isRecord).flatMap((check) => {
+        const bundle = check.bundle;
+        if (!isRecord(bundle) || !Array.isArray(bundle.resources)) return [];
+        return [
+          terminalText(
+            `Antigravity ${String(bundle.name)} · ${String(bundle.scope)} · ${String(bundle.root)} · plugin:${String(check.pluginBoundaryId)}`,
+          ) +
+            "\n" +
+            terminalText(bundle.resources.join(", ")) +
+            "\n",
+        ];
+      })
+    : [];
+  return `Availability ${operation} plan: ${targets} target(s), ${actions} action(s), ${blocks.length} block(s).\n${details.join("")}${blockSummary}${approvalGuidance(plan)}`;
 }
 
 function humanRemovalPlan(plan: unknown): string {
@@ -1746,7 +1770,27 @@ function humanRemovalPlan(plan: unknown): string {
           .join(
             "\n",
           )}\nResolve the blocks or use --force only where the plan marks a block overridable.\n`;
-  return `${summary}${blockSummary}${approvalGuidance(plan)}`;
+  const details = Array.isArray(plan.warnings)
+    ? plan.warnings.filter(isRecord).flatMap((warning) => {
+        if (
+          warning.kind !== "plugin-impact" ||
+          !Array.isArray(warning.affectedResources) ||
+          !isRecord(warning.antigravity) ||
+          !isRecord(warning.antigravity.scope) ||
+          !isRecord(warning.target)
+        )
+          return [];
+        return [
+          terminalText(
+            `Antigravity ${String(warning.pluginId)} · ${String(warning.antigravity.scope.kind)} · ${String(warning.antigravity.root)} · ${describeTarget(warning.target)}`,
+          ) +
+            "\n" +
+            terminalText(warning.affectedResources.join(", ")) +
+            "\n",
+        ];
+      })
+    : [];
+  return `${summary}${details.join("")}${blockSummary}${approvalGuidance(plan)}`;
 }
 
 function approvalGuidance(plan: Record<string, unknown>): string {

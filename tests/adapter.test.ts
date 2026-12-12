@@ -315,7 +315,10 @@ describe("Adapter loading", () => {
     const second = await loadAdapters(request);
 
     expect(first).toEqual(second);
-    expect(first.adapters).toHaveLength(5);
+    expect(first.adapters).toHaveLength(6);
+    expect(
+      first.adapters.find((adapter) => adapter.id === "antigravity.plugins"),
+    ).toMatchObject({ trust: { kind: "built-in" }, commandCapable: true });
     const fixtureAdapter = first.adapters.find(
       (adapter) => adapter.id === "fixture.read-only",
     );

@@ -1,3 +1,5 @@
+import { ANTIGRAVITY_PLUGIN_ADAPTER_ID } from "../adapter/built-ins.js";
+import { createAntigravityRemovalGuard } from "./antigravity.js";
 import { lstat, rmdir, stat, unlink } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
@@ -202,6 +204,7 @@ async function executeActions(
   const results = new Map<string, ActionResult>();
   const remaining = new Set(plan.actions.map((action) => action.id));
   const concurrency = options.maxConcurrency ?? 4;
+  const guard = createAntigravityRemovalGuard(inventory);
 
   while (remaining.size > 0) {
     const ready = selectReadyActions(
@@ -218,7 +221,7 @@ async function executeActions(
     }
     const completed = await Promise.all(
       ready.map((action) =>
-        runAction(action, plan, approvals, results, inventory, options),
+        runAction(action, plan, approvals, results, inventory, options, guard),
       ),
     );
     completed.forEach((result) => {
@@ -270,6 +273,7 @@ async function runAction(
   priorResults: ReadonlyMap<string, ActionResult>,
   inventory: Inventory,
   options: ExecutionModuleOptions,
+  guard: ReturnType<typeof createAntigravityRemovalGuard>,
 ): Promise<ActionResult> {
   const blockedBy = action.dependsOn.filter((dependency) => {
     const result = priorResults.get(dependency);
@@ -315,7 +319,13 @@ async function runAction(
   }
 
   try {
-    const outcome = await executeAction(action, plan, inventory, options);
+    const outcome = await executeAction(
+      action,
+      plan,
+      inventory,
+      options,
+      guard,
+    );
     return {
       actionId: action.id,
       startedAt,
@@ -345,6 +355,7 @@ async function executeAction(
   plan: RemovalPlan,
   inventory: Inventory,
   options: ExecutionModuleOptions,
+  guard: ReturnType<typeof createAntigravityRemovalGuard>,
 ): Promise<
   | {
       readonly status: "succeeded";
@@ -358,7 +369,7 @@ async function executeAction(
 > {
   switch (action.kind) {
     case "managed-removal":
-      return executeManagedRemoval(action, options);
+      return executeManagedRemoval(action, options, guard);
     case "quarantine": {
       const protection = await options.inspectGitProtection(
         action.location.path,
@@ -397,6 +408,7 @@ async function executeAction(
 async function executeManagedRemoval(
   action: ManagedRemovalAction,
   options: ExecutionModuleOptions,
+  guard: ReturnType<typeof createAntigravityRemovalGuard>,
 ): Promise<
   | {
       readonly status: "succeeded";
@@ -415,6 +427,10 @@ async function executeManagedRemoval(
   }
 
   if (action.invocation.kind === "direct") {
+    const verifyRecords =
+      action.adapterId === ANTIGRAVITY_PLUGIN_ADAPTER_ID
+        ? await guard(action)
+        : null;
     const isolated =
       action.invocation.workingDirectory?.kind === "isolated-temporary"
         ? await prepareIsolatedExecutionWorkingDirectory()
@@ -442,6 +458,7 @@ async function executeManagedRemoval(
       }
     }
     requireSuccessfulOwnerExit(result.exitCode);
+    await verifyRecords?.();
     return ownerSuccess(
       action,
       result.exitCode,

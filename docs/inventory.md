@@ -490,6 +490,32 @@ and the cached Plugin manifest version. The network disclosure covers the
 Plugin source request and a possible `npm ci` or `bun install` in the new cache
 entry. Inventory does not contact that source during a scan.
 
+## Antigravity Plugins
+
+Inventory checks the immediate subdirectories of `~/.gemini/config/plugins`
+and `<workspace>/.agents/plugins`. Each Plugin needs a local manifest at
+`plugin.json`, `.antigravity-plugin/plugin.json`, or `.gemini-plugin/plugin.json`.
+The scan reads local files without a call to `agy`. A workspace manifest
+establishes a Plugin boundary, but the CLI cannot verify its runtime state.
+Inventory reports that state as `unresolved` and blocks changes.
+
+The `antigravity.plugins` adapter records the App and CLI on one boundary.
+A Skill under `skills/<name>/SKILL.md` belongs to that boundary. A copy in
+another scope, a standalone Skill, and a Gemini extension remain separate.
+The `resources` array identifies the root and other files in the bundle.
+The `antigravity` object records the scope, root path, source, and hashes
+of the bundle and import document. Inventory prefers the source of the exact
+user import record over the manifest source. It omits credentials and uses
+`null` for a source that it cannot safely display.
+
+Lampwright requires the `agy` executable and a unique Plugin name that
+matches its directory before a change. It blocks changes for ambiguous
+manifests, unsafe links, and protected resources. A review shows the scope,
+root, affected Skills, other resources, and applicable configuration files.
+The [availability rules](./availability-controls.md#antigravity-plugins)
+apply to the complete Plugin. Antigravity has no supported Plugin Update
+operation, and Lampwright provides no filesystem fallback.
+
 ## Codex plugin reconciliation
 
 Inventory reads installed Codex Plugin state from local evidence in the Codex
