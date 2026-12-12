@@ -16,6 +16,7 @@ export async function checkoutIssue(
   },
   runner: InventoryCommandRunner,
   block: (reason: string) => string,
+  lineEndingRunner: InventoryCommandRunner = runner,
 ): Promise<string | null> {
   const { canonical, source, revision, sparsePaths, metadataFile } = policy;
   const gitDir = join(path, ".git");
@@ -112,7 +113,7 @@ export async function checkoutIssue(
 
   // Use the same line-ending conversion as the clone without loading external
   // filters or other executable settings for the read-only status check.
-  const lineEndings = await runner.run({
+  const lineEndings = await lineEndingRunner.run({
     executable: "git",
     arguments: [
       "-C",

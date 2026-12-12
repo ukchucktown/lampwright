@@ -49,7 +49,7 @@ export async function antigravityCheckout(
   const isolated: InventoryCommandRunner = {
     run(command) {
       const environment: Record<string, string> = {
-        GIT_CONFIG_GLOBAL: devNull,
+        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : devNull,
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_TERMINAL_PROMPT: "0",
         GIT_NO_LAZY_FETCH: "1",
@@ -146,6 +146,9 @@ export async function antigravityCheckout(
     },
     isolated,
     (reason) => reason,
+    // Read the checkout's effective line-ending policy. Only the validated
+    // autocrlf and eol values reach the isolated Git status command.
+    runner,
   );
   if (issue)
     return issue.startsWith("has local changes")
