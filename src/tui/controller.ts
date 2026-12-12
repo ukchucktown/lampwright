@@ -29,17 +29,11 @@ import {
   reduceBrowse,
   type TuiBrowseCommand,
 } from "./browse.js";
+import { reviewOffset, type ReviewState } from "./review-scroll.js";
 import {
-  agentReviewScrollMetrics,
   resizeOnlyViewport,
-  availabilityPlanScrollMetrics,
-  availabilityReportScrollMetrics,
-  planScrollMetrics,
-  reportScrollMetrics,
-  trashReportScrollMetrics,
-  trashReviewScrollMetrics,
-  updatePlanScrollMetrics,
-  updateReportScrollMetrics,
+  // Wrapped body lines and pinned controls determine the available page size.
+  reviewScrollMetrics,
 } from "./render.js";
 import { createDisabledSections } from "./disabled.js";
 import { createTuiSections } from "./sections.js";
@@ -55,13 +49,11 @@ import type {
   TuiBrowseState,
   TuiBrowseSnapshot,
   TuiDependencies,
-  TuiExecutingState,
   TuiPlanState,
   TuiReportState,
   TuiUpdatePlanState,
   TuiUpdateReportState,
   TuiTrashReviewState,
-  TuiHelpState,
   TuiSearchState,
   TuiThemeState,
   TuiState,
@@ -155,53 +147,6 @@ export class TuiController {
       return;
     }
     if (action.kind === "viewport") {
-      if (
-        state.screen === "add-agent-installation" ||
-        state.screen === "add-agent" ||
-        state.screen === "trash-review" ||
-        state.screen === "trash-report" ||
-        state.screen === "trash-executing" ||
-        state.screen === "availability-executing" ||
-        state.screen === "update-executing"
-      ) {
-        const resized = {
-          ...state,
-          browse: resizeBrowse(state.browse, action.viewport),
-        };
-        if (resized.screen === "add-agent" && resized.stage === "selection") {
-          const { index, scroll } = agentPickerLayout(resized);
-          this.stateValue = {
-            ...resized,
-            picker: { ...resized.picker, index, scroll },
-          };
-        } else if (
-          resized.screen === "add-agent" &&
-          (resized.stage === "review" || resized.stage === "result")
-        ) {
-          const max = agentReviewScrollMetrics(resized).maximumOffset;
-          this.stateValue = {
-            ...resized,
-            scrollOffset: Math.min(resized.scrollOffset, max),
-          };
-        } else if (resized.screen === "trash-review") {
-          this.stateValue = {
-            ...resized,
-            scrollOffset: Math.min(
-              resized.scrollOffset,
-              trashReviewScrollMetrics(resized).maximumOffset,
-            ),
-          };
-        } else if (resized.screen === "trash-report") {
-          this.stateValue = {
-            ...resized,
-            scrollOffset: Math.min(
-              resized.scrollOffset,
-              trashReportScrollMetrics(resized).maximumOffset,
-            ),
-          };
-        } else this.stateValue = resized;
-        return;
-      }
       this.stateValue = resizeState(state, action.viewport);
       return;
     }
@@ -222,6 +167,27 @@ export class TuiController {
     )
       return;
     try {
+      if (state.screen !== "help" && "scrollOffset" in state) {
+        if (action.kind === "move" || action.kind === "page") {
+          this.stateValue = {
+            ...state,
+            scrollOffset: reviewOffset(
+              state.scrollOffset,
+              reviewScrollMetrics(state),
+              action,
+            ),
+          };
+          return;
+        }
+        if (action.kind === "toggle-details" && "technicalDetails" in state) {
+          this.stateValue = {
+            ...state,
+            technicalDetails: !state.technicalDetails,
+            scrollOffset: 0,
+          };
+          return;
+        }
+      }
       if (state.screen === "browse") await this.browseAction(state, action);
       else if (state.screen === "search") this.searchAction(state, action);
       else if (
@@ -810,18 +776,7 @@ export class TuiController {
       }
       return;
     }
-    if (action.kind === "move" || action.kind === "page") {
-      const { pageRows: rows, maximumOffset } = agentReviewScrollMetrics(state);
-      const delta =
-        action.delta * (action.kind === "page" ? Math.max(1, rows) : 1);
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.max(
-          0,
-          Math.min(maximumOffset, state.scrollOffset + delta),
-        ),
-      };
-    } else if (state.stage === "result") {
+    if (state.stage === "result") {
       if (action.kind === "cancel" || action.kind === "select")
         await this.start(state.browse.model.viewport);
     } else if (action.kind === "cancel") {
@@ -1033,27 +988,6 @@ export class TuiController {
       };
       return;
     }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = planScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
-      return;
-    }
     if (action.kind === "force") {
       if (
         state.plan.blocks.length === 0 ||
@@ -1091,27 +1025,6 @@ export class TuiController {
     }
     if (action.kind === "cancel") {
       this.stateValue = { screen: "browse", ...state.browse };
-      return;
-    }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = availabilityPlanScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
       return;
     }
     if (action.kind === "force") {
@@ -1160,26 +1073,6 @@ export class TuiController {
       await this.refreshAfterAvailability(state);
       return;
     }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = availabilityReportScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
-    }
   }
 
   private async updatePlanAction(
@@ -1192,27 +1085,6 @@ export class TuiController {
     }
     if (action.kind === "cancel") {
       this.stateValue = { screen: "browse", ...state.browse };
-      return;
-    }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = updatePlanScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
       return;
     }
     if (
@@ -1241,26 +1113,6 @@ export class TuiController {
     if (action.kind === "cancel") {
       await this.refreshAfterUpdate(state);
       return;
-    }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = updateReportScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
     }
   }
 
@@ -1395,27 +1247,6 @@ export class TuiController {
       await this.refreshAfterRemoval(state);
       return;
     }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = reportScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
-      return;
-    }
     if (action.kind === "select-fallback") {
       this.stateValue = {
         ...state,
@@ -1522,27 +1353,6 @@ export class TuiController {
       this.stateValue = { screen: "browse", ...state.browse };
       return;
     }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = trashReviewScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
-      return;
-    }
     if (action.kind !== "confirm") return;
     const quarantine = this.dependencies.quarantine;
     if (quarantine === undefined) return;
@@ -1576,26 +1386,6 @@ export class TuiController {
     if (action.kind === "cancel") {
       await this.openTrash({ screen: "browse", ...state.browse });
       return;
-    }
-    if (action.kind === "toggle-details") {
-      this.stateValue = {
-        ...state,
-        technicalDetails: !state.technicalDetails,
-        scrollOffset: 0,
-      };
-      return;
-    }
-    if (action.kind === "move" || action.kind === "page") {
-      const metrics = trashReportScrollMetrics(state);
-      const distance =
-        action.kind === "page" ? Math.max(1, metrics.pageRows) : 1;
-      this.stateValue = {
-        ...state,
-        scrollOffset: Math.min(
-          metrics.maximumOffset,
-          Math.max(0, state.scrollOffset + action.delta * distance),
-        ),
-      };
     }
   }
 
@@ -1718,120 +1508,51 @@ async function previewOperationPurge(
   return quarantine.previewPurgeOperation(operation);
 }
 
-function resizeState(
-  state:
-    | TuiBrowseState
-    | TuiSearchState
-    | TuiThemeState
-    | TuiHelpState
-    | TuiPlanState
-    | TuiExecutingState
-    | TuiReportState
-    | TuiAvailabilityPlanState
-    | TuiAvailabilityReportState
-    | import("./types.js").TuiAvailabilityExecutingState
-    | TuiUpdatePlanState
-    | TuiUpdateReportState
-    | import("./types.js").TuiUpdateExecutingState,
+function resizeReview<T extends ReviewState>(
+  state: T,
   viewport: TuiBrowseState["model"]["viewport"],
-):
-  | TuiBrowseState
-  | TuiSearchState
-  | TuiThemeState
-  | TuiHelpState
-  | TuiPlanState
-  | TuiExecutingState
-  | TuiReportState
-  | TuiAvailabilityPlanState
-  | TuiAvailabilityReportState
-  | import("./types.js").TuiAvailabilityExecutingState
-  | TuiUpdatePlanState
-  | TuiUpdateReportState
-  | import("./types.js").TuiUpdateExecutingState {
+): T {
+  const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
+  return {
+    ...resized,
+    scrollOffset: reviewOffset(
+      state.scrollOffset,
+      reviewScrollMetrics(resized),
+    ),
+  };
+}
+
+function resizeState(
+  state: Exclude<TuiState, { screen: "loading" | "error" | "done" }>,
+  viewport: TuiBrowseState["model"]["viewport"],
+): TuiState {
   if (state.screen === "browse")
     return { screen: "browse", ...resizeBrowse(state, viewport) };
-  if (state.screen === "theme")
-    return { ...state, browse: resizeBrowse(state.browse, viewport) };
-  if (state.screen === "help") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return settleHelp(resized);
-  }
-  if (state.screen === "search")
-    return {
+  if (state.screen === "help")
+    return settleHelp({
       ...state,
       browse: resizeBrowse(state.browse, viewport),
-      model: reduceSearch(state.model, state.browse.model.sections, {
+    });
+  if (state.screen === "plan" && state.returnReport)
+    return resizeReview(
+      { ...state, returnReport: resizeReview(state.returnReport, viewport) },
+      viewport,
+    );
+  if ("scrollOffset" in state) return resizeReview(state, viewport);
+  const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
+  if (resized.screen === "search")
+    return {
+      ...resized,
+      model: reduceSearch(resized.model, state.browse.model.sections, {
         kind: "viewport",
         viewport,
       }),
     };
-  if (state.screen === "report") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        reportScrollMetrics(resized).maximumOffset,
-      ),
-    };
+  if (resized.screen === "add-agent" && resized.stage === "selection") {
+    const { index, scroll } = agentPickerLayout(resized);
+    return { ...resized, picker: { ...resized.picker, index, scroll } };
   }
-  if (state.screen === "availability-report") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        availabilityReportScrollMetrics(resized).maximumOffset,
-      ),
-    };
-  }
-  if (state.screen === "availability-plan") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        availabilityPlanScrollMetrics(resized).maximumOffset,
-      ),
-    };
-  }
-  if (state.screen === "availability-executing")
-    return { ...state, browse: resizeBrowse(state.browse, viewport) };
-  if (state.screen === "update-report") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        updateReportScrollMetrics(resized).maximumOffset,
-      ),
-    };
-  }
-  if (state.screen === "update-plan") {
-    const resized = { ...state, browse: resizeBrowse(state.browse, viewport) };
-    return {
-      ...resized,
-      scrollOffset: Math.min(
-        resized.scrollOffset,
-        updatePlanScrollMetrics(resized).maximumOffset,
-      ),
-    };
-  }
-  if (state.screen === "update-executing")
-    return { ...state, browse: resizeBrowse(state.browse, viewport) };
-  if (state.screen === "executing")
-    return { ...state, browse: resizeBrowse(state.browse, viewport) };
-  return {
-    ...state,
-    browse: resizeBrowse(state.browse, viewport),
-    returnReport:
-      state.returnReport === null
-        ? null
-        : {
-            ...state.returnReport,
-            browse: resizeBrowse(state.returnReport.browse, viewport),
-          },
-  };
+  return resized;
 }
 
 export function availabilityApprovalGrants(

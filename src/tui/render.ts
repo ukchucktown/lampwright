@@ -1,5 +1,12 @@
 import { browseActions } from "./browse-actions.js";
 import { terminalText } from "../terminal-text.js";
+import {
+  reviewBodyFits,
+  reviewOffset,
+  scrollMetricsFor,
+  type ReviewState,
+  type ReviewMetrics,
+} from "./review-scroll.js";
 import { helpLayout, helpSectionLabel } from "./help.js";
 import { wrapTerminalLine as wrapPlanLine } from "./text.js";
 import {
@@ -70,15 +77,6 @@ type Viewport = TuiBrowseState["model"]["viewport"];
 
 function compactReview(viewport: Viewport): boolean {
   return viewport.rows < 7 || viewport.columns < 20;
-}
-
-/** A scrollable review reserves one terminal row, its footer, and an overflow indicator. */
-function bodyRowBudget(viewport: Viewport, footerRows: number) {
-  return Math.max(0, viewport.rows - 1 - footerRows);
-}
-
-function reviewBodyFits(viewport: Viewport, footerRows: number) {
-  return bodyRowBudget(viewport, footerRows) > 1;
 }
 
 function compactBrowse(grid: ReturnType<typeof layout>) {
@@ -177,23 +175,14 @@ export function renderTui(
   if (state.screen === "add-agent") return renderAddAgent(state, theme);
   if (state.screen === "theme") return renderThemePicker(state, theme);
   if (state.screen === "help") return renderHelp(state, theme);
-  if (state.screen === "plan") return renderPlan(state, style);
   if (state.screen === "executing") return renderExecuting(state, style);
-  if (state.screen === "availability-plan")
-    return renderAvailabilityPlan(state, style);
   if (state.screen === "availability-executing")
     return renderAvailabilityExecuting(state, style);
-  if (state.screen === "availability-report")
-    return renderAvailabilityReport(state, style);
-  if (state.screen === "update-plan") return renderUpdatePlan(state, style);
   if (state.screen === "update-executing")
     return renderUpdateExecuting(state, style);
-  if (state.screen === "update-report") return renderUpdateReport(state, style);
-  if (state.screen === "trash-review") return renderTrashReview(state, style);
   if (state.screen === "trash-executing")
     return `${style.title("Lampwright — Trash")}\n\n${style.info(`${state.kind === "restore" ? "Restoring" : "Permanently purging"} ${state.operation.displayNames.join(", ")}…`)}\n`;
-  if (state.screen === "trash-report") return renderTrashReport(state, style);
-  return renderReport(state, style);
+  return renderReview(state, style);
 }
 
 /** A styled line as cells, so one layer can be drawn on top of another. */
@@ -582,18 +571,10 @@ function agentReviewFooterLines(
   ];
 }
 
-export function agentReviewScrollMetrics(state: TuiAgentReviewState): {
-  readonly pageRows: number;
-  readonly maximumOffset: number;
-} {
-  if (compactReview(state.browse.model.viewport))
-    return { pageRows: 0, maximumOffset: 0 };
-  const style = createPaint(plainTuiTheme);
-  return scrollMetricsFor(
-    state.browse.model.viewport,
-    agentReviewBodyLines(state, style).length,
-    agentReviewFooterLines(state, style).length,
-  );
+export function agentReviewScrollMetrics(
+  state: TuiAgentReviewState,
+): ReviewMetrics {
+  return reviewScrollMetrics(state);
 }
 
 function renderAddAgent(state: TuiAddAgentState, theme: TuiTheme): string {
@@ -620,13 +601,7 @@ function renderAddAgent(state: TuiAddAgentState, theme: TuiTheme): string {
       .map((line) => fit(line, width))
       .join("\n")}\n`;
   }
-  return renderTrashScrollable(
-    agentReviewBodyLines(state, style),
-    agentReviewFooterLines(state, style),
-    state.scrollOffset,
-    state.browse.model.viewport,
-    state.stage === "result" ? "result" : "review",
-  );
+  return renderReview(state, style);
 }
 
 function renderAddAgentInstallation(
@@ -779,52 +754,100 @@ function renderThemePicker(
   return `${lines.join("\n")}\n`;
 }
 
-function renderTrashReport(
-  state: Extract<TuiState, { screen: "trash-report" }>,
-  style: TuiPaint,
-): string {
-  return renderTrashScrollable(
-    trashReportBodyLines(state, style),
-    trashReportFooterLines(state, style),
-    state.scrollOffset,
+/** Only content and range labels vary between the review and result screens. */
+function reviewContent(state: ReviewState, style: TuiPaint) {
+  switch (state.screen) {
+    case "plan":
+      return {
+        body: planBodyLines(state, style),
+        footer: planFooterLines(state, style),
+        label: "review",
+      };
+    case "report":
+      return {
+        body: reportBodyLines(state, style),
+        footer: reportFooterLines(state, style),
+        label: "report",
+      };
+    case "trash-review":
+      return {
+        body: trashReviewBodyLines(state, style),
+        footer: trashReviewFooterLines(state, style),
+        label: "review",
+      };
+    case "trash-report":
+      return {
+        body: trashReportBodyLines(state, style),
+        footer: trashReportFooterLines(state, style),
+        label: "result",
+      };
+    case "add-agent":
+      return {
+        body: agentReviewBodyLines(state, style),
+        footer: agentReviewFooterLines(state, style),
+        label: state.stage === "result" ? "result" : "review",
+      };
+    case "availability-plan":
+      return {
+        body: availabilityPlanBodyLines(state, style),
+        footer: availabilityPlanFooterLines(state, style),
+        label: "review",
+      };
+    case "availability-report":
+      return {
+        body: availabilityReportBodyLines(state, style),
+        footer: [
+          style.muted(
+            "d technical details · Esc returns to the previous view · q quits",
+          ),
+        ],
+        label: "report",
+      };
+    case "update-plan":
+      return {
+        body: updatePlanBodyLines(state, style),
+        footer: updatePlanFooterLines(state, style),
+        label: "review",
+      };
+    case "update-report":
+      return {
+        body: updateReportBodyLines(state, style),
+        footer: updateReportFooterLines(state, style),
+        label: "report",
+      };
+  }
+}
+
+export function reviewScrollMetrics(state: ReviewState): ReviewMetrics {
+  if (resizeOnlyViewport(state)) return { pageRows: 0, maximumOffset: 0 };
+  const { body, footer } = reviewContent(state, createPaint(plainTuiTheme));
+  return scrollMetricsFor(
     state.browse.model.viewport,
-    "result",
+    body.length,
+    footer.length,
   );
 }
 
-function renderTrashReview(
-  state: Extract<TuiState, { screen: "trash-review" }>,
-  style: TuiPaint,
-): string {
-  return renderTrashScrollable(
-    trashReviewBodyLines(state, style),
-    trashReviewFooterLines(state, style),
-    state.scrollOffset,
-    state.browse.model.viewport,
-  );
-}
-
-function renderTrashScrollable(
-  body: readonly string[],
-  footer: readonly string[],
-  offset: number,
-  viewport: TuiBrowseState["model"]["viewport"],
-  rangeLabel = "review",
-): string {
-  const width = Math.max(1, viewport.columns - 1);
+function renderReview(state: ReviewState, style: TuiPaint): string {
+  const { body, footer, label } = reviewContent(state, style);
+  const viewport = state.browse.model.viewport;
   const metrics = scrollMetricsFor(viewport, body.length, footer.length);
-  const clamped = Math.min(Math.max(0, offset), metrics.maximumOffset);
-  const visible = body.slice(clamped, clamped + metrics.pageRows);
-  const range =
-    metrics.maximumOffset === 0
-      ? []
-      : [
-          `${rangeLabel} ${String(clamped + 1)}-${String(Math.min(body.length, clamped + metrics.pageRows))}/${String(body.length)}  ↑↓ PgUp PgDn scroll`,
-        ];
-  return `${[...visible, ...range, ...footer]
-    .slice(0, Math.max(0, viewport.rows - 1))
-    .map((line) => fit(line, width))
-    .join("\n")}\n`;
+  const offset = reviewOffset(state.scrollOffset, metrics);
+  const visible = body.slice(offset, offset + metrics.pageRows);
+  if (metrics.maximumOffset) {
+    const range = `${label} ${String(offset + 1)}-${String(offset + visible.length)}/${String(body.length)}  ↑↓ PgUp PgDn scroll`;
+    visible.push(
+      state.screen === "plan" || state.screen === "report"
+        ? style.muted(range)
+        : range,
+    );
+  }
+  return (
+    [...visible, ...footer]
+      .slice(0, Math.max(0, viewport.rows - 1))
+      .map((line) => fit(line, viewport.columns - 1))
+      .join("\n") + "\n"
+  );
 }
 
 function trashReviewBodyLines(
@@ -987,45 +1010,14 @@ function trashReportFooterLines(
 
 export function trashReviewScrollMetrics(
   state: Extract<TuiState, { screen: "trash-review" }>,
-): { readonly pageRows: number; readonly maximumOffset: number } {
-  return scrollMetricsFor(
-    state.browse.model.viewport,
-    trashReviewBodyLines(state, createPaint(plainTuiTheme)).length,
-    trashReviewFooterLines(state, createPaint(plainTuiTheme)).length,
-  );
+): ReviewMetrics {
+  return reviewScrollMetrics(state);
 }
 
 export function trashReportScrollMetrics(
   state: Extract<TuiState, { screen: "trash-report" }>,
-): { readonly pageRows: number; readonly maximumOffset: number } {
-  return scrollMetricsFor(
-    state.browse.model.viewport,
-    trashReportBodyLines(state, createPaint(plainTuiTheme)).length,
-    trashReportFooterLines(state, createPaint(plainTuiTheme)).length,
-  );
-}
-
-function scrollMetricsFor(
-  viewport: TuiBrowseState["model"]["viewport"],
-  bodyRows: number,
-  footerRows: number,
-): { readonly pageRows: number; readonly maximumOffset: number } {
-  const available = bodyRowBudget(viewport, footerRows);
-  const pageRows =
-    bodyRows > available ? Math.max(0, available - 1) : available;
-  return { pageRows, maximumOffset: Math.max(0, bodyRows - pageRows) };
-}
-
-function renderAvailabilityPlan(
-  state: TuiAvailabilityPlanState,
-  style: TuiPaint,
-): string {
-  return renderTrashScrollable(
-    availabilityPlanBodyLines(state, style),
-    availabilityPlanFooterLines(state, style),
-    state.scrollOffset,
-    state.browse.model.viewport,
-  );
+): ReviewMetrics {
+  return reviewScrollMetrics(state);
 }
 
 function availabilityPlanBodyLines(
@@ -1302,15 +1294,8 @@ function availabilityPlanFooterLines(
 
 export function availabilityPlanScrollMetrics(
   state: TuiAvailabilityPlanState,
-): { readonly pageRows: number; readonly maximumOffset: number } {
-  const style = createPaint(plainTuiTheme);
-  if (compactReview(state.browse.model.viewport))
-    return { pageRows: 0, maximumOffset: 0 };
-  return scrollMetricsFor(
-    state.browse.model.viewport,
-    availabilityPlanBodyLines(state, style).length,
-    availabilityPlanFooterLines(state, style).length,
-  );
+): ReviewMetrics {
+  return reviewScrollMetrics(state);
 }
 
 function renderAvailabilityExecuting(
@@ -1320,23 +1305,6 @@ function renderAvailabilityExecuting(
   const verb =
     state.plan.intent.operation === "disable" ? "Disabling" : "Enabling";
   return `${style.title(`Lampwright — ${verb}`)}\n\n${style.info(`${verb} ${state.label}…`)}\n${style.muted(`${String(state.plan.targets.length)} approved target(s) · ${String(state.plan.actions.length)} approved action(s)`)}\n${style.muted("The final scan and verification must finish before results appear.")}\n`;
-}
-
-function renderAvailabilityReport(
-  state: TuiAvailabilityReportState,
-  style: TuiPaint,
-): string {
-  return renderTrashScrollable(
-    availabilityReportBodyLines(state, style),
-    [
-      style.muted(
-        "d technical details · Esc returns to the previous view · q quits",
-      ),
-    ],
-    state.scrollOffset,
-    state.browse.model.viewport,
-    "report",
-  );
 }
 
 function availabilityReportBodyLines(
@@ -1459,24 +1427,8 @@ function availabilityTargetLabel(
 
 export function availabilityReportScrollMetrics(
   state: TuiAvailabilityReportState,
-): { readonly pageRows: number; readonly maximumOffset: number } {
-  const style = createPaint(plainTuiTheme);
-  if (compactReview(state.browse.model.viewport))
-    return { pageRows: 0, maximumOffset: 0 };
-  return scrollMetricsFor(
-    state.browse.model.viewport,
-    availabilityReportBodyLines(state, style).length,
-    1,
-  );
-}
-
-function renderUpdatePlan(state: TuiUpdatePlanState, style: TuiPaint): string {
-  return renderTrashScrollable(
-    updatePlanBodyLines(state, style),
-    updatePlanFooterLines(state, style),
-    state.scrollOffset,
-    state.browse.model.viewport,
-  );
+): ReviewMetrics {
+  return reviewScrollMetrics(state);
 }
 
 function updatePlanBodyLines(
@@ -2112,18 +2064,10 @@ function updatePlanFooterLines(
   ];
 }
 
-export function updatePlanScrollMetrics(state: TuiUpdatePlanState): {
-  readonly pageRows: number;
-  readonly maximumOffset: number;
-} {
-  if (compactReview(state.browse.model.viewport))
-    return { pageRows: 0, maximumOffset: 0 };
-  const style = createPaint(plainTuiTheme);
-  return scrollMetricsFor(
-    state.browse.model.viewport,
-    updatePlanBodyLines(state, style).length,
-    updatePlanFooterLines(state, style).length,
-  );
+export function updatePlanScrollMetrics(
+  state: TuiUpdatePlanState,
+): ReviewMetrics {
+  return reviewScrollMetrics(state);
 }
 
 function renderUpdateExecuting(
@@ -2131,19 +2075,6 @@ function renderUpdateExecuting(
   style: TuiPaint,
 ): string {
   return `${style.title("Lampwright — Updating")}\n\n${style.info(`Updating ${state.label}…`)}\n${style.muted(`${String(state.plan.actions.length)} approved Owner action(s)`)}\n${style.muted("The final Inventory scan and verification must finish before results appear.")}\n`;
-}
-
-function renderUpdateReport(
-  state: TuiUpdateReportState,
-  style: TuiPaint,
-): string {
-  return renderTrashScrollable(
-    updateReportBodyLines(state, style),
-    updateReportFooterLines(state, style),
-    state.scrollOffset,
-    state.browse.model.viewport,
-    "report",
-  );
 }
 
 function updateReportBodyLines(
@@ -2266,18 +2197,10 @@ function updateReportFooterLines(
   ];
 }
 
-export function updateReportScrollMetrics(state: TuiUpdateReportState): {
-  readonly pageRows: number;
-  readonly maximumOffset: number;
-} {
-  if (compactReview(state.browse.model.viewport))
-    return { pageRows: 0, maximumOffset: 0 };
-  const style = createPaint(plainTuiTheme);
-  return scrollMetricsFor(
-    state.browse.model.viewport,
-    updateReportBodyLines(state, style).length,
-    updateReportFooterLines(state, style).length,
-  );
+export function updateReportScrollMetrics(
+  state: TuiUpdateReportState,
+): ReviewMetrics {
+  return reviewScrollMetrics(state);
 }
 
 function describeUpdateBlock(block: UpdateBlock): string {
@@ -3198,36 +3121,6 @@ function fit(value: string, width: number): string {
   return `${[...stripAnsi(value)].slice(0, Math.max(0, width - 1)).join("")}…`;
 }
 
-function renderPlan(state: TuiPlanState, style: TuiPaint): string {
-  const body = planBodyLines(state, style);
-  const footer = planFooterLines(state, style);
-  const metrics = scrollMetricsFor(
-    state.browse.model.viewport,
-    body.length,
-    footer.length,
-  );
-  const offset = Math.min(
-    Math.max(0, state.scrollOffset),
-    metrics.maximumOffset,
-  );
-  const overflow = metrics.maximumOffset > 0;
-  const visibleBody = overflow
-    ? body.slice(offset, offset + metrics.pageRows)
-    : body;
-  const range = overflow
-    ? [
-        style.muted(
-          `review ${String(offset + 1)}-${String(Math.min(body.length, offset + metrics.pageRows))}/${String(body.length)}  ↑↓ PgUp PgDn scroll`,
-        ),
-      ]
-    : [];
-  const width = Math.max(0, state.browse.model.viewport.columns - 1);
-  return `${[...visibleBody, ...range, ...footer]
-    .slice(0, Math.max(0, state.browse.model.viewport.rows - 1))
-    .map((line) => fit(line, width))
-    .join("\n")}\n`;
-}
-
 function planBodyLines(state: TuiPlanState, style: TuiPaint): string[] {
   const removalPlan = state.plan;
   const ready = removalPlan.blocks.length === 0;
@@ -3386,18 +3279,8 @@ function planControlLines(
   ];
 }
 
-export function planScrollMetrics(state: TuiPlanState): {
-  readonly pageRows: number;
-  readonly maximumOffset: number;
-} {
-  if (compactReview(state.browse.model.viewport))
-    return { pageRows: 0, maximumOffset: 0 };
-  const style = createPaint(plainTuiTheme);
-  return scrollMetricsFor(
-    state.browse.model.viewport,
-    planBodyLines(state, style).length,
-    planFooterLines(state, style).length,
-  );
+export function planScrollMetrics(state: TuiPlanState): ReviewMetrics {
+  return reviewScrollMetrics(state);
 }
 
 function technicalPlanLines(
@@ -3738,49 +3621,8 @@ function targetLabel(state: TuiPlanState, target: RemovalTarget): string {
   );
 }
 
-function renderReport(state: TuiReportState, style: TuiPaint): string {
-  const body = reportBodyLines(state, style);
-  const footer = reportFooterLines(state, style);
-  const metrics = scrollMetricsFor(
-    state.browse.model.viewport,
-    body.length,
-    footer.length,
-  );
-  const offset = Math.min(
-    Math.max(0, state.scrollOffset),
-    metrics.maximumOffset,
-  );
-  const visible =
-    metrics.maximumOffset > 0
-      ? body.slice(offset, offset + metrics.pageRows)
-      : body;
-  const range =
-    metrics.maximumOffset > 0
-      ? [
-          style.muted(
-            `report ${String(offset + 1)}-${String(Math.min(body.length, offset + metrics.pageRows))}/${String(body.length)}  ↑↓ PgUp PgDn scroll`,
-          ),
-        ]
-      : [];
-  const width = Math.max(0, state.browse.model.viewport.columns - 1);
-  return `${[...visible, ...range, ...footer]
-    .slice(0, Math.max(0, state.browse.model.viewport.rows - 1))
-    .map((line) => fit(line, width))
-    .join("\n")}\n`;
-}
-
-export function reportScrollMetrics(state: TuiReportState): {
-  readonly pageRows: number;
-  readonly maximumOffset: number;
-} {
-  if (compactReview(state.browse.model.viewport))
-    return { pageRows: 0, maximumOffset: 0 };
-  const style = createPaint(plainTuiTheme);
-  return scrollMetricsFor(
-    state.browse.model.viewport,
-    reportBodyLines(state, style).length,
-    reportFooterLines(state, style).length,
-  );
+export function reportScrollMetrics(state: TuiReportState): ReviewMetrics {
+  return reviewScrollMetrics(state);
 }
 
 function reportBodyLines(state: TuiReportState, style: TuiPaint): string[] {
