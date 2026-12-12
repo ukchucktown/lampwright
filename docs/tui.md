@@ -39,8 +39,10 @@ cover all recorded Installation targets. Press `e` to review enabling selected
 rows.
 For an enabled custom Plugin, focus the installed copy in Inventory. In a
 marketplace section, press Enter on the Plugin row to reveal its copies.
-On the installed copy, `d` reviews Native Disable and Enter reviews removal.
-A disabled Plugin appears once in Disabled. Press `e` to review Enable. Its
+On an enabled copy, `d` reviews Native Disable and Enter reviews removal.
+If the marketplace row includes a disabled copy, `u` still opens Update
+review for that copy. Inventory offers neither removal nor Disable for
+the disabled copy. A disabled Plugin appears once in Disabled. Press `e` to review Enable. Its
 child Skill rows remain read-only in both views. Runtime-default,
 unsupported, unresolved, managed-policy, and protected Plugins cannot be
 disabled or enabled. System Skills remain protected in every view.
