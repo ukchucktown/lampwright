@@ -71,6 +71,7 @@ async function fixture() {
   const scanner = createInventoryScanner({
     environment: { homeDirectory: home, workspaceDirectory: workspace },
     now: () => new Date(),
+    executablePresent: async () => false,
     commandRunner,
   });
   const scan = () => scanner.scan({});

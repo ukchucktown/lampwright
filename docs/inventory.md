@@ -365,17 +365,49 @@ the content stays the same, and the Update result is `updated`. Global source-tr
 content, so Inventory reports that comparison as unavailable. Scanning reads
 these local values but never contacts the recorded source.
 
+## Shared Skill directories
+
+Inventory records a Harness Exposure for each reader of a shared Skill. The
+same rule applies when the Vercel Manager owns the Skill. A reader needs no
+extra link, and each path contributes only one Artifact to a lifecycle action.
+
+- If Inventory finds the `codex` executable or the Codex home directory,
+  it records Codex for both `~/.agents/skills` and the workspace's
+  `.agents/skills`. Codex reads its own availability rules from `config.toml`.
+- If Inventory finds the `gemini` executable, it records Gemini CLI for both
+  directories. Without evidence of any reader, Inventory retains a standalone
+  Skill under the generic `agent-skills` identifier.
+- Antigravity reads the workspace's `.agents/skills`. Inventory checks for
+  `~/.gemini/antigravity` for the App and either `~/.gemini/antigravity-cli`
+  or the `agy` executable for the CLI. The global `~/.agents/skills` directory
+  alone gives neither variant access.
+
+The App and CLI share `~/.gemini/config/skills`. Inventory retains both
+identifiers, so the terminal can show one Antigravity label on a compact row.
+The CLI also reads `~/.gemini/antigravity-cli/skills` and `~/.gemini/skills`.
+If Inventory finds Antigravity CLI and Gemini CLI does not use this user
+directory, Lampwright treats standalone Skills there as filesystem-owned.
+Lampwright has no native availability control for Antigravity. It never uses
+Gemini CLI commands or settings to control Antigravity.
+
 ## Gemini CLI reconciliation
 
-Gemini discovery is bounded to extension Skills, user
-`~/.gemini/skills`, user `~/.agents/skills`, workspace `.gemini/skills`, and
-workspace `.agents/skills`, in that low-to-high precedence order. Every
-physical Installation is retained; `gemini-cli` metadata records its source,
-precedence, exact-case effective winner, case-insensitive disabled state, and
-copy/link or junction form. Disabled state is searchable evidence only.
+Inventory checks these Gemini CLI sources in order of increasing precedence.
 
-Native `.gemini/skills` copies and links are Gemini lifecycle targets. The
-`.agents/skills` locations are discovery aliases and remain filesystem-owned.
+1. Extension Skills
+2. User `~/.gemini/skills`, unless only Antigravity CLI uses that directory
+3. User `~/.agents/skills` when the `gemini` executable is present
+4. Workspace `.gemini/skills`
+5. Workspace `.agents/skills` when the `gemini` executable is present
+
+Inventory retains each physical Installation. The `gemini-cli` metadata
+records the source, precedence, effective copy for each exact name, and
+whether the Installation is a copy, link, or junction. The Harness Exposure
+determines the disabled state. Gemini CLI checks the exact Skill name in
+`skills.disabled` in each [applicable settings file](./availability-controls.md#gemini-cli).
+
+Gemini CLI manages copies and links in its native directories.
+Standalone Skills in `.agents/skills` remain filesystem-owned.
 Vercel-owned canonical or link-equivalent paths take precedence during
 reconciliation, so one physical occurrence never gains competing removal
 authority.

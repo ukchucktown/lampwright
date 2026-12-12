@@ -103,14 +103,12 @@ type StableJsonResult =
 export async function scanGeminiCli(
   environment: InventoryScanEnvironment,
   commandRunner: InventoryCommandRunner,
-  executablePresent: (executable: string) => Promise<boolean>,
+  managerAvailable: boolean,
+  antigravityOnlyRoot: string | null,
 ): Promise<GeminiCliScanResult> {
   const home =
     environment.agentHomeDirectories?.[agentId] ??
     join(environment.homeDirectory, ".gemini");
-  const managerAvailable = await executablePresent(GEMINI_CLI_EXECUTABLE).catch(
-    () => false,
-  );
   const userGeminiSkills = join(home, "skills");
   const workspaceGeminiSkills = join(
     environment.workspaceDirectory,
@@ -156,7 +154,14 @@ export async function scanGeminiCli(
   ];
   const skillRoots = [
     ...new Map(
-      discoveredSkillRoots.map((root) => [pathKey(root.path), root]),
+      discoveredSkillRoots
+        .filter((root) =>
+          root.source === "agents"
+            ? managerAvailable
+            : antigravityOnlyRoot === null ||
+              pathKey(root.path) !== pathKey(antigravityOnlyRoot),
+        )
+        .map((root) => [pathKey(root.path), root]),
     ).values(),
   ].sort((left, right) => left.rank - right.rank);
   const entries: {
