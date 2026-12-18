@@ -1,3 +1,4 @@
+import { CODEX_PLUGIN_ADAPTER_ID } from "../adapter/built-ins.js";
 import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 
@@ -73,48 +74,51 @@ function planResolved(
   const units = planningUnits(resolved);
   // A rejected clone is one protected mutation root, even when it owns hundreds of files.
   const plugin = resolved.plugin;
-  const protectedClone =
-    plugin?.antigravity &&
-    plugin.update.kind !== "managed" &&
-    plugin.resources.some(
-      (resource) =>
-        resource.location?.path === plugin.antigravity?.root &&
-        resource.protection?.git.kind === "protected",
-    );
-  let blocks: UpdateBlock[] = protectedClone
-    ? [
-        {
-          kind: "git-protection",
-          target: resolved.target,
-          installationId: null,
-          path: plugin.antigravity.root,
-          reason: plugin.update.reason,
-          overridable: false,
-        },
-      ]
-    : sortUnique([
-        ...units.flatMap((unit) => blocksForUnit(unit, resolved.target)),
-        ...targetBoundaryBlocks(resolved),
-        ...authorityBoundaryBlocks(inventory, resolved, units, siblings),
-        ...(resolved.plugin !== null &&
-        resolved.installations.some((installation) =>
-          installation.harnessExposures.some(
-            (exposure) => exposure.status === "unresolved",
-          ),
-        )
-          ? [
-              {
-                kind: "unresolved-availability" as const,
-                target: resolved.target,
-                installationId: null,
-                path: null,
-                reason:
-                  "Plugin child availability must be resolved before Update",
-                overridable: false as const,
-              },
-            ]
-          : []),
-      ]);
+  const protectedClone = plugin?.resources.find(
+    (resource) =>
+      resource.protection?.git.kind === "protected" &&
+      (plugin.antigravity
+        ? resource.location?.path === plugin.antigravity.root
+        : plugin.adapterId === CODEX_PLUGIN_ADAPTER_ID &&
+          plugin.update.kind === "unresolved" &&
+          resource.id === "active-plugin-root" &&
+          resource.location?.path === resource.protection.git.worktreeRoot),
+  )?.location?.path;
+  let blocks: UpdateBlock[] =
+    protectedClone && plugin && plugin.update.kind !== "managed"
+      ? [
+          {
+            kind: "git-protection",
+            target: resolved.target,
+            installationId: null,
+            path: protectedClone,
+            reason: plugin.update.reason,
+            overridable: false,
+          },
+        ]
+      : sortUnique([
+          ...units.flatMap((unit) => blocksForUnit(unit, resolved.target)),
+          ...targetBoundaryBlocks(resolved),
+          ...authorityBoundaryBlocks(inventory, resolved, units, siblings),
+          ...(resolved.plugin !== null &&
+          resolved.installations.some((installation) =>
+            installation.harnessExposures.some(
+              (exposure) => exposure.status === "unresolved",
+            ),
+          )
+            ? [
+                {
+                  kind: "unresolved-availability" as const,
+                  target: resolved.target,
+                  installationId: null,
+                  path: null,
+                  reason:
+                    "Plugin child availability must be resolved before Update",
+                  overridable: false as const,
+                },
+              ]
+            : []),
+        ]);
   if (blocks.length === 0 && hasSelectedDependencyCycle(resolved, inventory))
     blocks = [
       {
@@ -470,7 +474,8 @@ function resourcesForUpdate(plugin: PluginBoundary | null) {
   if (!plugin) return [];
   if (
     plugin.update.kind !== "managed" ||
-    !isMarketplaceUpgrade(plugin.update.operation)
+    (!isMarketplaceUpgrade(plugin.update.operation) &&
+      !plugin.update.operation.codexClone)
   )
     return plugin.resources;
   return plugin.resources.filter(

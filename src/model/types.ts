@@ -651,7 +651,17 @@ export interface AntigravityCheckout {
   readonly branch: string;
 }
 
+export interface CodexClone {
+  readonly path: string;
+  readonly origin: string;
+  readonly head: string;
+  readonly catalogDigest: string;
+  readonly configDigest: string;
+  readonly refs: string;
+  readonly network: "required";
+}
 export interface ManagedUpdateEvidence {
+  readonly codexClone?: CodexClone;
   /** Antigravity stages a verified source before refreshing a single user Plugin. */
   readonly antigravity?: {
     readonly checkout?: AntigravityCheckout;
@@ -699,6 +709,7 @@ export type ManagedRemovalAvailability =
   | { readonly kind: "unavailable"; readonly reason: string };
 
 export interface ManagedRemovalEvidence {
+  readonly codexClone?: CodexClone;
   readonly adapterId: string;
   readonly operationId: string;
   readonly availability: ManagedRemovalAvailability;
@@ -834,6 +845,7 @@ export interface PluginMarketplace {
 }
 
 export interface PluginBoundary {
+  readonly codexLocalMarketplace?: true;
   /** Local origin and fingerprints for the Antigravity Plugin directory and owner records. */
   readonly antigravity?: {
     readonly checkout?: AntigravityCheckout;
@@ -884,6 +896,7 @@ interface SingleTargetRemovalActionBase extends RemovalActionBase {
 }
 
 export type ManagedRemovalAction = SingleTargetRemovalActionBase & {
+  readonly codexClone?: CodexClone;
   readonly kind: "managed-removal";
   readonly owner: ManagedOwnership;
   readonly adapterId: string;

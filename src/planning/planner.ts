@@ -1,3 +1,8 @@
+import {
+  CODEX_PLUGIN_ADAPTER_ID,
+  CODEX_EXECUTABLE,
+  codexPluginRemoveArguments,
+} from "../adapter/built-ins.js";
 import { createHash } from "node:crypto";
 
 import { z } from "zod";
@@ -563,7 +568,24 @@ function addProtectionBlocks(
   path: string,
   protection: Installation["protection"],
 ): void {
-  if (protection.git.kind === "protected") {
+  const plugin = state.resolved.plugin;
+  const operation = plugin?.removal.managed;
+  const verified =
+    plugin?.adapterId === CODEX_PLUGIN_ADAPTER_ID &&
+    target.kind === "plugin" &&
+    operation?.adapterId === plugin.adapterId &&
+    operation.operationId === "remove-user-plugin" &&
+    operation.externalId === plugin.pluginId &&
+    operation.invocation.kind === "direct" &&
+    operation.invocation.command.executable === CODEX_EXECUTABLE &&
+    JSON.stringify(operation.invocation.command.arguments) ===
+      JSON.stringify(codexPluginRemoveArguments(plugin.pluginId))
+      ? operation.codexClone
+      : null;
+  if (
+    protection.git.kind === "protected" &&
+    verified?.path !== protection.git.worktreeRoot
+  ) {
     addBlock(state, {
       kind: "git-protection",
       target,
@@ -1060,6 +1082,7 @@ function createActions(
         adapterId: managed.adapterId,
         operationId: managed.operationId,
         invocation: managed.invocation,
+        ...(managed.codexClone ? { codexClone: managed.codexClone } : {}),
         fallback: unit.removal.fallback,
         effects: managed.effects,
         verifications: managed.verifications,

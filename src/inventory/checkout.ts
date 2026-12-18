@@ -13,6 +13,7 @@ export async function checkoutIssue(
     revision: string;
     sparsePaths: readonly string[];
     metadataFile: string | null;
+    verifyPublishedTags?: boolean;
   },
   runner: InventoryCommandRunner,
   block: (reason: string) => string,
@@ -210,7 +211,7 @@ export async function checkoutIssue(
     return block("has hidden index changes, submodules, or unverified entries");
   // Neither owner records a tag baseline. Enumeration through Git
   // covers loose refs, packed refs and reftables without contacting the remote.
-  if (tags !== "")
+  if (tags === null || (tags !== "" && !policy.verifyPublishedTags))
     return block("has tags whose remote provenance cannot be verified offline");
   const heads = refs?.split("\n").filter(Boolean);
   const branch = worktrees
@@ -339,4 +340,55 @@ async function verifiedIndex(
       return false;
   }
   return true;
+}
+
+export async function safeMetadata(
+  root: string,
+  direct = false,
+  relative = "",
+): Promise<boolean> {
+  const directory = join(root, relative);
+  for (const entry of await readdir(directory)) {
+    const key = relative ? relative + "/" + entry : entry;
+    const stats = await lstat(join(root, key));
+    if (stats.isDirectory()) {
+      if (
+        !/^(?:branches|objects(?:\/pack|\/info|\/[0-9a-f]{2})?|hooks|info|logs(?:\/refs(?:\/.*)?)?|refs(?:\/.*)?)$/.test(
+          key,
+        ) ||
+        !(await safeMetadata(root, direct, key))
+      )
+        return false;
+    } else if (
+      !stats.isFile() ||
+      (direct && key === "shallow") ||
+      stats.nlink !== 1 ||
+      (!(direct && /^refs\/tags\/[\w./-]+$/.test(key)) &&
+        !/^(?:HEAD|config|description|packed-refs|shallow|index|info\/exclude|hooks\/[\w-]+\.sample|logs\/HEAD|(?:logs\/)?refs\/(?:heads|remotes\/origin)\/[\w./-]+|objects\/(?:pack\/pack-[0-9a-f]+\.(?:pack|idx|rev)|[0-9a-f]{2}\/[0-9a-f]{38}))$/.test(
+          key,
+        ))
+    )
+      return false;
+  }
+  return true;
+}
+
+export function isolatedGitRunner(
+  runner: InventoryCommandRunner,
+): InventoryCommandRunner {
+  return {
+    run(command) {
+      const environment: Record<string, string> = {
+        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : devNull,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_NO_LAZY_FETCH: "1",
+        GIT_NO_REPLACE_OBJECTS: "1",
+        ...command.environment,
+      };
+      for (const key of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "PATHEXT"])
+        if (process.env[key]) environment[key] = process.env[key];
+      return runner.run({ ...command, isolatedEnvironment: true, environment });
+    },
+  };
 }

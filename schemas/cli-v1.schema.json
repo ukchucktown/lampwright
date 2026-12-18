@@ -22,6 +22,28 @@
     { "$ref": "#/$defs/errorEnvelope" }
   ],
   "$defs": {
+    "codexClone": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "origin": { "type": "string", "minLength": 1 },
+        "head": { "type": "string", "minLength": 1 },
+        "catalogDigest": { "type": "string", "minLength": 1 },
+        "configDigest": { "type": "string", "minLength": 1 },
+        "refs": { "type": "string", "minLength": 1 },
+        "network": { "const": "required" }
+      },
+      "required": [
+        "path",
+        "origin",
+        "head",
+        "catalogDigest",
+        "configDigest",
+        "refs",
+        "network"
+      ],
+      "additionalProperties": false
+    },
     "addAgentPlan": {
       "type": "object",
       "required": [
@@ -141,7 +163,42 @@
         "logicalSkills": { "type": "array", "items": { "type": "object" } },
         "identityHints": { "type": "array", "items": { "type": "object" } },
         "groups": { "type": "array", "items": { "type": "object" } },
-        "plugins": { "type": "array", "items": { "type": "object" } },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "codexLocalMarketplace": { "const": true },
+              "update": {
+                "properties": {
+                  "operation": {
+                    "type": "object",
+                    "properties": {
+                      "codexClone": { "$ref": "#/$defs/codexClone" }
+                    }
+                  }
+                },
+                "type": "object"
+              },
+              "removal": {
+                "properties": {
+                  "managed": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "codexClone": { "$ref": "#/$defs/codexClone" }
+                        }
+                      },
+                      { "type": "null" }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
         "dependencies": { "type": "array", "items": { "type": "object" } }
       },
       "additionalProperties": false
@@ -167,7 +224,13 @@
         "createdAt": { "type": "string", "minLength": 1 },
         "intent": { "type": "object" },
         "targets": { "type": "array", "items": { "type": "object" } },
-        "actions": { "type": "array", "items": { "type": "object" } },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "codexClone": { "$ref": "#/$defs/codexClone" } }
+          }
+        },
         "blocks": { "type": "array", "items": { "type": "object" } },
         "warnings": { "type": "array", "items": { "type": "object" } },
         "verificationChecks": {
@@ -275,7 +338,18 @@
           "maxItems": 1,
           "items": { "type": "object" }
         },
-        "actions": { "type": "array", "items": { "type": "object" } },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "operation": {
+                "type": "object",
+                "properties": { "codexClone": { "$ref": "#/$defs/codexClone" } }
+              }
+            }
+          }
+        },
         "blocks": { "type": "array", "items": { "type": "object" } },
         "warnings": { "type": "array", "items": { "type": "object" } },
         "verificationChecks": {

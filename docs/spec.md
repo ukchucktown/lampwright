@@ -335,6 +335,10 @@ Lampwright blocks mutation. A native Codex marketplace upgrade can replace its o
 verified checkout under [ADR 0018](./adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md).
 An Antigravity Update can replace only the verified user Plugin clone under
 [ADR 0019](./adr/0019-allow-antigravity-to-refresh-verified-plugin-clones.md).
+For a local marketplace, Codex can refresh one enabled Plugin or remove one
+complete Plugin under [ADR 0020](./adr/0020-direct-codex-plugins.md).
+Only the verified clone qualifies. Both operations require approval for a
+network check that confirms the publication of local Git data.
 All other operations retain Git protection. Force cannot grant that authority.
 Inventory uses a bounded ancestor search for a `.git` directory or file before
 it starts a Git process. When that search proves that an Artifact is outside a
