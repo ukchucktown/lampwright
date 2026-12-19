@@ -365,14 +365,8 @@ export const VERCEL_SKILLS_UPDATE_AUTHORITY_HASH = createHash("sha256")
   .digest("hex");
 
 const claudeCodePluginsContent = `${JSON.stringify(claudeCodePlugins, null, 2)}\n`;
-export const CLAUDE_CODE_PLUGIN_ADAPTER_HASH = createHash("sha256")
-  .update(claudeCodePluginsContent)
-  .digest("hex");
 
 const codexPluginsContent = `${JSON.stringify(codexPlugins, null, 2)}\n`;
-export const CODEX_PLUGIN_ADAPTER_HASH = createHash("sha256")
-  .update(codexPluginsContent)
-  .digest("hex");
 
 const geminiCli = {
   schemaVersion: 1,
@@ -445,9 +439,6 @@ const geminiCli = {
   ],
 } as const;
 const geminiCliContent = `${JSON.stringify(geminiCli, null, 2)}\n`;
-export const GEMINI_CLI_ADAPTER_HASH = createHash("sha256")
-  .update(geminiCliContent)
-  .digest("hex");
 
 const antigravityPlugins = {
   schemaVersion: 1,

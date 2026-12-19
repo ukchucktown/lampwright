@@ -576,12 +576,6 @@ function agentReviewFooterLines(
   ];
 }
 
-export function agentReviewScrollMetrics(
-  state: TuiAgentReviewState,
-): ReviewMetrics {
-  return reviewScrollMetrics(state);
-}
-
 function renderAddAgent(state: TuiAddAgentState, theme: TuiTheme): string {
   const style = createPaint(theme);
   if (state.stage === "selection") return renderAgentSearch(state, style);
@@ -1011,18 +1005,6 @@ function trashReportFooterLines(
   style: TuiPaint,
 ): readonly string[] {
   return [style.muted("d technical details · Esc returns to Trash · q quits")];
-}
-
-export function trashReviewScrollMetrics(
-  state: Extract<TuiState, { screen: "trash-review" }>,
-): ReviewMetrics {
-  return reviewScrollMetrics(state);
-}
-
-export function trashReportScrollMetrics(
-  state: Extract<TuiState, { screen: "trash-report" }>,
-): ReviewMetrics {
-  return reviewScrollMetrics(state);
 }
 
 function availabilityPlanBodyLines(
@@ -3286,10 +3268,6 @@ function planControlLines(
   ];
 }
 
-export function planScrollMetrics(state: TuiPlanState): ReviewMetrics {
-  return reviewScrollMetrics(state);
-}
-
 function technicalPlanLines(
   plan: RemovalPlan,
   style: TuiPaint,
@@ -3645,10 +3623,6 @@ function targetLabel(state: TuiPlanState, target: RemovalTarget): string {
     inventory.plugins.find((plugin) => plugin.id === target.pluginBoundaryId)
       ?.pluginId ?? state.label
   );
-}
-
-export function reportScrollMetrics(state: TuiReportState): ReviewMetrics {
-  return reviewScrollMetrics(state);
 }
 
 function reportBodyLines(state: TuiReportState, style: TuiPaint): string[] {
