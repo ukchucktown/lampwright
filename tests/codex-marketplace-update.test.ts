@@ -969,6 +969,16 @@ describe("Whole-repository Codex marketplace review and execution", () => {
 });
 
 describe("Direct Codex Plugins in a shared local marketplace", () => {
+  // Exercise the order where an ordinary removal changes the next clone's configuration.
+  const ordinaryFirst: typeof plan = (inventory, intent) => {
+    const review = plan(inventory, intent);
+    const direct = (a: (typeof review.actions)[number]) =>
+      Number(a.kind === "managed-removal" && !!a.codexClone);
+    return {
+      ...review,
+      actions: [...review.actions].sort((a, b) => direct(a) - direct(b)),
+    };
+  };
   async function setup() {
     const { env, git, json, scanner, config, runner } =
       await marketplaceFixture();
@@ -1062,7 +1072,7 @@ describe("Direct Codex Plugins in a shared local marketplace", () => {
     });
     const execution = createExecutionModule({
       scan,
-      replan: plan,
+      replan: ordinaryFirst,
       replanUpdate: planUpdate,
       now,
       stateRoot: env.state,
@@ -1286,6 +1296,130 @@ describe("Direct Codex Plugins in a shared local marketplace", () => {
     expect((await update()).actions).toEqual([]);
     expect(owner).not.toHaveBeenCalled();
   }, 30000);
+  it.each(["verified", "unrelated edit", "failed command", "stale"])(
+    "tracks the shared configuration across ordinary and direct removals (%s)",
+    async (scenario) => {
+      const {
+        config,
+        header,
+        tables,
+        cache,
+        env,
+        owner,
+        json,
+        scan,
+        execution,
+      } = await setup();
+      const ordinary = join(
+        env.home,
+        ".codex",
+        "plugins",
+        "cache",
+        "local",
+        "ordinary",
+      );
+      await json(join(ordinary, "1.0.0", ".codex-plugin", "plugin.json"), {
+        name: "ordinary",
+        version: "1.0.0",
+      });
+      const settings =
+        '[other]\nwhen=2025-01-01\nlarge=9007199254740993\n"__proto__"="original"\n';
+      const remaining = settings + header;
+      const first = remaining + tables[0];
+      const original = first + '[plugins."ordinary@local"]\nenabled=true\n';
+      await writeFile(config, original);
+      const inventory = await scan();
+      const review = ordinaryFirst(inventory, {
+        kind: "targets",
+        mode: "managed-first",
+        force: false,
+        targets: inventory.plugins.map((p) => ({
+          kind: "plugin" as const,
+          pluginBoundaryId: p.id,
+        })),
+      });
+      expect(review.blocks).toEqual([]);
+      expect(review.actions).toHaveLength(2);
+      expect(review.actions[0]).toMatchObject({
+        owner: { pluginId: "ordinary@local" },
+      });
+      if (scenario === "stale")
+        await writeFile(config, original.replace("original", "changed"));
+      owner.mockImplementation(async (args) => {
+        const initial = args[2] === "ordinary@local";
+        await rm(initial ? ordinary : dirname(cache("pstack")), {
+          recursive: true,
+        });
+        await writeFile(
+          config,
+          initial
+            ? scenario === "unrelated edit"
+              ? first.replace("original", "changed")
+              : first
+            : remaining,
+        );
+        return scenario === "failed command" ? 1 : 0;
+      });
+      const result = await execution.execute(review, approved);
+      if (scenario === "verified") {
+        expect(result.actionResults.map((r) => r.status)).toEqual([
+          "succeeded",
+          "succeeded",
+        ]);
+        expect(await readFile(config, "utf8")).toBe(remaining);
+      } else {
+        expect(owner).toHaveBeenCalledTimes(scenario === "stale" ? 0 : 1);
+        expect(result.actionResults.some((r) => r.status === "succeeded")).toBe(
+          false,
+        );
+      }
+    },
+    30000,
+  );
+  it.each(["marketplace", "settings", "selected"])(
+    "rejects unexpected %s changes to the Codex configuration",
+    async (scenario) => {
+      const {
+        config,
+        header,
+        tables,
+        owner,
+        cache,
+        remove,
+        update,
+        execution,
+      } = await setup();
+      const settings = "model = 'original'\n";
+      await writeFile(config, settings + header + tables.join(""));
+      owner.mockImplementationOnce(async () => {
+        if (scenario === "marketplace") {
+          await rm(dirname(cache("pstack")), { recursive: true });
+          await writeFile(config, settings + tables[1]);
+        } else {
+          const original = settings + header + tables.join("");
+          await writeFile(
+            config,
+            scenario === "settings"
+              ? original.replace("original", "changed")
+              : original.replace(
+                  "enabled = true",
+                  "enabled = true\nother = true",
+                ),
+          );
+        }
+        return 0;
+      });
+      const result =
+        scenario === "marketplace"
+          ? await execution.execute(await remove(), approved)
+          : await execution.executeUpdate(await update(), approved);
+      expect(result.actionResults[0]).toMatchObject({
+        status: "failed",
+        error: { message: expect.stringContaining("settings outside") },
+      });
+    },
+    30000,
+  );
   it("rejects a clean local commit even if the local tracking branch points to it", async () => {
     const { cache, git, owner, execution, update } = await setup();
     const installed = cache("pstack");

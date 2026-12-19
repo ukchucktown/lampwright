@@ -1,4 +1,4 @@
-import { verifyPublishedClone } from "./codex-direct.js";
+import { createCodexRemovalGuard } from "./codex-direct.js";
 import { ANTIGRAVITY_PLUGIN_ADAPTER_ID } from "../adapter/built-ins.js";
 import { createAntigravityRemovalGuard } from "./antigravity.js";
 import { lstat, rmdir, stat, unlink } from "node:fs/promises";
@@ -198,7 +198,7 @@ function withoutCreatedAt(plan: RemovalPlan): Omit<RemovalPlan, "createdAt"> {
 
 interface RemovalGuards {
   antigravity: ReturnType<typeof createAntigravityRemovalGuard>;
-  codex: Map<string, string>;
+  codex: ReturnType<typeof createCodexRemovalGuard>;
 }
 async function executeActions(
   plan: RemovalPlan,
@@ -211,7 +211,7 @@ async function executeActions(
   const concurrency = options.maxConcurrency ?? 4;
   const guard = {
     antigravity: createAntigravityRemovalGuard(inventory),
-    codex: new Map<string, string>(),
+    codex: createCodexRemovalGuard(plan),
   };
 
   while (remaining.size > 0) {
@@ -446,18 +446,7 @@ async function executeManagedRemoval(
     let temporaryCleanupSucceeded: boolean | null = null;
     let result: ExecutionProcessResult;
     try {
-      const verify =
-        action.codexClone && isolated && action.owner.kind === "plugin"
-          ? await verifyPublishedClone(
-              action.codexClone,
-              action.owner.pluginId,
-              action.effects.find((e) => e.kind === "modify-path")!.path,
-              true,
-              isolated.cwd,
-              options,
-              guard.codex,
-            )
-          : null;
+      const verify = await guard.codex(action, isolated?.cwd, options);
       result = await options.processRunner.run({
         command: action.invocation.command,
         environment: ownerPrivacyEnvironment,
