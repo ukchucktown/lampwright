@@ -22,7 +22,7 @@ it.
 
 | Tool | Version reviewed | Sources |
 | --- | --- | --- |
-| Lampwright | 0.7.2 | This repository |
+| Lampwright | 0.8.0 | This repository |
 | `asm` | 2.24.0 | [README](https://github.com/luongnv89/asm#readme), [`src/skill-state.ts`](https://github.com/luongnv89/asm/blob/main/src/skill-state.ts), [`src/uninstaller.ts`](https://github.com/luongnv89/asm/blob/main/src/uninstaller.ts), [`src/auditor.ts`](https://github.com/luongnv89/asm/blob/v2.24.0/src/auditor.ts), [CI workflows](https://github.com/luongnv89/asm/tree/main/.github/workflows) |
 | `skills` | 1.9.0 | [README](https://github.com/vercel-labs/skills#readme), [CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md), [`src/cli.ts`](https://github.com/vercel-labs/skills/blob/v1.9.0/src/cli.ts), [`src/add.ts`](https://github.com/vercel-labs/skills/blob/v1.9.0/src/add.ts), [CI workflow](https://github.com/vercel-labs/skills/blob/main/.github/workflows/ci.yml) |
 | `skill-cli` | 0.7.2 | [README](https://github.com/VictorTomaili/skill-cli/blob/v0.7.2/README.md) |
@@ -60,7 +60,7 @@ and the platform.
 | Remove a Skill | Uses the removal operation of the Owner first. A filesystem fallback needs a separate confirmation and moves the content to Quarantine. | `asm uninstall` deletes the files | `skills remove` | `skill remove` deletes from its store |
 | Restore a removed Skill | Only a filesystem removal that went to Quarantine, for 30 days by default. A successful Managed Removal creates no Quarantine entry, so Lampwright cannot restore it. | Not described | Not described | Not described |
 | Preview a change as a complete plan | Yes, `--dry-run` on each command that changes state | `--dry-run` on `publish` and on `deps cleanup` | `--dry-run` on the two experimental commands | Not described |
-| Protection for files in a Git worktree | Yes, for the paths that Lampwright can check. Only a verified Codex marketplace upgrade or Antigravity Plugin Update can replace a protected checkout. Before it starts an Owner, it checks each path that the Owner declares. It cannot confine the Owner process. | Not described | Not described | Its store is outside your projects |
+| Protection for files in a Git worktree | Yes, for the paths that Lampwright can check. A native Update can replace a verified Codex marketplace checkout or Antigravity Plugin clone. For a local marketplace, Codex can also update or remove one verified Plugin clone. Before it starts an Owner, it checks each path that the Owner declares. It cannot confine the Owner process. | Not described | Not described | Its store is outside your projects |
 | Protection for the Skills that a harness supplies | Yes, System Skills are read-only | Not described | Not described | Not applicable |
 | Report of the context cost of Skills | No | Yes, `asm stats --tokens` and `asm audit residency` | No | No |
 | A Skill that is in several agent directories | One Skill with several Harness Exposures. The copies and the links that one Manager records are one Installation. For standalone copies, the terminal UI shows one row only when the normalized name and the content hash both match, and the Inventory keeps one record for each copy. | A duplicate group. `asm audit` groups entries that have the same normalized directory name, the same frontmatter name, or an identical `SKILL.md` body. The two name rules do not require the same content. A symbolic link and its target count as one entry. | Not described | Not applicable, one store |
