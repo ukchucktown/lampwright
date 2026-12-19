@@ -1,3 +1,7 @@
+import {
+  type StableJsonDocument,
+  parseManifestJson,
+} from "./plugin-discovery.js";
 import { constants } from "node:fs";
 import {
   access,
@@ -16,8 +20,6 @@ import {
   resolve,
   sep,
 } from "node:path";
-
-import { type ParseError, parseTree } from "jsonc-parser";
 
 import {
   GEMINI_CLI_ADAPTER_ID,
@@ -40,18 +42,12 @@ import type {
   ProtectionStatus,
   Scope,
   StrongIdentityEvidence,
-  WeakIdentityEvidence,
 } from "../model/types.js";
 import { hashSkillDirectory } from "./content-hash.js";
-import {
-  digest,
-  hasDuplicateKeys,
-  pathKey,
-  readStableRegularFile,
-} from "./evidence.js";
+import { digest, pathKey, readStableRegularFile } from "./evidence.js";
 import { inspectGitProtection } from "./git-protection.js";
 import type { GeminiDiscovery } from "./shared-readers.js";
-import { stableId } from "./identity.js";
+import { skillHints, stableId } from "./identity.js";
 import { readSkillMetadata } from "./metadata.js";
 import type {
   InventoryCommandRunner,
@@ -86,14 +82,6 @@ interface ExtensionManifest {
   readonly plan?: unknown;
   readonly excludeTools?: unknown;
   readonly migratedTo?: unknown;
-}
-
-interface StableJsonDocument {
-  readonly path: string;
-  readonly bytes: Buffer;
-  readonly value: unknown;
-  readonly location: ArtifactLocation;
-  readonly protection: ProtectionStatus;
 }
 
 type StableJsonResult =
@@ -212,7 +200,9 @@ export async function scanGeminiCli(
       if (location === null) return null;
       const contentHash =
         location.artifactType.kind === "directory"
-          ? await hashSkillDirectory(entry.path).catch(() => null)
+          ? await hashSkillDirectory(entry.path, [], metadata.bytes).catch(
+              () => null,
+            )
           : null;
       const name = metadata.skill.name;
       const extension = entry.extension;
@@ -237,28 +227,16 @@ export async function scanGeminiCli(
           pluginId: extension.id,
           skillId: portableRelative(extension.effectiveRoot, entry.path),
         });
-      const weakEvidence: WeakIdentityEvidence[] = [
-        {
-          strength: "weak",
-          kind: "name",
-          normalizedName: name.normalize("NFKC").toLowerCase(),
-        },
-      ];
-      if (contentHash)
-        weakEvidence.push({
-          strength: "weak",
-          kind: "content-hash",
-          algorithm: "sha256",
-          digest: contentHash,
-        });
+      const weakEvidence = skillHints(name, contentHash);
       const isNative = entry.source === "gemini";
+      const artifactProtection = await protectionFor(location, commandRunner);
       const managed = isNative
-        ? await managedSkill(
+        ? managedSkill(
             name,
             entry.scope,
             entry.path,
             managerAvailable,
-            commandRunner,
+            artifactProtection,
           )
         : null;
       const resolvedManaged =
@@ -280,7 +258,7 @@ export async function scanGeminiCli(
             ? "broken"
             : "active"
           : metadata.status;
-      const artifactProtection = await protectionFor(location, commandRunner);
+
       return {
         id: stableId(
           "installation",
@@ -768,19 +746,14 @@ async function scanExtensions(
   return output;
 }
 
-async function managedSkill(
+function managedSkill(
   name: string,
   scope: Scope,
   path: string,
   available: boolean,
-  runner: InventoryCommandRunner,
-): Promise<ManagedRemovalEvidence> {
+  protection: ProtectionStatus,
+): ManagedRemovalEvidence {
   const cliScope = scope.kind === "workspace" ? "workspace" : "user";
-  const location = (await locationFor(path, runner)) ?? {
-    path,
-    canonicalPath: null,
-    artifactType: { kind: "directory" as const },
-  };
   return {
     adapterId: GEMINI_CLI_ADAPTER_ID,
     operationId: `uninstall-${cliScope}-skill`,
@@ -807,7 +780,7 @@ async function managedSkill(
       {
         kind: "remove-path",
         path,
-        protection: await protectionFor(location, runner),
+        protection,
       },
     ],
     verifications: [{ kind: "path-absent", path }],
@@ -1306,15 +1279,8 @@ async function readStableJson(
   const stable = await readStableRegularFile(path, initial);
   if (stable === null) return { kind: "invalid", path };
   try {
-    const text = stable.bytes.toString("utf8");
-    const errors: ParseError[] = [];
-    const tree = parseTree(text, errors, {
-      allowTrailingComma: false,
-      disallowComments: true,
-    });
-    if (tree === undefined || errors.length > 0 || hasDuplicateKeys(tree))
-      return { kind: "invalid", path };
-    const value: unknown = JSON.parse(text);
+    const value = parseManifestJson(stable.bytes, false);
+    if (value === undefined) return { kind: "invalid", path };
     const location: ArtifactLocation = {
       path,
       canonicalPath: stable.canonicalPath,

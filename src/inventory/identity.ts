@@ -1,3 +1,4 @@
+import { compareText } from "../model/order.js";
 import { createHash } from "node:crypto";
 
 import { stringifyModel } from "../model/json.js";
@@ -184,6 +185,24 @@ function compareInstallation(left: Installation, right: Installation): number {
   return compareText(left.id, right.id);
 }
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+export function skillHints(
+  name: string,
+  contentHash: string | null,
+): WeakIdentityEvidence[] {
+  const weakEvidence: WeakIdentityEvidence[] = [
+    {
+      strength: "weak",
+      kind: "name",
+      normalizedName: name.normalize("NFKC").toLowerCase(),
+    },
+  ];
+  if (contentHash !== null) {
+    weakEvidence.push({
+      strength: "weak",
+      kind: "content-hash",
+      algorithm: "sha256",
+      digest: contentHash,
+    });
+  }
+  return weakEvidence;
 }

@@ -1,38 +1,38 @@
+import {
+  artifactLocation,
+  protectionFor,
+  pathIsWithin,
+  isMissing,
+  compareInstallation,
+  resolvesOutsideRoot,
+  portableRelativePath,
+  absentDirectoryLocation,
+  type ManifestComponent,
+  directSkillDirectories,
+  addPathComponents,
+  componentResources,
+  parseManifestJson,
+  sourceFinding,
+  materializePluginSkill,
+} from "./plugin-discovery.js";
+import { compareText } from "../model/order.js";
 import { directClone } from "./codex-direct.js";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import {
-  access,
-  lstat,
-  readdir,
-  readlink,
-  realpath,
-  stat,
-} from "node:fs/promises";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+
+import { lstat, readdir, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { parse as parseToml } from "@iarna/toml";
-import { type ParseError, parseTree } from "jsonc-parser";
 
 import {
   CODEX_EXECUTABLE,
   CODEX_PLUGIN_ADAPTER_ID,
   codexPluginRemoveArguments,
 } from "../adapter/built-ins.js";
-import { parseWindowsReparseKind } from "../filesystem/windows-reparse.js";
+
 import type {
   ArtifactLocation,
-  FindingId,
   Installation,
-  InstallationId,
   ManagedRemovalEvidence,
   ManagedUpdateEvidence,
   NonInstallationFinding,
@@ -40,13 +40,11 @@ import type {
   PluginResource,
   ProtectionStatus,
   Scope,
-  StrongIdentityEvidence,
-  WeakIdentityEvidence,
 } from "../model/types.js";
 import { hashSkillDirectory } from "./content-hash.js";
 import {
+  isRecord,
   digest,
-  hasDuplicateKeys,
   pathKey,
   readStableRegularFile,
 } from "./evidence.js";
@@ -61,9 +59,9 @@ import {
   localPluginLocator,
   pluginMarketplace,
 } from "./plugin-marketplace.js";
-import { inspectGitProtection } from "./git-protection.js";
+
 import { stableId } from "./identity.js";
-import { readSkillMetadata } from "./metadata.js";
+
 import type {
   InventoryCommandRunner,
   InventoryScanEnvironment,
@@ -110,12 +108,6 @@ interface StableJsonDocument {
   readonly location: ArtifactLocation;
   readonly protection: ProtectionStatus;
   readonly value: Record<string, unknown>;
-}
-
-interface ManifestComponent {
-  readonly kind: PluginResource["kind"];
-  readonly id: string;
-  readonly relativePath: string | null;
 }
 
 interface PluginManifest {
@@ -167,6 +159,7 @@ export async function scanCodexPlugins(
     )
       ? await supplementalConfigIssue(environment, home)
       : null;
+  let config: Promise<ConfigEvidence> | undefined;
   const checkoutChecks = new Map<string, Promise<string | null>>();
   const materialized =
     listState.kind === "valid"
@@ -181,6 +174,7 @@ export async function scanCodexPlugins(
               codexAvailable,
               layerIssue,
               checkoutChecks,
+              config: () => (config ??= configEvidence(home, commandRunner)),
               incomplete:
                 listState.entries.filter(
                   (other) => other.marketplaceName === entry.marketplaceName,
@@ -599,6 +593,7 @@ async function marketplacePluginSource(
 }
 
 async function materializePlugin(input: {
+  readonly config: () => Promise<ConfigEvidence>;
   readonly environment: InventoryScanEnvironment;
   readonly commandRunner: InventoryCommandRunner;
   readonly home: string;
@@ -652,7 +647,7 @@ async function materializePlugin(input: {
           input.commandRunner,
         )
       : null;
-  const config = await configEvidence(input.home, input.commandRunner);
+  const config = await input.config();
   const discoveryIssue = pathIssue ?? manifestIssue ?? manifestPathIssue;
   const unsafeReason = discoveryIssue ?? config.issue;
   const locatedSkills =
@@ -674,19 +669,35 @@ async function materializePlugin(input: {
   const scope: Scope = { kind: "user" };
   const installations = await Promise.all(
     (discoveryIssue === null ? internalSkills : []).map((skill) =>
-      materializeSkill({
-        entry: input.entry,
-        manifest,
-        boundaryId,
-        root: activeRoot,
-        skill,
+      materializePluginSkill({
+        agentId,
+        adapterId: CODEX_PLUGIN_ADAPTER_ID,
+        scope,
         commandRunner: input.commandRunner,
+        pluginMetadata: {
+          pluginId: input.entry.pluginId,
+          pluginName: input.entry.name,
+          marketplace: input.entry.marketplaceName,
+          version: input.entry.version,
+          enabled: input.entry.enabled,
+        },
+        pluginId: input.entry.pluginId,
+        version: input.entry.version,
+        boundaryId,
+        manifest,
+        pluginRoot: activeRoot,
+        skillPath: skill.path,
+        location: skill.location,
+        reason: "Codex plugins do not support child skill removal",
+        tag: input.entry.enabled ? "enabled" : "disabled",
       }),
     ),
   );
   const otherFindings = await Promise.all([
     ...externalSkills.map((skill) =>
       sourceFinding({
+        agentId,
+        adapterId: CODEX_PLUGIN_ADAPTER_ID,
         path: skill.path,
         location: skill.location,
         sourceId: input.entry.pluginId,
@@ -1143,119 +1154,6 @@ async function codexPluginUpdate(input: {
   };
 }
 
-async function materializeSkill(input: {
-  readonly entry: CodexPluginEntry;
-  readonly manifest: PluginManifest;
-  readonly boundaryId: string;
-  readonly root: string;
-  readonly skill: LocatedSkill;
-  readonly commandRunner: InventoryCommandRunner;
-}): Promise<Installation> {
-  const fallbackName = basename(input.skill.path);
-  const metadata = isBroken(input.skill.location)
-    ? null
-    : await readSkillMetadata(join(input.skill.path, "SKILL.md"), fallbackName);
-  const contentHash =
-    input.skill.location.artifactType.kind === "directory"
-      ? await hashSkillDirectory(input.skill.path).catch(() => null)
-      : null;
-  const skillName = metadata?.skill.name ?? fallbackName;
-  const skillId = portableRelativePath(input.root, input.skill.path);
-  const strongEvidence: StrongIdentityEvidence[] = [
-    {
-      strength: "strong",
-      kind: "plugin",
-      pluginId: input.entry.pluginId,
-      skillId,
-    },
-  ];
-  const weakEvidence: WeakIdentityEvidence[] = [
-    {
-      strength: "weak",
-      kind: "name",
-      normalizedName: skillName.normalize("NFKC").toLowerCase(),
-    },
-  ];
-  if (contentHash !== null) {
-    weakEvidence.push({
-      strength: "weak",
-      kind: "content-hash",
-      algorithm: "sha256",
-      digest: contentHash,
-    });
-  }
-  return {
-    id: stableId(
-      "installation",
-      CODEX_PLUGIN_ADAPTER_ID,
-      input.boundaryId,
-      skillId,
-    ) as InstallationId,
-    classification: "managed-plugin-resource",
-    status: isBroken(input.skill.location)
-      ? "broken"
-      : (metadata?.status ?? "unresolved"),
-    skill: metadata?.skill ?? { name: skillName, description: null },
-    identity: { strongEvidence, weakEvidence },
-    source: { id: input.entry.pluginId, url: null },
-    plugin: { id: input.entry.pluginId, version: input.entry.version },
-    manager: null,
-    adapterId: CODEX_PLUGIN_ADAPTER_ID,
-    pluginBoundaryId: input.boundaryId,
-    agentId,
-    exposedTo: [agentId],
-    harnessExposures: [],
-    suspension: {
-      kind: "unavailable",
-      reason: "Plugin-owned Skills cannot be suspended independently",
-    },
-    scope: { kind: "user" },
-    location: input.skill.location,
-    contentHash,
-    modifiedAt: await modificationTime(input.skill.path),
-    ownership: {
-      kind: "plugin",
-      pluginId: input.entry.pluginId,
-      independentlySelectable: false,
-      confidence: "declared",
-    },
-    protection: await protectionFor(input.skill.location, input.commandRunner),
-    update: {
-      kind: "unsupported",
-      reason:
-        "Plugin-owned Skills update only through their complete Plugin boundary",
-    },
-    removal: {
-      managed: null,
-      fallback: {
-        kind: "unavailable",
-        reason: "Codex plugins do not support child skill removal",
-      },
-      primaryArtifactPresent: false,
-      supplementalArtifacts: [],
-      recordCleanups: [],
-    },
-    tags: ["codex", "plugin", input.entry.enabled ? "enabled" : "disabled"],
-    metadata: {
-      ...(metadata?.metadata ?? {}),
-      "codex-plugin": {
-        pluginId: input.entry.pluginId,
-        pluginName: input.entry.name,
-        marketplace: input.entry.marketplaceName,
-        version: input.entry.version,
-        enabled: input.entry.enabled,
-        skillId,
-        independentlySelectable: false,
-        manifest: {
-          name: input.manifest.name,
-          description: input.manifest.description,
-          version: input.manifest.version,
-        },
-      },
-    },
-  };
-}
-
 interface ConfigEvidence {
   readonly path: string;
   readonly location: ArtifactLocation;
@@ -1284,7 +1182,7 @@ async function configEvidence(
   const file = await readStableRegularFile(path, initialStats);
   if (file === null) {
     const location =
-      (await artifactLocation(path, commandRunner, true)) ??
+      (await artifactLocation(path, commandRunner, "file-or-directory")) ??
       absentFileLocation(path);
     return {
       path,
@@ -1423,7 +1321,7 @@ async function pluginResources(input: {
       cleanupId: null,
     });
   }
-  const componentPaths = new Set<string>();
+
   const defaultComponents: readonly ManifestComponent[] =
     input.manifest.format === "agent"
       ? [{ kind: "configuration", id: "mcp-servers", relativePath: "mcp.json" }]
@@ -1453,48 +1351,21 @@ async function pluginResources(input: {
               : `manifest-skills-${String(index + 1)}`,
           relativePath,
         }));
-  for (const component of [
-    ...skillComponents,
-    ...defaultComponents,
-    ...input.manifest.components,
-  ]) {
-    if (component.relativePath === null) {
-      if (input.manifest.document === null) continue;
-      resources.push({
-        kind: component.kind,
-        id: component.id,
-        location: input.manifest.document.location,
-        protection: input.manifest.document.protection,
-        cleanupId: null,
-      });
-      continue;
-    }
-    const componentPath = component.relativePath.startsWith("./")
-      ? safeManifestPath(input.activeRoot, component.relativePath)
-      : resolve(input.activeRoot, component.relativePath);
-    if (
-      componentPath === null ||
-      !pathIsWithin(input.activeRoot, componentPath)
-    ) {
-      continue;
-    }
-    const componentKey = pathKey(componentPath);
-    if (componentPaths.has(componentKey)) continue;
-    componentPaths.add(componentKey);
-    const location = await artifactLocation(
-      componentPath,
+  resources.push(
+    ...(await componentResources(
+      [...skillComponents, ...defaultComponents, ...input.manifest.components],
+      input.manifest.document,
       input.commandRunner,
-      true,
-    );
-    if (location === null) continue;
-    resources.push({
-      kind: component.kind,
-      id: component.id,
-      location,
-      protection: await protectionFor(location, input.commandRunner),
-      cleanupId: null,
-    });
-  }
+      (path) => {
+        const candidate = path.startsWith("./")
+          ? safeManifestPath(input.activeRoot, path)
+          : resolve(input.activeRoot, path);
+        return candidate !== null && pathIsWithin(input.activeRoot, candidate)
+          ? candidate
+          : null;
+      },
+    )),
+  );
   const versions = await directDirectories(input.cacheBase);
   for (const version of versions) {
     if (version.name === input.entry.version) continue;
@@ -1763,21 +1634,6 @@ function parseManifestComponents(
   return components;
 }
 
-function addPathComponents(
-  components: ManifestComponent[],
-  kind: PluginResource["kind"],
-  id: string,
-  paths: readonly string[],
-): void {
-  for (const [index, relativePath] of paths.entries()) {
-    components.push({
-      kind,
-      id: paths.length === 1 ? id : `${id}-${String(index + 1)}`,
-      relativePath,
-    });
-  }
-}
-
 function manifestPathList(
   value: unknown,
   allowArray = true,
@@ -1830,29 +1686,6 @@ async function locateSkills(
   );
 }
 
-async function directSkillDirectories(
-  root: string,
-): Promise<readonly string[]> {
-  const rootStats = await lstat(root).catch(() => null);
-  if (rootStats === null) return [];
-  if ((await lstat(join(root, "SKILL.md")).catch(() => null)) !== null) {
-    return [root];
-  }
-  if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) return [];
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
-  const candidates = await Promise.all(
-    entries
-      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-      .map(async (entry) => {
-        const path = join(root, entry.name);
-        return (await lstat(join(path, "SKILL.md")).catch(() => null)) === null
-          ? null
-          : path;
-      }),
-  );
-  return candidates.filter((path): path is string => path !== null);
-}
-
 async function recursiveSkillDirectories(
   root: string,
 ): Promise<readonly string[]> {
@@ -1900,6 +1733,8 @@ async function scanSourceTree(input: {
     }
     findings.push(
       await sourceFinding({
+        agentId,
+        adapterId: CODEX_PLUGIN_ADAPTER_ID,
         path: skill.path,
         location: skill.location,
         sourceId: input.sourceId,
@@ -1947,6 +1782,8 @@ async function scanUnownedCaches(input: {
         if (location === null) continue;
         findings.push(
           await sourceFinding({
+            agentId,
+            adapterId: CODEX_PLUGIN_ADAPTER_ID,
             path: versionPath,
             location,
             sourceId: pluginId,
@@ -1979,6 +1816,8 @@ async function scanUnownedCaches(input: {
           }
           findings.push(
             await sourceFinding({
+              agentId,
+              adapterId: CODEX_PLUGIN_ADAPTER_ID,
               path: skill.path,
               location: skill.location,
               sourceId: pluginId,
@@ -2003,66 +1842,6 @@ async function scanUnownedCaches(input: {
   ];
 }
 
-async function sourceFinding(input: {
-  readonly path: string;
-  readonly location: ArtifactLocation;
-  readonly sourceId: string;
-  readonly sourceRoot: string;
-  readonly classification: "source-artifact" | "cache-or-vendor-artifact";
-  readonly scope: Scope;
-  readonly state: string;
-  readonly commandRunner: InventoryCommandRunner;
-  readonly readMetadata?: boolean;
-  readonly fallbackName?: string;
-}): Promise<NonInstallationFinding> {
-  const fallbackName = input.fallbackName ?? basename(input.path);
-  const metadata =
-    isBroken(input.location) || input.readMetadata === false
-      ? null
-      : await readSkillMetadata(join(input.path, "SKILL.md"), fallbackName);
-  const name = metadata?.skill.name ?? fallbackName;
-  return {
-    id: stableId(
-      "finding",
-      CODEX_PLUGIN_ADAPTER_ID,
-      input.classification,
-      input.sourceId,
-      pathKey(input.path),
-    ) as FindingId,
-    classification: input.classification,
-    skill: metadata?.skill ?? { name, description: null },
-    identity: {
-      strongEvidence: [],
-      weakEvidence: [
-        {
-          strength: "weak",
-          kind: "name",
-          normalizedName: name.normalize("NFKC").toLowerCase(),
-        },
-      ],
-    },
-    source: { id: input.sourceId, url: null },
-    plugin: null,
-    manager: null,
-    adapterId: CODEX_PLUGIN_ADAPTER_ID,
-    agentId,
-    scope: input.scope,
-    location: input.location,
-    contentHash: null,
-    modifiedAt: await modificationTime(input.path),
-    ownership: { kind: "unknown", confidence: "unknown" },
-    protection: await protectionFor(input.location, input.commandRunner),
-    tags: ["codex", "plugin", input.classification],
-    metadata: {
-      "codex-plugin": {
-        state: input.state,
-        sourceRoot: input.sourceRoot,
-        removalAuthority: false,
-      },
-    },
-  };
-}
-
 async function manifestPathSafetyIssue(
   root: string,
   rootLocation: ArtifactLocation,
@@ -2083,7 +1862,11 @@ async function manifestPathSafetyIssue(
     if (path === null) {
       return "the Codex plugin manifest contains an escaping path";
     }
-    const location = await artifactLocation(path, commandRunner, true);
+    const location = await artifactLocation(
+      path,
+      commandRunner,
+      "file-or-directory",
+    );
     if (location === null) continue;
     if (
       location.canonicalPath === null ||
@@ -2155,31 +1938,8 @@ async function readStableJson(
   if (initialStats === null) return null;
   const file = await readStableRegularFile(path, initialStats);
   if (file === null) return null;
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(file.bytes);
-  } catch {
-    return null;
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const errors: ParseError[] = [];
-  const tree = parseTree(text, errors, {
-    allowTrailingComma: false,
-    disallowComments: true,
-  });
-  if (
-    tree === undefined ||
-    errors.length > 0 ||
-    hasDuplicateKeys(tree) ||
-    !isRecord(value)
-  ) {
-    return null;
-  }
+  const value = parseManifestJson(file.bytes);
+  if (!isRecord(value)) return null;
   const location: ArtifactLocation = {
     path,
     canonicalPath: file.canonicalPath,
@@ -2193,105 +1953,6 @@ async function readStableJson(
   };
 }
 
-async function artifactLocation(
-  path: string,
-  commandRunner: InventoryCommandRunner,
-  allowFile = false,
-): Promise<ArtifactLocation | null> {
-  const pathStats = await lstat(path).catch((error: unknown) => {
-    if (isMissing(error)) return null;
-    throw error;
-  });
-  if (pathStats === null) return null;
-  if (pathStats.isSymbolicLink()) {
-    const target = await readlink(path);
-    const followed = await stat(path).catch(() => null);
-    return {
-      path,
-      canonicalPath: followed === null ? null : await realpath(path),
-      artifactType: {
-        kind: await linkArtifactType(path, target, commandRunner),
-        target,
-        broken: followed === null,
-      },
-    };
-  }
-  if (pathStats.isDirectory()) {
-    return {
-      path,
-      canonicalPath: await realpath(path),
-      artifactType: { kind: "directory" },
-    };
-  }
-  if (allowFile && pathStats.isFile()) {
-    return {
-      path,
-      canonicalPath: await realpath(path),
-      artifactType: { kind: "file" },
-    };
-  }
-  return null;
-}
-
-async function linkArtifactType(
-  path: string,
-  target: string,
-  commandRunner: InventoryCommandRunner,
-): Promise<"symbolic-link" | "junction"> {
-  if (process.platform !== "win32") return "symbolic-link";
-  const result = await commandRunner.run({
-    executable: "fsutil",
-    arguments: ["reparsepoint", "query", path],
-  });
-  if (result.exitCode === 0) {
-    return parseWindowsReparseKind(result.stdout) ?? "symbolic-link";
-  }
-  return target.startsWith("\\\\?\\") || target.startsWith("\\??\\")
-    ? "junction"
-    : "symbolic-link";
-}
-
-async function protectionFor(
-  location: ArtifactLocation,
-  commandRunner: InventoryCommandRunner,
-  absent = false,
-): Promise<ProtectionStatus> {
-  const writablePath =
-    absent || isLink(location)
-      ? await nearestExistingAncestor(dirname(location.path))
-      : location.path;
-  const filesystem = await access(writablePath, constants.W_OK)
-    .then(() => ({ kind: "writable" as const }))
-    .catch(() => ({
-      kind: "read-only" as const,
-      reason: "filesystem denied write access",
-    }));
-  return {
-    git: await inspectGitProtection(
-      location.path,
-      location.artifactType.kind === "directory",
-      commandRunner,
-    ),
-    system: { kind: "none" },
-    filesystem,
-  };
-}
-
-async function nearestExistingAncestor(path: string): Promise<string> {
-  let candidate = path;
-  while (true) {
-    try {
-      await lstat(candidate);
-      return candidate;
-    } catch (error: unknown) {
-      if (!isMissing(error)) return candidate;
-    }
-    const parent = dirname(candidate);
-    if (parent === candidate) return candidate;
-    candidate = parent;
-  }
-}
-
 function safeManifestPath(root: string, value: string): string | null {
   if (
     !value.startsWith("./") ||
@@ -2303,32 +1964,6 @@ function safeManifestPath(root: string, value: string): string | null {
   }
   const candidate = resolve(root, value);
   return pathIsWithin(root, candidate) ? candidate : null;
-}
-
-function pathIsWithin(rootPath: string, candidatePath: string): boolean {
-  const relativePath = relative(rootPath, candidatePath);
-  return (
-    relativePath.length === 0 ||
-    (relativePath !== ".." &&
-      !relativePath.startsWith(`..${sep}`) &&
-      !isAbsolute(relativePath))
-  );
-}
-
-function resolvesOutsideRoot(
-  root: ArtifactLocation | null,
-  child: ArtifactLocation,
-): boolean {
-  return (
-    root?.canonicalPath !== null &&
-    root?.canonicalPath !== undefined &&
-    child.canonicalPath !== null &&
-    !pathIsWithin(root.canonicalPath, child.canonicalPath)
-  );
-}
-
-function portableRelativePath(root: string, path: string): string {
-  return relative(root, path).split(sep).join("/");
 }
 
 function emptyManifest(): PluginManifest {
@@ -2361,14 +1996,6 @@ function pluginDataPath(
     .digest("hex")
     .slice(0, 32);
   return join(dataRoot, "agent-plugins", namespace);
-}
-
-function absentDirectoryLocation(path: string): ArtifactLocation {
-  return {
-    path,
-    canonicalPath: null,
-    artifactType: { kind: "directory" },
-  };
 }
 
 function absentFileLocation(path: string): ArtifactLocation {
@@ -2451,49 +2078,6 @@ function isSafeAgentPluginName(value: string): boolean {
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isRecordList(value: unknown): boolean {
   return Array.isArray(value) && value.length > 0 && value.every(isRecord);
-}
-
-function isBroken(location: ArtifactLocation): boolean {
-  return (
-    (location.artifactType.kind === "symbolic-link" ||
-      location.artifactType.kind === "junction") &&
-    location.artifactType.broken
-  );
-}
-
-function isLink(location: ArtifactLocation): boolean {
-  return (
-    location.artifactType.kind === "symbolic-link" ||
-    location.artifactType.kind === "junction"
-  );
-}
-
-async function modificationTime(path: string): Promise<string | null> {
-  return lstat(path)
-    .then((stats) => stats.mtime.toISOString())
-    .catch(() => null);
-}
-
-function isMissing(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    ((error as { code?: unknown }).code === "ENOENT" ||
-      (error as { code?: unknown }).code === "ENOTDIR")
-  );
-}
-
-function compareInstallation(left: Installation, right: Installation): number {
-  return compareText(left.location.path, right.location.path);
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

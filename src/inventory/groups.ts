@@ -1,3 +1,4 @@
+import { compareText } from "../model/order.js";
 import type {
   Installation,
   InstallationGroup,
@@ -110,8 +111,4 @@ function scopeKey(scope: Scope): string {
   if (scope.kind === "user") return "user";
   if (scope.kind === "agent") return `agent:${scope.agentId}`;
   return `workspace:${scope.workspacePath}`;
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

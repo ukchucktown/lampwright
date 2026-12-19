@@ -1,3 +1,4 @@
+import { compareText } from "../model/order.js";
 import { randomUUID } from "node:crypto";
 import {
   basename,
@@ -2322,10 +2323,6 @@ function isCode(error: unknown, code: string): boolean {
     "code" in error &&
     (error as NodeJS.ErrnoException).code === code
   );
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 /**

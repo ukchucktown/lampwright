@@ -1,3 +1,4 @@
+import { compareText } from "../model/order.js";
 import { createHash, type Hash } from "node:crypto";
 import { basename, join } from "node:path";
 
@@ -441,8 +442,4 @@ function changed(path: string): QuarantineError {
 
 function validDate(value: Date): boolean {
   return Number.isFinite(value.getTime());
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

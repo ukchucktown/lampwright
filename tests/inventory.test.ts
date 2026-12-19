@@ -2922,6 +2922,23 @@ describe("Inventory scan", () => {
     ).toEqual([]);
   });
 
+  it("checks for new Git worktrees on each scan with the same scanner", async () => {
+    const environment = await createTestEnvironment();
+    const root = join(environment.home, "skills");
+    await createSkill(join(root, "example"), { name: "example" });
+    const scanner = createScanner(unusedDefaultEnvironment(environment));
+    const roots: DiscoveryRoot[] = [
+      { kind: "user", path: root, agentId: "fixture", adapterId: null },
+    ];
+    expect(
+      (await scanner.scan({ roots })).installations[0]?.protection.git.kind,
+    ).toBe("outside-worktree");
+    await mkdir(join(root, ".git"));
+    expect(
+      (await scanner.scan({ roots })).installations[0]?.protection.git,
+    ).toEqual({ kind: "protected", worktreeRoot: root });
+  });
+
   it("uses a regular .git file without probing for its worktree root", async () => {
     const environment = await createTestEnvironment();
     const root = join(environment.workspace, ".agents", "skills");

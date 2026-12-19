@@ -1,14 +1,14 @@
-import { createHash } from "node:crypto";
-import { constants } from "node:fs";
 import {
-  access,
-  lstat,
-  readdir,
-  readFile,
-  readlink,
-  realpath,
-  stat,
-} from "node:fs/promises";
+  artifactLocation,
+  isBroken,
+  isMissing,
+  parseManifestJson,
+  protectionFor as inspectProtection,
+} from "./plugin-discovery.js";
+import { compareText } from "../model/order.js";
+import { createHash } from "node:crypto";
+
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -18,8 +18,6 @@ import {
   resolve,
   sep,
 } from "node:path";
-
-import { parseTree, type ParseError } from "jsonc-parser";
 
 import {
   VERCEL_SKILLS_ADAPTER_HASH,
@@ -31,7 +29,7 @@ import {
   vercelSkillsRemovalArguments,
   vercelSkillsUpdateArguments,
 } from "../adapter/built-ins.js";
-import { parseWindowsReparseKind } from "../filesystem/windows-reparse.js";
+
 import { resolvedArgumentSafetyIssue } from "../model/command-safety.js";
 import { stringifyModel } from "../model/json.js";
 import type {
@@ -49,17 +47,16 @@ import type {
   SupplementalRemovalArtifact,
   UpdateEvidence,
   UpdateLocalChangeEvidence,
-  WeakIdentityEvidence,
 } from "../model/types.js";
 import { hashSkillDirectory } from "./content-hash.js";
 import {
+  isRecord,
   digest,
-  hasDuplicateKeys,
   pathKey,
   readStableRegularFile,
 } from "./evidence.js";
-import { inspectGitProtection } from "./git-protection.js";
-import { stableId } from "./identity.js";
+
+import { skillHints, stableId } from "./identity.js";
 import { readSkillMetadata } from "./metadata.js";
 import {
   canonicalGlobalAgentIds,
@@ -267,29 +264,16 @@ async function materializeLockEntry(input: {
       canonicalPath: primaryLocation.canonicalPath,
     });
   }
-  const weakEvidence: WeakIdentityEvidence[] = [
-    {
-      strength: "weak",
-      kind: "name",
-      normalizedName: (metadata?.skill.name ?? fallbackSkillName)
-        .normalize("NFKC")
-        .toLowerCase(),
-    },
-  ];
   const contentHash =
     identityUnsafeReason !== null ||
     primary === undefined ||
     isBroken(primary.location)
       ? null
-      : await hashSkillDirectory(primary.location.path);
-  if (contentHash !== null) {
-    weakEvidence.push({
-      strength: "weak",
-      kind: "content-hash",
-      algorithm: "sha256",
-      digest: contentHash,
-    });
-  }
+      : await hashSkillDirectory(primary.location.path, [], metadata?.bytes);
+  const weakEvidence = skillHints(
+    metadata?.skill.name ?? fallbackSkillName,
+    contentHash,
+  );
   const recordPointer = `/skills/${escapePointer(input.lockKey)}`;
   const ownerRecordDigest = digest(
     Buffer.from(stringifyModel(input.entry, 0), "utf8"),
@@ -1125,71 +1109,26 @@ async function locateArtifacts(
     }
   }
 
-  const artifacts: LocatedArtifact[] = [];
-  for (const candidate of [...paths.values()].sort((left, right) =>
+  const candidates = [...paths.values()].sort((left, right) =>
     compareText(left.path, right.path),
-  )) {
-    const location = await artifactLocation(candidate.path, commandRunner);
-    if (location === null) continue;
-    artifacts.push({
-      agentId: candidate.agentId,
-      location,
-      protection: await protectionFor(location, commandRunner),
-    });
-  }
-  return artifacts;
-}
-
-async function artifactLocation(
-  path: string,
-  commandRunner: InventoryCommandRunner,
-): Promise<ArtifactLocation | null> {
-  let pathStats;
-  try {
-    pathStats = await lstat(path);
-  } catch (error: unknown) {
-    if (isMissing(error)) return null;
-    throw error;
-  }
-  if (pathStats.isSymbolicLink()) {
-    const target = await readlink(path);
-    const followed = await stat(path).catch(() => null);
-    const linkKind = await linkArtifactType(path, target, commandRunner);
-    return {
-      path,
-      canonicalPath:
-        followed?.isDirectory() === true ? await realpath(path) : null,
-      artifactType: {
-        kind: linkKind,
-        target,
-        broken: followed === null,
-      },
-    };
-  }
-  if (!pathStats.isDirectory()) return null;
-  return {
-    path,
-    canonicalPath: await realpath(path),
-    artifactType: { kind: "directory" },
-  };
-}
-
-async function linkArtifactType(
-  path: string,
-  target: string,
-  commandRunner: InventoryCommandRunner,
-): Promise<"symbolic-link" | "junction"> {
-  if (process.platform !== "win32") return "symbolic-link";
-  const result = await commandRunner.run({
-    executable: "fsutil",
-    arguments: ["reparsepoint", "query", path],
-  });
-  if (result.exitCode === 0) {
-    return parseWindowsReparseKind(result.stdout) ?? "symbolic-link";
-  }
-  return target.startsWith("\\\\?\\") || target.startsWith("\\??\\")
-    ? "junction"
-    : "symbolic-link";
+  );
+  const located = await Promise.all(
+    candidates.map(async (candidate) => {
+      const location = await artifactLocation(
+        candidate.path,
+        commandRunner,
+        "directory-link",
+      );
+      return location === null
+        ? null
+        : {
+            agentId: candidate.agentId,
+            location,
+            protection: await protectionFor(location, commandRunner),
+          };
+    }),
+  );
+  return located.filter((item) => item !== null);
 }
 
 async function protectionFor(
@@ -1197,40 +1136,7 @@ async function protectionFor(
   commandRunner: InventoryCommandRunner,
   absent = false,
 ): Promise<ProtectionStatus> {
-  const writablePath =
-    absent || isBroken(location)
-      ? await nearestExistingAncestor(dirname(location.path))
-      : location.path;
-  const filesystem = await access(writablePath, constants.W_OK)
-    .then(() => ({ kind: "writable" as const }))
-    .catch(() => ({
-      kind: "read-only" as const,
-      reason: "filesystem denied write access",
-    }));
-  return {
-    git: await inspectGitProtection(
-      location.path,
-      location.artifactType.kind === "directory",
-      commandRunner,
-    ),
-    system: { kind: "none" },
-    filesystem,
-  };
-}
-
-async function nearestExistingAncestor(path: string): Promise<string> {
-  let candidate = path;
-  while (true) {
-    try {
-      await lstat(candidate);
-      return candidate;
-    } catch (error: unknown) {
-      if (!isMissing(error)) return candidate;
-    }
-    const parent = dirname(candidate);
-    if (parent === candidate) return candidate;
-    candidate = parent;
-  }
+  return inspectProtection(location, commandRunner, absent, true);
 }
 
 async function skillMetadata(location: ArtifactLocation, fallbackName: string) {
@@ -1263,26 +1169,7 @@ async function readLockDocument(
   if (initialStats === null) return { kind: "absent" };
   const file = await readStableRegularFile(path, initialStats);
   if (file === null) return { kind: "invalid", canonicalSkillsRoot };
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(file.bytes);
-  } catch {
-    return { kind: "invalid", canonicalSkillsRoot };
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return { kind: "invalid", canonicalSkillsRoot };
-  }
-  const errors: ParseError[] = [];
-  const tree = parseTree(text, errors, {
-    allowTrailingComma: false,
-    disallowComments: true,
-  });
-  if (tree === undefined || errors.length > 0 || hasDuplicateKeys(tree)) {
-    return { kind: "invalid", canonicalSkillsRoot };
-  }
+  const value = parseManifestJson(file.bytes);
   if (
     !isRecord(value) ||
     typeof value.version !== "number" ||
@@ -1747,27 +1634,6 @@ function urlField(value: unknown): string | null {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isBroken(location: ArtifactLocation): boolean {
-  return (
-    (location.artifactType.kind === "symbolic-link" ||
-      location.artifactType.kind === "junction") &&
-    location.artifactType.broken
-  );
-}
-
-function isMissing(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error.code === "ENOENT" || error.code === "ENOTDIR")
-  );
-}
-
 function normalizeWindowsNamespacePath(path: string): string {
   if (process.platform !== "win32") return path;
   if (path.toLowerCase().startsWith("\\\\?\\unc\\")) {
@@ -1781,8 +1647,4 @@ function normalizeWindowsNamespacePath(path: string): string {
 
 function compareInstallation(left: Installation, right: Installation): number {
   return compareText(left.id, right.id);
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

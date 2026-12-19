@@ -1,3 +1,4 @@
+import { compareText } from "../model/order.js";
 import { constants } from "node:fs";
 import { access, lstat, realpath } from "node:fs/promises";
 import { parse as parseJsonc, parseTree } from "jsonc-parser";
@@ -37,6 +38,7 @@ import type {
 } from "../model/types.js";
 import { hashSkillDirectory } from "./content-hash.js";
 import {
+  isRecord,
   digest,
   hasDuplicateKeys,
   pathKey,
@@ -1540,9 +1542,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+
 function inside(root: string, path: string): boolean {
   if (!root) return false;
   const result = relative(resolve(root), resolve(path));
@@ -1606,7 +1606,4 @@ function escapePointer(value: string): string {
 }
 function unescapePointer(value: string): string {
   return value.replaceAll("~1", "/").replaceAll("~0", "~");
-}
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

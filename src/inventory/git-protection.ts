@@ -4,6 +4,9 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import type { GitProtection } from "../model/types.js";
 import type { InventoryCommandRunner } from "./types.js";
 
+// Only scanner-created runners share ancestor lookups. Execution always probes afresh.
+export const markers = Symbol("Git worktree markers");
+type ScanRunner = InventoryCommandRunner & { [markers]?: MarkerCache };
 export async function inspectGitProtection(
   artifactPath: string,
   artifactIsDirectory: boolean,
@@ -12,7 +15,7 @@ export async function inspectGitProtection(
 ): Promise<GitProtection> {
   const worktree = await resolveWorktree(
     artifactIsDirectory ? artifactPath : dirname(artifactPath),
-    await pathState(artifactPath),
+    artifactPath,
     commandRunner,
   );
   if (worktree.kind === "outside-worktree") return { kind: "outside-worktree" };
@@ -52,14 +55,17 @@ type WorktreeResolution =
 
 async function resolveWorktree(
   startPath: string,
-  requestedPathState: PathState,
-  commandRunner: InventoryCommandRunner,
+  artifactPath: string,
+  commandRunner: ScanRunner,
 ): Promise<WorktreeResolution> {
-  const marker = await findWorktreeMarker(startPath);
+  const marker = await findWorktreeMarker(
+    resolve(startPath),
+    commandRunner[markers],
+  );
   if (marker.kind === "outside-worktree") return marker;
   if (marker.kind === "worktree")
     return { kind: "classify", path: marker.path };
-  if (requestedPathState !== "exists")
+  if ((await pathState(artifactPath)) !== "exists")
     return { kind: "protected", path: marker.path };
 
   const result = await commandRunner.run({
@@ -82,34 +88,43 @@ type WorktreeMarkerResult =
   | { readonly kind: "worktree"; readonly path: string }
   | { readonly kind: "uncertain"; readonly path: string };
 
-async function findWorktreeMarker(
-  startPath: string,
+type MarkerCache = Map<string, Promise<WorktreeMarkerResult>>;
+function findWorktreeMarker(
+  path: string,
+  cache?: MarkerCache,
 ): Promise<WorktreeMarkerResult> {
-  let currentPath = resolve(startPath);
-  while (true) {
-    try {
-      const current = await lstat(currentPath);
-      if (!current.isDirectory() || current.isSymbolicLink())
-        return { kind: "uncertain", path: currentPath };
-    } catch (error: unknown) {
-      if (!isMissingPathError(error))
-        return { kind: "uncertain", path: currentPath };
-    }
-
-    try {
-      const marker = await lstat(join(currentPath, ".git"));
-      return marker.isDirectory() || marker.isFile()
-        ? { kind: "worktree", path: currentPath }
-        : { kind: "uncertain", path: currentPath };
-    } catch (error: unknown) {
-      if (!isMissingPathError(error))
-        return { kind: "uncertain", path: currentPath };
-    }
-
-    const parentPath = dirname(currentPath);
-    if (parentPath === currentPath) return { kind: "outside-worktree" };
-    currentPath = parentPath;
+  const known = cache?.get(path);
+  if (known) return known;
+  const result = inspectMarker(path, cache);
+  cache?.set(path, result);
+  return result;
+}
+async function inspectMarker(
+  currentPath: string,
+  cache?: MarkerCache,
+): Promise<WorktreeMarkerResult> {
+  try {
+    const current = await lstat(currentPath);
+    if (!current.isDirectory() || current.isSymbolicLink())
+      return { kind: "uncertain", path: currentPath };
+  } catch (error: unknown) {
+    if (!isMissingPathError(error))
+      return { kind: "uncertain", path: currentPath };
   }
+
+  try {
+    const marker = await lstat(join(currentPath, ".git"));
+    return marker.isDirectory() || marker.isFile()
+      ? { kind: "worktree", path: currentPath }
+      : { kind: "uncertain", path: currentPath };
+  } catch (error: unknown) {
+    if (!isMissingPathError(error))
+      return { kind: "uncertain", path: currentPath };
+  }
+
+  const parentPath = dirname(currentPath);
+  if (parentPath === currentPath) return { kind: "outside-worktree" };
+  return findWorktreeMarker(parentPath, cache);
 }
 
 function isMissingPathError(error: unknown): boolean {

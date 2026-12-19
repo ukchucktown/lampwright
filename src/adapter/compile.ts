@@ -1,3 +1,4 @@
+import { compareText } from "../model/order.js";
 import { deepFreeze } from "../model/json.js";
 import { posix, win32 } from "node:path";
 
@@ -1431,8 +1432,4 @@ function comparePlatform(
   right: AdapterPlatform,
 ): number {
   return platformOrder[left] - platformOrder[right];
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

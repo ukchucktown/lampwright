@@ -1,3 +1,5 @@
+import { pathIsWithin, jsonDocuments } from "./plugin-discovery.js";
+import { compareText } from "../model/order.js";
 import { constants, type Dirent } from "node:fs";
 import {
   access,
@@ -38,7 +40,6 @@ import type {
   Scope,
   SkillIdentity,
   StrongIdentityEvidence,
-  WeakIdentityEvidence,
 } from "../model/types.js";
 import { parseInventory } from "../model/validation.js";
 import { hashSkillDirectory } from "./content-hash.js";
@@ -49,12 +50,13 @@ import {
   materializePluginAvailability,
 } from "./availability.js";
 import { readStableRegularFile } from "./evidence.js";
-import { inspectGitProtection } from "./git-protection.js";
+import { inspectGitProtection, markers } from "./git-protection.js";
 import {
   assignGroupsToLogicalSkills,
   buildInstallationGroups,
 } from "./groups.js";
 import {
+  skillHints,
   createWeakIdentityHints,
   groupInstallations,
   stableId,
@@ -89,6 +91,7 @@ interface Candidate {
   readonly artifactType: ArtifactType;
   readonly broken: boolean;
   readonly skillFilePath: string | null;
+  readonly modifiedAt?: string | null;
 }
 
 export function createInventoryScanner(
@@ -260,11 +263,16 @@ async function scanWithOptions(
     options,
   );
 
+  const commandRunner = {
+    run: options.commandRunner.run.bind(options.commandRunner),
+    [markers]: new Map(),
+    [jsonDocuments]: new Map(),
+  };
   const candidatesByPath = new Map<string, Candidate>();
   for (const root of roots) {
     const candidates = await discoverRoot(
       root,
-      options.commandRunner,
+      commandRunner,
       readers.immediateOnly(root),
     );
     for (const candidate of candidates) {
@@ -297,11 +305,12 @@ async function scanWithOptions(
     }
   }
 
+  const hashes = new Map<string, Promise<string>>();
   const records = await Promise.all(
     [...candidatesByPath.values()]
       .sort((left, right) => compareText(left.path, right.path))
       .map((candidate) =>
-        materializeCandidate(candidate, options.commandRunner),
+        materializeCandidate(candidate, commandRunner, hashes),
       ),
   );
   const genericInstallations = records
@@ -330,47 +339,36 @@ async function scanWithOptions(
         : finding;
     })
     .sort(compareRecordPath);
-  const vercel = await scanVercelSkills(
-    options.environment,
-    options.commandRunner,
-  );
-  const antigravity = await scanAntigravityPlugins(
-    options.environment,
-    options.commandRunner,
-    isExecutablePresent,
-    async (root, skillFilePath, cloneProtection) => {
-      const path = dirname(skillFilePath);
-      const child = await materializeCandidate(
-        {
-          root,
-          path,
-          canonicalPath: await realpath(path),
-          artifactType: { kind: "directory" },
-          broken: false,
-          skillFilePath,
-        },
-        options.commandRunner,
-        cloneProtection,
-      );
-      if (!isInstallation(child))
-        throw new Error("Expected an Antigravity Plugin Skill");
-      return child;
-    },
-  );
-  const claudeCode = await scanClaudeCodePlugins(
-    options.environment,
-    options.commandRunner,
-  );
-  const codex = await scanCodexPlugins(
-    options.environment,
-    options.commandRunner,
-    isExecutablePresent,
-  );
-  const gemini = await scanGeminiCli(
-    options.environment,
-    options.commandRunner,
-    readers.gemini,
-  );
+  const [vercel, antigravity, claudeCode, codex, gemini] = await Promise.all([
+    scanVercelSkills(options.environment, commandRunner),
+    scanAntigravityPlugins(
+      options.environment,
+      commandRunner,
+      isExecutablePresent,
+      async (root, skillFilePath, cloneProtection) => {
+        const path = dirname(skillFilePath);
+        const child = await materializeCandidate(
+          {
+            root,
+            path,
+            canonicalPath: await realpath(path),
+            artifactType: { kind: "directory" },
+            broken: false,
+            skillFilePath,
+          },
+          commandRunner,
+          hashes,
+          cloneProtection,
+        );
+        if (!isInstallation(child))
+          throw new Error("Expected an Antigravity Plugin Skill");
+        return child;
+      },
+    ),
+    scanClaudeCodePlugins(options.environment, commandRunner),
+    scanCodexPlugins(options.environment, commandRunner, isExecutablePresent),
+    scanGeminiCli(options.environment, commandRunner, readers.gemini),
+  ]);
   const geminiInstallations = gemini.installations.filter(
     (installation) =>
       !vercel.invalidCanonicalRoots.some((root) =>
@@ -421,14 +419,13 @@ async function scanWithOptions(
       ...antigravity.installations,
     ].sort(compareRecordPath),
     options.adapterCatalog,
-    options.commandRunner,
+    commandRunner,
     adapterRoots.probes,
     adapterRoots.rootIds,
     roots,
   );
-  const readAvailabilityDocument = createAvailabilityDocumentReader(
-    options.commandRunner,
-  );
+  const readAvailabilityDocument =
+    createAvailabilityDocumentReader(commandRunner);
   const installations = await Promise.all(
     adapterEvidence.installations.map(async (rawInstallation) => {
       const installation = {
@@ -438,7 +435,7 @@ async function scanWithOptions(
       const harnessExposures = await materializeHarnessExposures(
         installation,
         options.environment,
-        options.commandRunner,
+        commandRunner,
         readAvailabilityDocument,
       );
       const geminiExposure = harnessExposures.find(
@@ -481,7 +478,7 @@ async function scanWithOptions(
       (installation) => !adapterPluginInstallationIds.has(installation.id),
     ),
     roots,
-    options.commandRunner,
+    commandRunner,
   );
   const rawPlugins = [
     ...genericPlugins,
@@ -502,7 +499,7 @@ async function scanWithOptions(
       })),
     ),
     options.environment,
-    options.commandRunner,
+    commandRunner,
     antigravity.evidence,
   );
   const snapshot = {
@@ -610,16 +607,6 @@ function rootWithholdsRemoval(root: DiscoveryRoot): boolean {
     root.kind === "cache-or-vendor" ||
     root.kind === "system" ||
     root.kind === "unknown"
-  );
-}
-
-function pathIsWithin(rootPath: string, candidatePath: string): boolean {
-  const relativePath = relative(rootPath, candidatePath);
-  return (
-    relativePath.length === 0 ||
-    (relativePath !== ".." &&
-      !relativePath.startsWith(`..${sep}`) &&
-      !isAbsolute(relativePath))
   );
 }
 
@@ -1225,11 +1212,11 @@ async function walkDirectory(
   commandRunner: InventoryCommandRunner,
   immediateOnly: boolean,
 ): Promise<readonly Candidate[]> {
-  const skillFilePath =
+  const skillFile =
     immediateOnly && directoryPath === root.path
       ? null
       : await findSkillFile(directoryPath);
-  if (skillFilePath !== null) {
+  if (skillFile !== null) {
     return [
       {
         root,
@@ -1237,38 +1224,35 @@ async function walkDirectory(
         canonicalPath: await canonicalPath(directoryPath),
         artifactType: { kind: "directory" },
         broken: false,
-        skillFilePath,
+        ...skillFile,
       },
     ];
   }
 
   if (immediateOnly && directoryPath !== root.path) return [];
   const entries = await readdirWithContext(directoryPath);
-  const candidates: Candidate[] = [];
-  for (const entry of entries.sort((left, right) =>
-    compareText(left.name, right.name),
-  )) {
-    if (entry.name === ".git") {
-      continue;
-    }
-    const entryPath = join(directoryPath, entry.name);
-    const stats = await lstatWithContext(entryPath);
-    if (stats.isSymbolicLink()) {
-      const candidate = await inspectLinkedCandidate(
-        entryPath,
-        root,
-        commandRunner,
-      );
-      if (candidate !== null) {
-        candidates.push(candidate);
+
+  const children = entries
+    .filter((entry) => entry.name !== ".git")
+    .sort((a, b) => compareText(a.name, b.name));
+  const groups = await Promise.all(
+    children.map(async (entry): Promise<readonly Candidate[]> => {
+      const path = join(directoryPath, entry.name);
+      const stats = await lstatWithContext(path);
+      if (stats.isSymbolicLink()) {
+        const candidate = await inspectLinkedCandidate(
+          path,
+          root,
+          commandRunner,
+        );
+        return candidate ? [candidate] : [];
       }
-    } else if (stats.isDirectory()) {
-      candidates.push(
-        ...(await walkDirectory(entryPath, root, commandRunner, immediateOnly)),
-      );
-    }
-  }
-  return candidates;
+      return stats.isDirectory()
+        ? walkDirectory(path, root, commandRunner, immediateOnly)
+        : [];
+    }),
+  );
+  return groups.flat();
 }
 
 async function inspectLinkedCandidate(
@@ -1298,8 +1282,8 @@ async function inspectLinkedCandidate(
     return null;
   }
 
-  const skillFilePath = await findSkillFile(linkPath);
-  if (skillFilePath === null) {
+  const skillFile = await findSkillFile(linkPath);
+  if (skillFile === null) {
     return null;
   }
   return {
@@ -1308,7 +1292,7 @@ async function inspectLinkedCandidate(
     canonicalPath: await canonicalPath(linkPath),
     artifactType: { ...artifactType, broken: false },
     broken: false,
-    skillFilePath,
+    ...skillFile,
   };
 }
 
@@ -1343,16 +1327,25 @@ async function linkedArtifactType(
 async function materializeCandidate(
   candidate: Candidate,
   commandRunner: InventoryCommandRunner,
+  hashes: Map<string, Promise<string>>,
   cloneProtection?: ProtectionStatus["git"],
 ): Promise<Installation | NonInstallationFinding> {
   const metadata = await metadataForCandidate(candidate);
-  const contentHash = candidate.broken
-    ? null
-    : await withFilesystemContext(
-        candidate.path,
-        hashSkillDirectory(candidate.path),
-      );
-  const modifiedAt = await modificationTime(candidate);
+  let contentHash: string | null = null;
+  if (!candidate.broken) {
+    // Links have independent permissions and names, but the same target has one tree.
+    const key = candidate.canonicalPath ?? candidate.path;
+    const hash =
+      hashes.get(key) ?? hashSkillDirectory(candidate.path, [], metadata.bytes);
+    hashes.set(key, hash);
+    contentHash = await withFilesystemContext(candidate.path, hash);
+  }
+  const modifiedAt =
+    candidate.modifiedAt === undefined
+      ? fileTime(
+          await lstatWithContext(candidate.skillFilePath ?? candidate.path),
+        )
+      : candidate.modifiedAt;
   const identity = createIdentity(candidate, metadata.skill.name, contentHash);
   const location: ArtifactLocation = {
     path: candidate.path,
@@ -1673,21 +1666,7 @@ function createIdentity(
     });
   }
 
-  const weakEvidence: WeakIdentityEvidence[] = [
-    {
-      strength: "weak",
-      kind: "name",
-      normalizedName: name.normalize("NFKC").toLowerCase(),
-    },
-  ];
-  if (contentHash !== null) {
-    weakEvidence.push({
-      strength: "weak",
-      kind: "content-hash",
-      algorithm: "sha256",
-      digest: contentHash,
-    });
-  }
+  const weakEvidence = skillHints(name, contentHash);
   return { strongEvidence, weakEvidence };
 }
 
@@ -1696,6 +1675,7 @@ async function metadataForCandidate(
 ): Promise<ParsedSkillMetadata> {
   if (candidate.skillFilePath === null) {
     return {
+      bytes: null,
       skill: { name: fallbackSkillName(candidate.path), description: null },
       tags: [],
       status: "broken",
@@ -1716,10 +1696,10 @@ function fallbackSkillName(path: string): string {
   return name.length === 0 ? "unnamed-skill" : name;
 }
 
-async function modificationTime(candidate: Candidate): Promise<string | null> {
-  const path = candidate.skillFilePath ?? candidate.path;
-  const stats = await withFilesystemContext(path, lstat(path));
-  return Number.isFinite(stats.mtimeMs) ? stats.mtime.toISOString() : null;
+function fileTime(stats: { mtime: Date }): string | null {
+  return Number.isFinite(stats.mtime.getTime())
+    ? stats.mtime.toISOString()
+    : null;
 }
 
 async function inspectFilesystemProtection(
@@ -1833,10 +1813,12 @@ function isOtherFinding(
   return !isInstallation(record);
 }
 
-async function findSkillFile(directoryPath: string): Promise<string | null> {
+async function findSkillFile(directoryPath: string) {
   const skillFilePath = join(directoryPath, skillDefinitionName);
   const stats = await lstatIfAvailable(skillFilePath);
-  return stats?.isFile() === true ? skillFilePath : null;
+  return stats?.isFile() === true
+    ? { skillFilePath, modifiedAt: fileTime(stats) }
+    : null;
 }
 
 async function canonicalPath(path: string): Promise<string | null> {
@@ -1974,8 +1956,4 @@ function compareRecordPath(
   right: Installation | NonInstallationFinding,
 ): number {
   return compareText(left.location.path, right.location.path);
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
