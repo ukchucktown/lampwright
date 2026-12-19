@@ -1,3 +1,4 @@
+import { compareText as compare } from "../model/order.js";
 import { randomUUID } from "node:crypto";
 import {
   basename,
@@ -1761,9 +1762,6 @@ function validateTransactionSet(
 }
 function entryPathFor(layout: Layout, id: string): string {
   return join(layout.entries, id);
-}
-function compare(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function entryPrimaryPath(entry: DisabledEntry): string {
