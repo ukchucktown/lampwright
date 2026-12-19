@@ -48,7 +48,7 @@ Lampwright scans. See
 | Add an agent | Links an existing Vercel-managed Skill to the directory of a selected agent, including Antigravity CLI. |
 | Owner-managed Update | Asks the current Owner to update an existing target, then rescans and verifies the local result. |
 | Safe removal | Uses the Owner's removal operation first. A separately confirmed filesystem fallback moves content to recoverable Quarantine. |
-| Built-in protection | Protects System Skills, Git worktrees, read-only paths, and incomplete ownership boundaries. Only verified Owner Updates can replace eligible Plugin checkouts. |
+| Built-in protection | Protects System Skills, Git worktrees, read-only paths, and incomplete ownership boundaries. Verified Owner Updates can replace eligible Plugin checkouts. Codex can also remove a verified Plugin clone from a local marketplace. |
 | Terminal and automation interfaces | Provides an interactive terminal UI, dry runs, stable JSON, and a non-interactive CLI. |
 | Themes | Uses the colors of your terminal by default. You can add custom themes as TOML files, and a theme picker previews each theme on the real screen. |
 | Cross-platform support | Runs on macOS, Linux, and Windows with Node.js 20 or newer. |
@@ -112,7 +112,7 @@ The primary interface is an interactive terminal Inventory. The supported,
 version-pinned invocation for the current release is:
 
 ```console
-npx lampwright@0.7.2
+npx lampwright@0.8.0
 ```
 
 This command downloads the package to npm's cache. Lampwright does not install
@@ -167,8 +167,14 @@ Lampwright protects System Skills and non-ignored Git files even with
 `--force`. A native Update can replace a verified
 [Codex marketplace checkout](./docs/adr/0018-allow-codex-to-refresh-its-marketplace-checkout.md)
 or [Antigravity user Plugin clone](./docs/adr/0019-allow-antigravity-to-refresh-verified-plugin-clones.md).
-Local changes block replacement. The exceptions do not apply to removal or
-availability changes.
+Local changes block replacement.
+
+For a [shared local marketplace](./docs/update.md#share-a-local-marketplace-across-agents),
+Codex can also update or remove one [verified Plugin clone](./docs/adr/0020-direct-codex-plugins.md).
+Both actions require your approval for a network check against the public
+repository. Local changes or unpublished Git data block both actions.
+A disabled Plugin blocks Update because Codex would enable it. None of
+these exceptions apply to availability changes.
 
 Matching names and hashes do not merge Skill identities. Ordinary
 remove-all excludes Plugins. Lampwright cannot disable Plugin-owned Skills
@@ -222,7 +228,7 @@ the format of a theme file, and the order in which Lampwright selects a theme.
 - [Lampwright and similar tools](./docs/comparison.md)
 - [Terminal UI](./docs/tui.md)
 - [Non-interactive CLI](./docs/cli.md)
-- [0.7.2 release notes](./docs/releases/0.7.2.md)
+- [0.8.0 release notes](./docs/releases/0.8.0.md)
 - [Release readiness](./docs/release.md)
 - [Product ideas](./docs/ideas.md) — unapproved directions under consideration
 - [Architectural decisions](./docs/adr/)
