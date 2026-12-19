@@ -1,4 +1,9 @@
-import { createHash } from "node:crypto";
+import {
+  deduplicateAndSort as deduplicate,
+  stronglyConnectedComponents,
+} from "./shared.js";
+import { stableId, targetKey } from "../model/targets.js";
+import { compareText as compare } from "../model/order.js";
 
 import { stringifyModel } from "../model/json.js";
 import {
@@ -247,57 +252,35 @@ function resolveTarget(
       plugin: null,
     };
   }
-  if (target.kind === "logical-skill") {
-    const logical = inventory.logicalSkills.find(
-      (candidate) => candidate.id === target.logicalSkillId,
-    );
-    if (logical === undefined)
-      throw new PlanningError(
-        "target-not-found",
-        `Logical Skill not found: ${target.logicalSkillId}`,
-      );
-    return {
-      target,
-      installations: inventory.installations.filter((installation) =>
-        logical.installationIds.includes(installation.id),
-      ),
-      installationIds: [...logical.installationIds],
-      plugin: null,
-    };
-  }
-  if (target.kind === "plugin") {
-    const plugin = inventory.plugins.find(
-      (candidate) => candidate.id === target.pluginBoundaryId,
-    );
-    if (plugin === undefined)
-      throw new PlanningError(
-        "target-not-found",
-        `Plugin boundary not found: ${target.pluginBoundaryId}`,
-      );
-    return {
-      target,
-      installations: inventory.installations.filter((installation) =>
-        plugin.installationIds.includes(installation.id),
-      ),
-      installationIds: [...plugin.installationIds],
-      plugin,
-    };
-  }
-  const group = inventory.groups.find(
-    (candidate) => candidate.id === target.groupId,
-  );
-  if (group === undefined)
+  const plugin =
+    target.kind === "plugin"
+      ? inventory.plugins.find((item) => item.id === target.pluginBoundaryId)
+      : null;
+  const group =
+    target.kind === "logical-skill"
+      ? inventory.logicalSkills.find(
+          (item) => item.id === target.logicalSkillId,
+        )
+      : target.kind === "source-group"
+        ? inventory.groups.find((item) => item.id === target.groupId)
+        : plugin;
+  if (!group)
     throw new PlanningError(
       "target-not-found",
-      `Installation Group not found: ${target.groupId}`,
+      target.kind === "logical-skill"
+        ? "Logical Skill not found: " + target.logicalSkillId
+        : target.kind === "plugin"
+          ? "Plugin boundary not found: " + target.pluginBoundaryId
+          : "Installation Group not found: " + target.groupId,
     );
+  const installationIds = [...group.installationIds];
   return {
     target,
-    installations: inventory.installations.filter((installation) =>
-      group.installationIds.includes(installation.id),
+    installations: inventory.installations.filter((item) =>
+      installationIds.includes(item.id),
     ),
-    installationIds: [...group.installationIds],
-    plugin: null,
+    installationIds,
+    plugin: plugin ?? null,
   };
 }
 
@@ -1287,50 +1270,6 @@ function cyclicInstallationIds(
   return cyclic;
 }
 
-function stronglyConnectedComponents<Value extends string>(
-  values: readonly Value[],
-  edges: ReadonlyMap<Value, ReadonlySet<Value>>,
-): Value[][] {
-  let nextIndex = 0;
-  const indexes = new Map<Value, number>();
-  const lowLinks = new Map<Value, number>();
-  const stack: Value[] = [];
-  const onStack = new Set<Value>();
-  const result: Value[][] = [];
-  const visit = (value: Value): void => {
-    indexes.set(value, nextIndex);
-    lowLinks.set(value, nextIndex);
-    nextIndex += 1;
-    stack.push(value);
-    onStack.add(value);
-    for (const edge of [...(edges.get(value) ?? [])].sort(compare)) {
-      if (!indexes.has(edge)) {
-        visit(edge);
-        lowLinks.set(
-          value,
-          Math.min(lowLinks.get(value)!, lowLinks.get(edge)!),
-        );
-      } else if (onStack.has(edge)) {
-        lowLinks.set(value, Math.min(lowLinks.get(value)!, indexes.get(edge)!));
-      }
-    }
-    if (lowLinks.get(value) !== indexes.get(value)) return;
-    const component: Value[] = [];
-    let member: Value | undefined;
-    do {
-      member = stack.pop();
-      if (member !== undefined) {
-        onStack.delete(member);
-        component.push(member);
-      }
-    } while (member !== value);
-    result.push(component.sort(compare));
-  };
-  for (const value of [...values].sort(compare))
-    if (!indexes.has(value)) visit(value);
-  return result;
-}
-
 function createChecks(
   resolved: readonly ResolvedAvailabilityTarget[],
   actions: readonly AvailabilityAction[],
@@ -1629,30 +1568,4 @@ function removalTargetIds(
         installation.pluginBoundaryId === target.pluginBoundaryId,
     )
     .map((installation) => installation.id);
-}
-function targetKey(target: AvailabilityTarget): string {
-  return target.kind === "installation"
-    ? `installation:${target.installationId}`
-    : target.kind === "logical-skill"
-      ? `logical-skill:${target.logicalSkillId}`
-      : target.kind === "plugin"
-        ? `plugin:${target.pluginBoundaryId}`
-        : `source-group:${target.groupId}`;
-}
-function stableId(prefix: string, ...parts: readonly string[]): string {
-  const hash = createHash("sha256");
-  for (const part of parts) hash.update(`${Buffer.byteLength(part)}:${part}`);
-  return `${prefix}-${hash.digest("hex").slice(0, 24)}`;
-}
-function deduplicate<T>(values: readonly T[]): T[] {
-  return [
-    ...new Map(
-      values.map((value) => [stringifyModel(value, 0), value]),
-    ).entries(),
-  ]
-    .sort(([left], [right]) => compare(left, right))
-    .map(([, value]) => value);
-}
-function compare(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

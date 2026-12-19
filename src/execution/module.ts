@@ -1,3 +1,5 @@
+import { actionTargets } from "../model/targets.js";
+import { reportHeader, skippedActions, timestamp } from "./report.js";
 import { createCodexRemovalGuard } from "./codex-direct.js";
 import { ANTIGRAVITY_PLUGIN_ADAPTER_ID } from "../adapter/built-ins.js";
 import { createAntigravityRemovalGuard } from "./antigravity.js";
@@ -116,13 +118,13 @@ export function createExecutionModule(
         options,
       );
       const report = parseExecutionReport({
-        schemaVersion: 1,
-        planId: plan.id,
-        inventoryId: plan.inventoryId,
-        finalInventoryId: finalInventory.id,
+        ...reportHeader(
+          plan,
+          finalInventory,
+          startedAt,
+          timestamp(options.now()),
+        ),
         rescanError: null,
-        startedAt,
-        completedAt: timestamp(options.now()),
         status: reportStatus(actionResults, targetResults, verificationResults),
         actionResults,
         targetResults,
@@ -1074,12 +1076,6 @@ function displayNamesForTargets(
   return [...new Set(names)] as [string, ...string[]];
 }
 
-function actionTargets(action: RemovalAction): readonly RemovalTarget[] {
-  return action.kind === "record-cleanup"
-    ? action.affectedTargets
-    : [action.target];
-}
-
 function sameTarget(left: RemovalTarget, right: RemovalTarget): boolean {
   return stringifyModel(left, 0) === stringifyModel(right, 0);
 }
@@ -1197,13 +1193,13 @@ function stalePlanReport(
   startedAt: string,
   now: () => Date,
 ): ExecutionReport {
-  const actionResults: ActionResult[] = plan.actions.map((action) => ({
-    actionId: action.id,
+  const reason = "plan is stale or differs from the fresh plan";
+  const actionResults: ActionResult[] = skippedActions(
+    plan.actions,
     startedAt,
-    completedAt: timestamp(now()),
-    status: "skipped",
-    reason: "plan is stale or differs from the fresh plan",
-  }));
+    () => timestamp(now()),
+    reason,
+  );
   const targetResults: TargetResult[] = plan.targets.map((target) => ({
     target,
     status: "blocked",
@@ -1214,16 +1210,11 @@ function stalePlanReport(
         ),
       )
       .map((action) => action.id),
-    reason: "plan is stale or differs from the fresh plan",
+    reason,
   }));
   return parseExecutionReport({
-    schemaVersion: 1,
-    planId: plan.id,
-    inventoryId: plan.inventoryId,
-    finalInventoryId: inventory.id,
+    ...reportHeader(plan, inventory, startedAt, timestamp(now())),
     rescanError: null,
-    startedAt,
-    completedAt: timestamp(now()),
     status: "blocked",
     actionResults,
     targetResults,
@@ -1242,13 +1233,8 @@ function rescanFailureReport(
   const targetResults = createUnverifiedTargetResults(plan, actionResults);
   const changed = actionResults.some((result) => result.status === "succeeded");
   return parseExecutionReport({
-    schemaVersion: 1,
-    planId: plan.id,
-    inventoryId: plan.inventoryId,
-    finalInventoryId: null,
+    ...reportHeader(plan, null, startedAt, timestamp(now())),
     rescanError,
-    startedAt,
-    completedAt: timestamp(now()),
     status: changed ? "partial" : "failed",
     actionResults,
     targetResults,
@@ -1323,14 +1309,4 @@ function managedActionStillPresent(
   if (action.target.kind !== "plugin") return false;
   const pluginBoundaryId = action.target.pluginBoundaryId;
   return inventory.plugins.some((plugin) => plugin.id === pluginBoundaryId);
-}
-
-function timestamp(value: Date): string {
-  if (!(value instanceof Date) || !Number.isFinite(value.getTime())) {
-    throw new ExecutionModuleError(
-      "invalid-options",
-      "execution clock returned an invalid date",
-    );
-  }
-  return value.toISOString();
 }

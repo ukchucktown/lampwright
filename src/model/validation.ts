@@ -1,3 +1,4 @@
+import { targetKey, actionTargets } from "./targets.js";
 import { z } from "zod";
 
 import {
@@ -123,19 +124,6 @@ function duplicateIndexes<T>(
     seen.add(identity);
   });
   return duplicates;
-}
-
-function targetKey(target: RemovalTarget): string {
-  switch (target.kind) {
-    case "installation":
-      return `installation:${target.installationId}`;
-    case "logical-skill":
-      return `logical-skill:${target.logicalSkillId}`;
-    case "plugin":
-      return `plugin:${target.pluginBoundaryId}`;
-    case "source-group":
-      return `source-group:${target.groupId}`;
-  }
 }
 
 function referenceKey(reference: InventoryRecordReference): string {
@@ -1624,12 +1612,6 @@ function hasApproval(
 
 function isBruteForceAction(action: RemovalAction): boolean {
   return action.kind === "quarantine" || action.kind === "record-cleanup";
-}
-
-function actionTargets(action: RemovalAction): readonly RemovalTarget[] {
-  return action.kind === "record-cleanup"
-    ? action.affectedTargets
-    : [action.target];
 }
 
 function validateAction(

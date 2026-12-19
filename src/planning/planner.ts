@@ -1,11 +1,15 @@
 import {
+  deduplicateAndSort,
+  stronglyConnectedComponents,
+  resolveTarget,
+} from "./shared.js";
+import { stableId, targetKey, actionTargets } from "../model/targets.js";
+import { compareText } from "../model/order.js";
+import {
   CODEX_PLUGIN_ADAPTER_ID,
   CODEX_EXECUTABLE,
   codexPluginRemoveArguments,
 } from "../adapter/built-ins.js";
-import { createHash } from "node:crypto";
-
-import { z } from "zod";
 
 import { stringifyModel } from "../model/json.js";
 import {
@@ -14,7 +18,7 @@ import {
   physicalPathKey,
   quarantineLocationContains,
 } from "../model/paths.js";
-import { removalTargetSchema } from "../model/schemas.js";
+import { removalPlanSchema } from "../model/schemas.js";
 import type {
   ApprovalRequirement,
   DeclarativeRecordCleanup,
@@ -42,21 +46,7 @@ import type {
 import { parseInventory, parseRemovalPlan } from "../model/validation.js";
 import { PlanningError, type RemovalIntent } from "./types.js";
 
-const intentSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("targets"),
-    targets: z.array(removalTargetSchema).min(1),
-    force: z.boolean(),
-    mode: z.enum(["managed-first", "brute-force"]),
-  }),
-  z.strictObject({
-    kind: z.literal("all"),
-    includePlugins: z.boolean(),
-    force: z.boolean(),
-    mode: z.enum(["managed-first", "brute-force"]),
-  }),
-]);
-
+const intentSchema = removalPlanSchema.shape.intent;
 interface ResolvedTarget {
   readonly target: RemovalTarget;
   readonly installations: readonly Installation[];
@@ -249,7 +239,7 @@ function resolveIntentTargets(
     unique.set(targetKey(target), target);
   }
   const resolved = [...unique.values()]
-    .map((target) => resolveTarget(inventory, target))
+    .map((target) => resolveTarget(inventory, target, targetNotFound))
     .sort(compareResolvedTargetByBreadth);
 
   const retained: ResolvedTarget[] = [];
@@ -327,75 +317,6 @@ function targetsForAll(
     }
   }
   return targets;
-}
-
-function resolveTarget(
-  inventory: Inventory,
-  target: RemovalTarget,
-): ResolvedTarget {
-  if (target.kind === "installation") {
-    const installation = inventory.installations.find(
-      (candidate) => candidate.id === target.installationId,
-    );
-    if (installation === undefined) {
-      throw targetNotFound(target);
-    }
-    return { target, installations: [installation], plugin: null };
-  }
-  if (target.kind === "logical-skill") {
-    const logicalSkill = inventory.logicalSkills.find(
-      (candidate) => candidate.id === target.logicalSkillId,
-    );
-    if (logicalSkill === undefined) {
-      throw targetNotFound(target);
-    }
-    const installations = logicalSkill.installationIds.map((id) => {
-      const installation = inventory.installations.find(
-        (candidate) => candidate.id === id,
-      );
-      if (installation === undefined) {
-        throw targetNotFound(target);
-      }
-      return installation;
-    });
-    return { target, installations, plugin: null };
-  }
-
-  if (target.kind === "source-group") {
-    const group = inventory.groups.find(
-      (candidate) => candidate.id === target.groupId,
-    );
-    if (group === undefined) {
-      throw targetNotFound(target);
-    }
-    const installations = group.installationIds.map((id) => {
-      const installation = inventory.installations.find(
-        (candidate) => candidate.id === id,
-      );
-      if (installation === undefined) {
-        throw targetNotFound(target);
-      }
-      return installation;
-    });
-    return { target, installations, plugin: null };
-  }
-
-  const plugin = inventory.plugins.find(
-    (candidate) => candidate.id === target.pluginBoundaryId,
-  );
-  if (plugin === undefined) {
-    throw targetNotFound(target);
-  }
-  const installations = plugin.installationIds.map((id) => {
-    const installation = inventory.installations.find(
-      (candidate) => candidate.id === id,
-    );
-    if (installation === undefined) {
-      throw targetNotFound(target);
-    }
-    return installation;
-  });
-  return { target, installations, plugin };
 }
 
 function targetNotFound(target: RemovalTarget): PlanningError {
@@ -1707,12 +1628,6 @@ function createVerificationChecks(
   );
 }
 
-function actionTargets(action: RemovalAction): readonly RemovalTarget[] {
-  return action.kind === "record-cleanup"
-    ? action.affectedTargets
-    : [action.target];
-}
-
 function canCreateActions(state: TargetState, force: boolean): boolean {
   return state.blocks.every((block) => block.overridable && force);
 }
@@ -1728,65 +1643,10 @@ function buildDependencyComponents(
   units: readonly PlanningUnit[],
   prerequisites: ReadonlyMap<string, ReadonlySet<string>>,
 ): readonly DependencyComponent[] {
-  let nextIndex = 0;
-  const indexes = new Map<string, number>();
-  const lowLinks = new Map<string, number>();
-  const stack: string[] = [];
-  const onStack = new Set<string>();
-  const rawComponents: string[][] = [];
-
-  const visit = (key: string): void => {
-    indexes.set(key, nextIndex);
-    lowLinks.set(key, nextIndex);
-    nextIndex += 1;
-    stack.push(key);
-    onStack.add(key);
-
-    for (const prerequisite of [...(prerequisites.get(key) ?? [])].sort(
-      compareText,
-    )) {
-      if (!indexes.has(prerequisite)) {
-        visit(prerequisite);
-        lowLinks.set(
-          key,
-          Math.min(
-            lowLinks.get(key) as number,
-            lowLinks.get(prerequisite) as number,
-          ),
-        );
-      } else if (onStack.has(prerequisite)) {
-        lowLinks.set(
-          key,
-          Math.min(
-            lowLinks.get(key) as number,
-            indexes.get(prerequisite) as number,
-          ),
-        );
-      }
-    }
-
-    if (lowLinks.get(key) !== indexes.get(key)) {
-      return;
-    }
-    const component: string[] = [];
-    let member: string | undefined;
-    do {
-      member = stack.pop();
-      if (member !== undefined) {
-        onStack.delete(member);
-        component.push(member);
-      }
-    } while (member !== key);
-    rawComponents.push(component.sort(compareText));
-  };
-
-  for (const unit of [...units].sort((left, right) =>
-    compareText(left.key, right.key),
-  )) {
-    if (!indexes.has(unit.key)) {
-      visit(unit.key);
-    }
-  }
+  const rawComponents = stronglyConnectedComponents(
+    units.map((unit) => unit.key),
+    prerequisites,
+  );
   const componentIdByUnitKey = new Map<string, string>();
   const componentDrafts = rawComponents.map((unitKeys) => {
     const id = stableId("dependency-component", ...unitKeys);
@@ -1859,44 +1719,8 @@ function dependencyEdgeKey(unitKey: string, prerequisiteKey: string): string {
   return stringifyModel([unitKey, prerequisiteKey], 0);
 }
 
-function targetKey(target: RemovalTarget): string {
-  switch (target.kind) {
-    case "installation":
-      return `installation:${target.installationId}`;
-    case "logical-skill":
-      return `logical-skill:${target.logicalSkillId}`;
-    case "plugin":
-      return `plugin:${target.pluginBoundaryId}`;
-    case "source-group":
-      return `source-group:${target.groupId}`;
-  }
-}
-
-function stableId(prefix: string, ...parts: readonly string[]): string {
-  const hash = createHash("sha256");
-  for (const part of parts) {
-    hash.update(String(Buffer.byteLength(part, "utf8")));
-    hash.update(":");
-    hash.update(part);
-  }
-  return `${prefix}-${hash.digest("hex").slice(0, 24)}`;
-}
-
 function deduplicateText<Value extends string>(
   values: readonly Value[],
 ): Value[] {
   return [...new Set(values)].sort(compareText);
-}
-
-function deduplicateAndSort<Value>(
-  values: readonly Value[],
-  key: (value: Value) => string = (value) => stringifyModel(value, 0),
-): Value[] {
-  return [...new Map(values.map((value) => [key(value), value])).entries()]
-    .sort(([left], [right]) => compareText(left, right))
-    .map(([, value]) => value);
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

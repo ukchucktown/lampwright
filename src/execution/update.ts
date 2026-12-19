@@ -1,3 +1,4 @@
+import { reportHeader, skippedActions, timestamp } from "./report.js";
 import { verifyPublishedClone } from "./codex-direct.js";
 import { lstat, rmdir, unlink } from "node:fs/promises";
 import { dirname, posix, win32 } from "node:path";
@@ -106,13 +107,8 @@ export async function executeUpdatePlan(
   );
   const report = parseUpdateReport({
     ...pluginOutcomes(plan, actionResults, verificationResults),
-    schemaVersion: 1,
-    planId: plan.id,
-    inventoryId: plan.inventoryId,
-    finalInventoryId: finalInventory.id,
+    ...reportHeader(plan, finalInventory, startedAt, timestamp(options.now())),
     rescanError: null,
-    startedAt,
-    completedAt: timestamp(options.now()),
     status: reportStatus(actionResults, targetResult),
     actionResults,
     targetResults: [targetResult],
@@ -1214,29 +1210,24 @@ function staleReport(
   startedAt: string,
   now: () => Date,
 ): UpdateReport {
+  const reason = "plan is stale or differs from the fresh Update Plan";
   return parseUpdateReport({
-    schemaVersion: 1,
-    planId: plan.id,
-    inventoryId: plan.inventoryId,
-    finalInventoryId: inventory.id,
+    ...reportHeader(plan, inventory, startedAt, timestamp(now())),
     rescanError: null,
-    startedAt,
-    completedAt: timestamp(now()),
     status: "blocked",
     ...pluginOutcomes(plan, [], [], "plan is stale"),
-    actionResults: plan.actions.map((action) => ({
-      actionId: action.id,
-      status: "skipped",
+    actionResults: skippedActions(
+      plan.actions,
       startedAt,
-      completedAt: timestamp(now()),
-      reason: "plan is stale or differs from the fresh Update Plan",
-    })),
+      () => timestamp(now()),
+      reason,
+    ),
     targetResults: [
       {
         target: plan.intent.target,
         status: "blocked",
         actionIds: plan.actions.map((action) => action.id),
-        reason: "plan is stale or differs from the fresh Update Plan",
+        reason,
       },
     ],
     verificationResults: [],
@@ -1252,13 +1243,8 @@ function noMutationReport(
 ): UpdateReport {
   const failed = actions.some((action) => action.status === "failed");
   return parseUpdateReport({
-    schemaVersion: 1,
-    planId: plan.id,
-    inventoryId: plan.inventoryId,
-    finalInventoryId: inventory.id,
+    ...reportHeader(plan, inventory, startedAt, timestamp(now())),
     rescanError: null,
-    startedAt,
-    completedAt: timestamp(now()),
     status: failed ? "failed" : "blocked",
     ...pluginOutcomes(plan, actions, []),
     actionResults: actions,
@@ -1287,13 +1273,8 @@ function rescanFailureReport(
     (item) => item.status === "succeeded" || item.status === "failed",
   );
   return parseUpdateReport({
-    schemaVersion: 1,
-    planId: plan.id,
-    inventoryId: plan.inventoryId,
-    finalInventoryId: null,
+    ...reportHeader(plan, null, startedAt, timestamp(now())),
     rescanError: error,
-    startedAt,
-    completedAt: timestamp(now()),
     status: attempted ? "partial" : "failed",
     ...pluginOutcomes(plan, actions, [], error.message, true),
     actionResults: actions,
@@ -1346,15 +1327,6 @@ function failure(code: string, error: unknown): UpdateExecutionError {
           }
         : {},
   };
-}
-
-function timestamp(value: Date): string {
-  if (!(value instanceof Date) || !Number.isFinite(value.getTime()))
-    throw new ExecutionModuleError(
-      "invalid-options",
-      "execution clock returned an invalid date",
-    );
-  return value.toISOString();
 }
 
 function pathContains(parent: string, child: string): boolean {

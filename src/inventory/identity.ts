@@ -1,5 +1,5 @@
+import { stableId } from "../model/targets.js";
 import { compareText } from "../model/order.js";
-import { createHash } from "node:crypto";
 
 import { stringifyModel } from "../model/json.js";
 import type {
@@ -18,16 +18,7 @@ interface StrongGroupCandidate {
   readonly installations: readonly Installation[];
 }
 
-export function stableId(prefix: string, ...parts: readonly string[]): string {
-  const hash = createHash("sha256");
-  for (const part of parts) {
-    hash.update(String(Buffer.byteLength(part, "utf8")));
-    hash.update(":");
-    hash.update(part);
-  }
-  return `${prefix}-${hash.digest("hex").slice(0, 24)}`;
-}
-
+export { stableId } from "../model/targets.js";
 export function groupInstallations(
   installations: readonly Installation[],
 ): readonly LogicalSkill[] {
