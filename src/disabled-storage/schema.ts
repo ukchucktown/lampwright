@@ -4,8 +4,8 @@ import { z } from "zod";
 
 import {
   harnessExposureSchema,
-  strongIdentityEvidenceSchema,
-  weakIdentityEvidenceSchema,
+  skillIdentitySchema as identity,
+  timestamp,
 } from "../model/schemas.js";
 import type { DisabledEntry, SuspendRequest } from "./types.js";
 import { artifactPathKey } from "../model/paths.js";
@@ -16,7 +16,7 @@ const absolutePath = nonBlank.refine(
   "must be an absolute path",
 );
 const identifier = nonBlank.max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
-const timestamp = z.iso.datetime({ offset: true });
+
 const digest = z.strictObject({
   algorithm: z.literal("sha256"),
   digest: z.string().regex(/^[a-f\d]{64}$/i),
@@ -40,7 +40,7 @@ const location = z.strictObject({
   canonicalPath: absolutePath.nullable(),
   artifactType,
 });
-const ownership = z.discriminatedUnion("kind", [
+const suspendableOwnership = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("filesystem"),
     confidence: z.enum(["declared", "inferred"]),
@@ -50,6 +50,9 @@ const ownership = z.discriminatedUnion("kind", [
     managerId: nonBlank,
     confidence: z.enum(["declared", "inferred"]),
   }),
+]);
+const ownership = z.discriminatedUnion("kind", [
+  ...suspendableOwnership.options,
   z.strictObject({
     kind: z.literal("plugin"),
     pluginId: nonBlank,
@@ -66,21 +69,6 @@ const ownership = z.discriminatedUnion("kind", [
     confidence: z.literal("unknown"),
   }),
 ]);
-const suspendableOwnership = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("filesystem"),
-    confidence: z.enum(["declared", "inferred"]),
-  }),
-  z.strictObject({
-    kind: z.literal("manager"),
-    managerId: nonBlank,
-    confidence: z.enum(["declared", "inferred"]),
-  }),
-]);
-const identity = z.strictObject({
-  strongEvidence: z.array(strongIdentityEvidenceSchema),
-  weakEvidence: z.array(weakIdentityEvidenceSchema),
-});
 const operation = z.strictObject({
   id: nonBlank,
   displayNames: z.array(nonBlank).min(1),
@@ -107,16 +95,7 @@ const suspendRequestV1Schema = z
     harnessExposures: z.array(harnessExposureSchema),
     operation,
   })
-  .superRefine((value, context) => {
-    if (new Set(value.installationIds).size !== value.installationIds.length) {
-      context.addIssue({
-        code: "custom",
-        path: ["installationIds"],
-        message: "installation IDs must be unique",
-      });
-    }
-    validateExposures(value.harnessExposures, context);
-  });
+  .superRefine(validateIdsAndExposures);
 
 const suspendRequestV2Schema = z
   .strictObject({
@@ -156,16 +135,7 @@ const disabledEntryV1Schema = z
     operation,
     restoration,
   })
-  .superRefine((value, context) => {
-    if (new Set(value.installationIds).size !== value.installationIds.length) {
-      context.addIssue({
-        code: "custom",
-        path: ["installationIds"],
-        message: "installation IDs must be unique",
-      });
-    }
-    validateExposures(value.harnessExposures, context);
-  });
+  .superRefine(validateIdsAndExposures);
 
 const disabledEntryV2Schema = z
   .strictObject({

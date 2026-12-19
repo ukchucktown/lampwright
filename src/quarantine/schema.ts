@@ -1,3 +1,4 @@
+import { deepFreeze } from "../model/json.js";
 import { isAbsolute } from "node:path";
 
 import { z } from "zod";
@@ -10,79 +11,21 @@ import type {
 } from "./types.js";
 import { QuarantineError } from "./types.js";
 
-const nonBlankString = z
-  .string()
-  .refine((value) => value.trim().length > 0, "must not be blank");
+import {
+  nonEmptyString as nonBlankString,
+  timestamp,
+  sha256DigestSchema as sha256Digest,
+  ownershipSchema as ownership,
+  removalTargetSchema as removalTarget,
+  artifactTypeSchema as artifactType,
+  sourceReferenceSchema,
+  pluginReferenceSchema,
+  managerReferenceSchema,
+} from "../model/schemas.js";
 const absolutePath = nonBlankString.refine(isAbsolute, "must be absolute");
-const timestamp = z.iso.datetime({ offset: true });
-const sha256Digest = z.strictObject({
-  algorithm: z.literal("sha256"),
-  digest: z.string().regex(/^[a-f\d]{64}$/i, "expected a SHA-256 digest"),
-});
 const entryId = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, "invalid quarantine entry id");
-
-const ownership = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("filesystem"),
-    confidence: z.enum(["declared", "inferred"]),
-  }),
-  z.strictObject({
-    kind: z.literal("manager"),
-    managerId: nonBlankString,
-    confidence: z.enum(["declared", "inferred"]),
-  }),
-  z.strictObject({
-    kind: z.literal("plugin"),
-    pluginId: nonBlankString,
-    independentlySelectable: z.boolean(),
-    confidence: z.enum(["declared", "inferred"]),
-  }),
-  z.strictObject({
-    kind: z.literal("agent-runtime"),
-    agentId: nonBlankString,
-    confidence: z.enum(["declared", "inferred"]),
-  }),
-  z.strictObject({
-    kind: z.literal("unknown"),
-    confidence: z.literal("unknown"),
-  }),
-]);
-
-const removalTarget = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("installation"),
-    installationId: nonBlankString,
-  }),
-  z.strictObject({
-    kind: z.literal("logical-skill"),
-    logicalSkillId: nonBlankString,
-  }),
-  z.strictObject({
-    kind: z.literal("source-group"),
-    groupId: nonBlankString,
-  }),
-  z.strictObject({
-    kind: z.literal("plugin"),
-    pluginBoundaryId: nonBlankString,
-  }),
-]);
-
-const artifactType = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("file") }),
-  z.strictObject({ kind: z.literal("directory") }),
-  z.strictObject({
-    kind: z.literal("symbolic-link"),
-    target: nonBlankString,
-    broken: z.boolean(),
-  }),
-  z.strictObject({
-    kind: z.literal("junction"),
-    target: nonBlankString,
-    broken: z.boolean(),
-  }),
-]);
 
 const artifactLocation = z.strictObject({
   path: absolutePath,
@@ -95,13 +38,9 @@ const provenanceSubject = z
     installationIds: z.array(nonBlankString),
     ownership,
     adapterId: nonBlankString.nullable(),
-    source: z
-      .strictObject({ id: nonBlankString, url: z.url().nullable() })
-      .nullable(),
-    plugin: z
-      .strictObject({ id: nonBlankString, version: nonBlankString.nullable() })
-      .nullable(),
-    manager: z.strictObject({ id: nonBlankString }).nullable(),
+    source: sourceReferenceSchema.nullable(),
+    plugin: pluginReferenceSchema.nullable(),
+    manager: managerReferenceSchema.nullable(),
   })
   .superRefine((value, context) => {
     if (new Set(value.installationIds).size !== value.installationIds.length) {
@@ -313,13 +252,4 @@ function parse(
       .map((issue) => `${issue.path.join(".") || "value"}: ${issue.message}`)
       .join("; "),
   );
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value === null || typeof value !== "object" || Object.isFrozen(value)) {
-    return value;
-  }
-  Object.freeze(value);
-  Object.values(value).forEach((child) => deepFreeze(child));
-  return value;
 }

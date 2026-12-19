@@ -1,7 +1,9 @@
+import { deepFreeze } from "../model/json.js";
 import { isMarketplaceUpgrade, reviewedCommands } from "./marketplace.js";
 import { z } from "zod";
 
 import {
+  timestamp,
   approvalRequirementSchema,
   artifactLocationSchema,
   hardDependencySchema,
@@ -18,24 +20,22 @@ import {
 } from "../model/schemas.js";
 import type { UpdateIntent, UpdatePlan, UpdateReport } from "./types.js";
 
-const nonBlank = z.string().refine((value) => value.trim().length > 0);
-const timestamp = z.iso.datetime({ offset: true });
-const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
-const details = z.record(z.string(), scalar);
-
+import {
+  nonBlank,
+  details,
+  lifecycleTargetSchema,
+  actionResultBase,
+  unsuccessfulActions,
+  unsuccessfulChecks,
+  reportFields,
+} from "../model/lifecycle-schemas.js";
 export const updateTargetSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("installation"), installationId: nonBlank }),
-  z.strictObject({
-    kind: z.literal("logical-skill"),
-    logicalSkillId: nonBlank,
-  }),
-  z.strictObject({ kind: z.literal("source-group"), groupId: nonBlank }),
+  ...lifecycleTargetSchema.options,
   z.strictObject({ kind: z.literal("marketplace"), marketplaceId: nonBlank }),
   z.strictObject({
     kind: z.literal("marketplace-plugin"),
     pluginBoundaryId: nonBlank,
   }),
-  z.strictObject({ kind: z.literal("plugin"), pluginBoundaryId: nonBlank }),
 ]);
 
 export const updateIntentSchema = z.strictObject({
@@ -218,38 +218,13 @@ export const updatePlanSchema = z.strictObject({
   verificationChecks: z.array(updateVerificationCheckSchema),
 });
 
-const errorSchema = z.strictObject({
-  code: nonBlank,
-  message: nonBlank,
-  details,
-});
-const actionResultBase = {
-  actionId: nonBlank,
-  startedAt: timestamp,
-  completedAt: timestamp,
-};
 const actionResultSchema = z.discriminatedUnion("status", [
   z.strictObject({
     ...actionResultBase,
     status: z.literal("succeeded"),
     details,
   }),
-  z.strictObject({
-    ...actionResultBase,
-    status: z.literal("failed"),
-    error: errorSchema,
-  }),
-  z.strictObject({
-    ...actionResultBase,
-    status: z.literal("blocked"),
-    blockedByActionIds: z.array(nonBlank).min(1),
-    reason: nonBlank,
-  }),
-  z.strictObject({
-    ...actionResultBase,
-    status: z.literal("skipped"),
-    reason: nonBlank,
-  }),
+  ...unsuccessfulActions,
 ]);
 const targetResultSchema = z.strictObject({
   target: updateTargetSchema,
@@ -271,16 +246,7 @@ const verificationResultSchema = z.discriminatedUnion("status", [
     changed: z.boolean(),
     details,
   }),
-  z.strictObject({
-    checkId: nonBlank,
-    status: z.literal("failed"),
-    error: errorSchema,
-  }),
-  z.strictObject({
-    checkId: nonBlank,
-    status: z.literal("skipped"),
-    reason: nonBlank,
-  }),
+  ...unsuccessfulChecks,
 ]);
 
 export const updateReportSchema = z.strictObject({
@@ -299,21 +265,14 @@ export const updateReportSchema = z.strictObject({
       }),
     )
     .optional(),
-  schemaVersion: z.literal(1),
-  planId: nonBlank,
-  inventoryId: nonBlank,
-  finalInventoryId: nonBlank.nullable(),
-  rescanError: errorSchema.nullable(),
-  startedAt: timestamp,
-  completedAt: timestamp,
-  status: z.enum(["succeeded", "partial", "failed", "blocked"]),
+  ...reportFields,
   actionResults: z.array(actionResultSchema),
   targetResults: z.array(targetResultSchema).length(1),
   verificationResults: z.array(verificationResultSchema),
 });
 
 export function parseUpdateIntent(value: unknown): UpdateIntent {
-  return freeze(
+  return deepFreeze(
     parse<UpdateIntent>(updateIntentSchema, value, "Update intent"),
   );
 }
@@ -431,7 +390,7 @@ export function parseUpdatePlan(value: unknown): UpdatePlan {
         "invalid Update Plan: verification evidence differs from its action",
       );
   }
-  return freeze(plan);
+  return deepFreeze(plan);
 }
 
 export function parseUpdateReport(value: unknown): UpdateReport {
@@ -589,7 +548,7 @@ export function parseUpdateReport(value: unknown): UpdateReport {
     throw new TypeError(
       "invalid Update Report: a final rescan failure must stay unresolved",
     );
-  return freeze(report);
+  return deepFreeze(report);
 }
 
 function parse<T>(schema: z.ZodType, value: unknown, label: string): T {
@@ -623,12 +582,4 @@ function same(left: unknown, right: unknown): boolean {
 
 function key(value: unknown): string {
   return JSON.stringify(value);
-}
-
-function freeze<T>(value: T): T {
-  if (typeof value !== "object" || value === null || Object.isFrozen(value))
-    return value;
-  Object.freeze(value);
-  Object.values(value as Record<string, unknown>).forEach(freeze);
-  return value;
 }

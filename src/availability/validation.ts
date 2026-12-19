@@ -5,6 +5,7 @@ import {
   suspendRequestSchema,
 } from "../disabled-storage/schema.js";
 import {
+  timestamp,
   approvalRequirementSchema,
   hardDependencySchema,
   protectionStatusSchema,
@@ -17,24 +18,16 @@ import type {
   AvailabilityReport,
 } from "./types.js";
 
-const nonBlank = z.string().refine((value) => value.trim().length > 0);
-const timestamp = z.iso.datetime({ offset: true });
-const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
-const details = z.record(z.string(), scalar);
-
-export const availabilityTargetSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("installation"), installationId: nonBlank }),
-  z.strictObject({
-    kind: z.literal("logical-skill"),
-    logicalSkillId: nonBlank,
-  }),
-  z.strictObject({
-    kind: z.literal("plugin"),
-    pluginBoundaryId: nonBlank,
-  }),
-  z.strictObject({ kind: z.literal("source-group"), groupId: nonBlank }),
-]);
-
+import {
+  nonBlank,
+  details,
+  lifecycleTargetSchema,
+  actionResultBase,
+  unsuccessfulActions,
+  unsuccessfulChecks,
+  reportFields,
+} from "../model/lifecycle-schemas.js";
+export const availabilityTargetSchema = lifecycleTargetSchema;
 export const availabilityIntentSchema = z.strictObject({
   operation: z.enum(["disable", "enable"]),
   targets: z.array(availabilityTargetSchema).min(1),
@@ -227,38 +220,13 @@ export const availabilityPlanSchema = z.strictObject({
   verificationChecks: z.array(availabilityVerificationCheckSchema),
 });
 
-const errorSchema = z.strictObject({
-  code: nonBlank,
-  message: nonBlank,
-  details,
-});
-const actionResultBase = {
-  actionId: nonBlank,
-  startedAt: timestamp,
-  completedAt: timestamp,
-};
 const actionResultSchema = z.discriminatedUnion("status", [
   z.strictObject({
     ...actionResultBase,
     status: z.enum(["succeeded", "unchanged"]),
     details,
   }),
-  z.strictObject({
-    ...actionResultBase,
-    status: z.literal("failed"),
-    error: errorSchema,
-  }),
-  z.strictObject({
-    ...actionResultBase,
-    status: z.literal("blocked"),
-    blockedByActionIds: z.array(nonBlank).min(1),
-    reason: nonBlank,
-  }),
-  z.strictObject({
-    ...actionResultBase,
-    status: z.literal("skipped"),
-    reason: nonBlank,
-  }),
+  ...unsuccessfulActions,
 ]);
 const targetResultSchema = z.strictObject({
   target: availabilityTargetSchema,
@@ -275,27 +243,11 @@ const targetResultSchema = z.strictObject({
 });
 const verificationResultSchema = z.discriminatedUnion("status", [
   z.strictObject({ checkId: nonBlank, status: z.literal("passed"), details }),
-  z.strictObject({
-    checkId: nonBlank,
-    status: z.literal("failed"),
-    error: errorSchema,
-  }),
-  z.strictObject({
-    checkId: nonBlank,
-    status: z.literal("skipped"),
-    reason: nonBlank,
-  }),
+  ...unsuccessfulChecks,
 ]);
 
 export const availabilityReportSchema = z.strictObject({
-  schemaVersion: z.literal(1),
-  planId: nonBlank,
-  inventoryId: nonBlank,
-  finalInventoryId: nonBlank.nullable(),
-  rescanError: errorSchema.nullable(),
-  startedAt: timestamp,
-  completedAt: timestamp,
-  status: z.enum(["succeeded", "partial", "failed", "blocked"]),
+  ...reportFields,
   actionResults: z.array(actionResultSchema),
   targetResults: z.array(targetResultSchema),
   verificationResults: z.array(verificationResultSchema),
