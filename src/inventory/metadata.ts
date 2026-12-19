@@ -1,3 +1,4 @@
+import { compareText } from "../model/order.js";
 import { readFile } from "node:fs/promises";
 
 import { parseDocument } from "yaml";
@@ -9,6 +10,7 @@ import type {
 } from "../model/types.js";
 
 export interface ParsedSkillMetadata {
+  readonly bytes: Buffer | null;
   readonly skill: SkillDescriptor;
   readonly tags: readonly string[];
   readonly status: InstallationStatus;
@@ -19,11 +21,13 @@ export async function readSkillMetadata(
   skillFilePath: string,
   fallbackName: string,
 ): Promise<ParsedSkillMetadata> {
-  const content = await readFile(skillFilePath, "utf8");
+  const bytes = await readFile(skillFilePath);
+  const content = bytes.toString("utf8");
   const frontmatter = extractFrontmatter(content);
 
   if (frontmatter === null) {
     return {
+      bytes,
       skill: { name: fallbackName, description: null },
       tags: [],
       status: "active",
@@ -34,6 +38,7 @@ export async function readSkillMetadata(
   const document = parseDocument(frontmatter, { uniqueKeys: true });
   if (document.errors.length > 0) {
     return {
+      bytes,
       skill: { name: fallbackName, description: null },
       tags: [],
       status: "unresolved",
@@ -44,6 +49,7 @@ export async function readSkillMetadata(
   const value: unknown = document.toJS();
   if (!isStringKeyedRecord(value)) {
     return {
+      bytes,
       skill: { name: fallbackName, description: null },
       tags: [],
       status: "unresolved",
@@ -52,6 +58,7 @@ export async function readSkillMetadata(
   }
 
   return {
+    bytes,
     skill: {
       name: normalizedString(value.name) ?? fallbackName,
       description: normalizedString(value.description),
@@ -98,8 +105,4 @@ function isString(value: string | null): value is string {
 
 function isStringKeyedRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

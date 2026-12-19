@@ -88,3 +88,5 @@ export function pathKey(path: string): string {
 function sameFile(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
+
+export { isRecord } from "../model/json.js";

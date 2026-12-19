@@ -1,3 +1,4 @@
+import { reportHeader, skippedActions } from "./report.js";
 import { stringifyModel } from "../model/json.js";
 import type { ExecutionApprovals, Inventory } from "../model/types.js";
 import type {
@@ -91,13 +92,8 @@ export async function executeAvailabilityPlan(
   );
   const targetResults = targets(plan, actionResults, verificationResults);
   const report = parseAvailabilityReport({
-    schemaVersion: 1,
-    planId: plan.id,
-    inventoryId: plan.inventoryId,
-    finalInventoryId: finalInventory.id,
+    ...reportHeader(plan, finalInventory, startedAt, timestamp(options.now())),
     rescanError: null,
-    startedAt,
-    completedAt: timestamp(options.now()),
     status: reportStatus(actionResults, targetResults, verificationResults),
     actionResults,
     targetResults,
@@ -334,6 +330,13 @@ function verify(
   });
 }
 
+function targetActionIds(plan: AvailabilityPlan, target: AvailabilityTarget) {
+  return plan.actions
+    .filter((action) =>
+      action.targets.some((candidate) => sameTarget(candidate, target)),
+    )
+    .map((action) => action.id);
+}
 function targets(
   plan: AvailabilityPlan,
   actions: readonly AvailabilityActionResult[],
@@ -344,15 +347,11 @@ function targets(
   );
   const checkById = new Map(checks.map((result) => [result.checkId, result]));
   return plan.targets.map((target) => {
-    const targetActions = plan.actions.filter((action) =>
-      action.targets.some((candidate) => sameTarget(candidate, target)),
-    );
+    const actionIds = targetActionIds(plan, target);
     const targetChecks = plan.verificationChecks.filter((check) =>
       sameTarget(check.target, target),
     );
-    const actionResults = targetActions.map((action) =>
-      actionById.get(action.id)!,
-    );
+    const actionResults = actionIds.map((id) => actionById.get(id)!);
     const verificationResults = targetChecks
       .map((check) => checkById.get(check.id)!)
       .filter(Boolean);
@@ -368,49 +367,42 @@ function targets(
       return {
         target,
         status: "blocked",
-        actionIds: targetActions.map((action) => action.id),
+        actionIds,
         reason: "Availability action is blocked",
       };
-    const passed = verificationResults.filter(
-      (result) => result.status === "passed",
-    ).length;
-    const failed = verificationResults.some(
-      (result) => result.status === "failed",
-    );
     if (
-      !failed &&
-      verificationResults.length > 0 &&
-      passed === verificationResults.length
+      verificationResults.length &&
+      verificationResults.every((result) => result.status === "passed")
     )
       return {
         target,
         status:
-          targetActions.length === 0
+          actionIds.length === 0
             ? "unchanged"
             : plan.intent.operation === "disable"
               ? "disabled"
               : "enabled",
-        actionIds: targetActions.map((action) => action.id),
+        actionIds,
         reason: null,
       };
     if (actionResults.some((result) => result.status === "succeeded"))
       return {
         target,
         status: "partial",
-        actionIds: targetActions.map((action) => action.id),
+        actionIds,
         reason: "not every requested availability state was observed",
       };
     if (actionResults.some((result) => result.status === "failed"))
       return {
         target,
         status: "failed",
-        actionIds: targetActions.map((action) => action.id),
+        actionIds,
         reason: "Availability action failed",
       };
     return {
       target,
       status: "blocked",
-      actionIds: targetActions.map((action) => action.id),
+      actionIds,
       reason: "requested state was not verified",
     };
   });
@@ -455,31 +447,22 @@ function staleReport(
   startedAt: string,
   now: () => Date,
 ): AvailabilityReport {
+  const reason = "plan is stale or differs from the fresh Availability Plan";
   return parseAvailabilityReport({
-    schemaVersion: 1,
-    planId: plan.id,
-    inventoryId: plan.inventoryId,
-    finalInventoryId: inventory.id,
+    ...reportHeader(plan, inventory, startedAt, timestamp(now())),
     rescanError: null,
-    startedAt,
-    completedAt: timestamp(now()),
     status: "blocked",
-    actionResults: plan.actions.map((action) => ({
-      actionId: action.id,
-      status: "skipped",
+    actionResults: skippedActions(
+      plan.actions,
       startedAt,
-      completedAt: timestamp(now()),
-      reason: "plan is stale or differs from the fresh Availability Plan",
-    })),
+      () => timestamp(now()),
+      reason,
+    ),
     targetResults: plan.targets.map((target) => ({
       target,
       status: "blocked",
-      actionIds: plan.actions
-        .filter((action) =>
-          action.targets.some((candidate) => sameTarget(candidate, target)),
-        )
-        .map((action) => action.id),
-      reason: "plan is stale or differs from the fresh Availability Plan",
+      actionIds: targetActionIds(plan, target),
+      reason,
     })),
     verificationResults: [],
   });
@@ -492,28 +475,18 @@ function unverifiedReport(
   error: AvailabilityExecutionError,
   now: () => Date,
 ): AvailabilityReport {
+  const status = actionResults.some((result) => result.status === "succeeded")
+    ? "partial"
+    : "failed";
   return parseAvailabilityReport({
-    schemaVersion: 1,
-    planId: plan.id,
-    inventoryId: plan.inventoryId,
-    finalInventoryId: null,
+    ...reportHeader(plan, null, startedAt, timestamp(now())),
     rescanError: error,
-    startedAt,
-    completedAt: timestamp(now()),
-    status: actionResults.some((result) => result.status === "succeeded")
-      ? "partial"
-      : "failed",
+    status,
     actionResults,
     targetResults: plan.targets.map((target) => ({
       target,
-      status: actionResults.some((result) => result.status === "succeeded")
-        ? "partial"
-        : "failed",
-      actionIds: plan.actions
-        .filter((action) =>
-          action.targets.some((candidate) => sameTarget(candidate, target)),
-        )
-        .map((action) => action.id),
+      status,
+      actionIds: targetActionIds(plan, target),
       reason: "final Inventory or Disabled Storage rescan failed",
     })),
     verificationResults: [],

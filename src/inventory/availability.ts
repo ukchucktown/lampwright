@@ -18,7 +18,7 @@ import type {
   PluginAvailability,
   PluginBoundary,
 } from "../model/types.js";
-import { hasDuplicateKeys, pathKey } from "./evidence.js";
+import { isRecord, hasDuplicateKeys, pathKey } from "./evidence.js";
 import { readAvailabilityDocument } from "./availability-evidence.js";
 import type {
   InventoryCommandRunner,
@@ -1075,10 +1075,6 @@ async function canonicalizeCodexRulePath(path: string): Promise<string | null> {
       return resolve(path);
     return null;
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isBundledSkillsConfig(value: unknown): boolean {

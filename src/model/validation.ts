@@ -1,3 +1,4 @@
+import { targetKey, actionTargets } from "./targets.js";
 import { z } from "zod";
 
 import {
@@ -9,7 +10,7 @@ import {
   nonInstallationFindingSchema,
   removalPlanSchema,
 } from "./schemas.js";
-import { stringifyModel } from "./json.js";
+import { deepFreeze, stringifyModel } from "./json.js";
 import {
   artifactPathKey,
   locationContains,
@@ -23,7 +24,6 @@ import type {
   Installation,
   Inventory,
   InventoryRecordReference,
-  JsonValue,
   LogicalSkill,
   ManagedOwnership,
   NonInstallationFinding,
@@ -124,19 +124,6 @@ function duplicateIndexes<T>(
     seen.add(identity);
   });
   return duplicates;
-}
-
-function targetKey(target: RemovalTarget): string {
-  switch (target.kind) {
-    case "installation":
-      return `installation:${target.installationId}`;
-    case "logical-skill":
-      return `logical-skill:${target.logicalSkillId}`;
-    case "plugin":
-      return `plugin:${target.pluginBoundaryId}`;
-    case "source-group":
-      return `source-group:${target.groupId}`;
-  }
 }
 
 function referenceKey(reference: InventoryRecordReference): string {
@@ -326,10 +313,6 @@ function validateInstallation(
       [...path, "exposedTo"],
       "an active installation must name at least one agent that can load it",
     );
-  }
-
-  if (new Set(installation.exposedTo).size !== installation.exposedTo.length) {
-    addIssue(issues, [...path, "exposedTo"], "exposed agents must be unique");
   }
 
   if (ownership.kind === "plugin") {
@@ -1631,12 +1614,6 @@ function isBruteForceAction(action: RemovalAction): boolean {
   return action.kind === "quarantine" || action.kind === "record-cleanup";
 }
 
-function actionTargets(action: RemovalAction): readonly RemovalTarget[] {
-  return action.kind === "record-cleanup"
-    ? action.affectedTargets
-    : [action.target];
-}
-
 function validateAction(
   action: RemovalAction,
   actionIndex: number,
@@ -1706,13 +1683,6 @@ function validateAction(
   }
 
   if (action.kind === "managed-removal") {
-    if (
-      action.owner.kind === "manager" &&
-      action.owner.managerId.length === 0
-    ) {
-      addIssue(issues, [...path, "owner"], "managed removal requires an owner");
-    }
-
     if (action.invocation.kind === "ephemeral-package") {
       const packageExecution = action.invocation.packageExecution;
       const approved = hasApproval(action.approvals, (approval) =>
@@ -1853,6 +1823,10 @@ function validateBlocks(
 
 export function parseRemovalPlan(input: unknown): RemovalPlan {
   const plan = parseSchema<RemovalPlan>(removalPlanSchema, input);
+  return finish(plan, removalPlanIssues(plan));
+}
+
+function removalPlanIssues(plan: RemovalPlan): MutableIssue[] {
   const issues: MutableIssue[] = [];
 
   duplicateIndexes(plan.targets, targetKey).forEach((index) => {
@@ -1980,7 +1954,7 @@ export function parseRemovalPlan(input: unknown): RemovalPlan {
     }
   });
 
-  return finish(plan, issues);
+  return issues;
 }
 
 function verificationBelongsToAction(
@@ -2228,21 +2202,8 @@ export function parseExecutionReport(input: unknown): ExecutionReport {
   validateExecutionStatus(report, issues);
 
   report.fallbackPlans.forEach((fallbackPlan, index) => {
-    try {
-      parseRemovalPlan(fallbackPlan);
-    } catch (error: unknown) {
-      if (error instanceof ModelValidationError) {
-        for (const issue of error.issues) {
-          addIssue(
-            issues,
-            ["fallbackPlans", index, ...issue.path],
-            issue.message,
-          );
-        }
-      } else {
-        throw error;
-      }
-    }
+    for (const issue of removalPlanIssues(fallbackPlan))
+      addIssue(issues, ["fallbackPlans", index, ...issue.path], issue.message);
     if (
       report.finalInventoryId === null ||
       fallbackPlan.inventoryId !== report.finalInventoryId
@@ -2298,16 +2259,4 @@ export function parseExecutionReport(input: unknown): ExecutionReport {
   }
 
   return finish(report, issues);
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value === null || typeof value !== "object" || Object.isFrozen(value)) {
-    return value;
-  }
-
-  Object.freeze(value);
-  for (const child of Object.values(value)) {
-    deepFreeze(child as JsonValue);
-  }
-  return value;
 }

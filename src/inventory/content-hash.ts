@@ -1,3 +1,4 @@
+import { compareText } from "../model/order.js";
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, readlink } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
@@ -5,9 +6,16 @@ import { join, relative, sep } from "node:path";
 export async function hashSkillDirectory(
   directoryPath: string,
   excludedRootEntries: readonly string[] = [],
+  skillBytes?: Buffer | null,
 ): Promise<string> {
   const hash = createHash("sha256");
-  await hashDirectory(directoryPath, directoryPath, hash, excludedRootEntries);
+  await hashDirectory(
+    directoryPath,
+    directoryPath,
+    hash,
+    excludedRootEntries,
+    skillBytes,
+  );
   return hash.digest("hex");
 }
 
@@ -16,6 +24,7 @@ async function hashDirectory(
   directoryPath: string,
   hash: ReturnType<typeof createHash>,
   excludedEntries: readonly string[] = [],
+  skillBytes?: Buffer | null,
 ): Promise<void> {
   const entries = await readdir(directoryPath, { withFileTypes: true });
   entries.sort((left, right) => compareText(left.name, right.name));
@@ -60,7 +69,10 @@ async function hashDirectory(
       updateField(hash, relativePath);
       await hashDirectory(rootPath, entryPath, hash);
     } else if (stats.isFile()) {
-      const content = await readFile(entryPath);
+      const content =
+        entry.name === "SKILL.md" && skillBytes
+          ? skillBytes
+          : await readFile(entryPath);
       updateField(hash, "file");
       updateField(hash, relativePath);
       updateBuffer(hash, content);
@@ -83,8 +95,4 @@ function updateBuffer(
   hash.update(String(value.byteLength));
   hash.update(":");
   hash.update(value);
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

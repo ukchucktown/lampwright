@@ -1,3 +1,10 @@
+import {
+  describeTarget as describeUpdateTarget,
+  describeOwner,
+  describeSource,
+  describeRevision as describeUpdateRevision,
+  updateCounts,
+} from "../display.js";
 import { browseActions } from "./browse-actions.js";
 import { terminalText } from "../terminal-text.js";
 import {
@@ -41,7 +48,6 @@ import type {
 import type {
   UpdateAction,
   UpdateBlock,
-  UpdateTarget,
   UpdateWarning,
 } from "../update/types.js";
 import {
@@ -441,7 +447,7 @@ function agentReviewBodyLines(
   state: TuiAgentReviewState,
   style: TuiPaint,
 ): readonly string[] {
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const width = reviewWidth(state);
   const wrap = (text: string, paint: (text: string) => string) =>
     wrapPlanLine(text, width).map(paint);
   const stageTitle =
@@ -455,12 +461,7 @@ function agentReviewBodyLines(
   ];
   if (state.stage === "result") {
     const { report } = state;
-    const paint =
-      report.status === "succeeded"
-        ? style.success
-        : report.status === "partial"
-          ? style.warning
-          : style.error;
+    const paint = resultPaint(report.status, style);
     lines.push(...wrap(report.message, paint));
     for (const result of report.results) {
       const resultPaint =
@@ -516,70 +517,54 @@ function agentReviewFooterLines(
   state: TuiAgentReviewState,
   style: TuiPaint,
 ): readonly string[] {
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
-  const segments = (
-    parts: readonly (readonly [key: string, label: string])[],
-  ) =>
-    parts.flatMap(([key, label], index) => [
-      { text: key, paint: style.title },
-      {
-        text: `${label}${index < parts.length - 1 ? " · " : ""}`,
-        paint: style.muted,
-      },
-    ]);
+  const width = reviewWidth(state);
   const choose = (
     variants: readonly (readonly (readonly [key: string, label: string])[])[],
   ) => {
     const plainText = (parts: readonly (readonly [string, string])[]) =>
-      parts.map(([key, label]) => key + label).join(" · ");
+      parts.map(([key, label]) => key + " " + label).join(" · ");
     const fitting =
       variants.find((parts) => plainText(parts).length <= width) ??
       variants.at(-1)!;
-    return fitStyledSegments(segments(fitting), width, style.muted);
+    return keyHints(fitting, width, style);
   };
   if (state.stage === "result")
     return [
       choose([
         [
-          ["Esc", " refreshes Inventory"],
-          ["q", " quits"],
+          ["Esc", "refreshes Inventory"],
+          ["q", "quits"],
         ],
-        [["Esc", " refreshes Inventory"]],
-        [["Esc", " Inventory"]],
+        [["Esc", "refreshes Inventory"]],
+        [["Esc", "Inventory"]],
       ]),
     ];
   if (state.plan.block)
     return [
       choose([
         [
-          ["Esc", " back"],
-          ["q", " quit"],
+          ["Esc", "back"],
+          ["q", "quit"],
         ],
       ]),
     ];
   return [
     choose([
       [
-        ["y", " confirm"],
-        ["Esc", " back"],
-        ["q", " quit"],
+        ["y", "confirm"],
+        ["Esc", "back"],
+        ["q", "quit"],
       ],
       [
-        ["y", " confirm"],
-        ["Esc", " back"],
+        ["y", "confirm"],
+        ["Esc", "back"],
       ],
       [
-        ["y", " yes"],
-        ["Esc", " back"],
+        ["y", "yes"],
+        ["Esc", "back"],
       ],
     ]),
   ];
-}
-
-export function agentReviewScrollMetrics(
-  state: TuiAgentReviewState,
-): ReviewMetrics {
-  return reviewScrollMetrics(state);
 }
 
 function renderAddAgent(state: TuiAddAgentState, theme: TuiTheme): string {
@@ -589,18 +574,18 @@ function renderAddAgent(state: TuiAddAgentState, theme: TuiTheme): string {
     const viewport = state.browse.model.viewport;
     const width = Math.max(1, viewport.columns - 1);
     return `${[
-      ...wrapPlanLine(
+      ...styledRow(
+        width,
+        style.title,
         `Lampwright - Adding agents · ${state.installation.skill.name}`,
-        width,
-      ).map(style.title),
-      "",
-      ...wrapPlanLine("Applying and verifying agent links…", width).map(
-        style.info,
       ),
-      ...wrapPlanLine(
-        "The final Inventory scan and verification must finish before results appear.",
+      "",
+      ...styledRow(width, style.info, "Applying and verifying agent links…"),
+      ...styledRow(
         width,
-      ).map(style.muted),
+        style.muted,
+        "The final Inventory scan and verification must finish before results appear.",
+      ),
     ]
       .slice(0, Math.max(0, viewport.rows - 1))
       .map((line) => fit(line, width))
@@ -811,13 +796,13 @@ function reviewContent(state: ReviewState, style: TuiPaint) {
     case "update-plan":
       return {
         body: updatePlanBodyLines(state, style),
-        footer: updatePlanFooterLines(state, style),
+        footer: updateFooter(state, style),
         label: "review",
       };
     case "update-report":
       return {
         body: updateReportBodyLines(state, style),
-        footer: updateReportFooterLines(state, style),
+        footer: updateFooter(state, style),
         label: "report",
       };
   }
@@ -859,7 +844,7 @@ function trashReviewBodyLines(
   state: Extract<TuiState, { screen: "trash-review" }>,
   style: TuiPaint,
 ): readonly string[] {
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const width = reviewWidth(state);
   const entries = new Map(
     state.operation.entries.map((entry) => [entry.id, entry]),
   );
@@ -872,9 +857,7 @@ function trashReviewBodyLines(
       `Lampwright — ${state.kind === "restore" ? "Restore review" : "Permanent purge review"}`,
     ),
     "",
-    ...wrapPlanLine(state.operation.displayNames.join(", "), width).map(
-      style.active,
-    ),
+    ...styledRow(width, style.active, state.operation.displayNames.join(", ")),
     ...wrapPlanLine(
       `${String(state.operation.entries.length)} item(s) · expires ${state.operation.expiresAt}`,
       width,
@@ -892,26 +875,26 @@ function trashReviewBodyLines(
       const location =
         entry?.originalLocation.path ?? "an unavailable original location";
       if (preview.status === "would-restore")
-        return wrapPlanLine(`✓ Restore ${location}`, width).map(style.success);
+        return styledRow(width, style.success, `✓ Restore ${location}`);
       if (preview.status === "would-purge")
-        return wrapPlanLine(
-          `! Permanently delete recoverable content from ${location}`,
+        return styledRow(
           width,
-        ).map(style.warning);
-      return wrapPlanLine(
-        `! ${location}: ${preview.reason.replaceAll("-", " ")}`,
+          style.warning,
+          `! Permanently delete recoverable content from ${location}`,
+        );
+      return styledRow(
         width,
-      ).map(style.error);
+        style.error,
+        `! ${location}: ${preview.reason.replaceAll("-", " ")}`,
+      );
     }),
   ];
   if (state.technicalDetails)
     lines.push(
       "",
-      ...wrapPlanLine(`Operation ID: ${state.operation.id}`, width).map(
-        style.muted,
-      ),
+      ...styledRow(width, style.muted, `Operation ID: ${state.operation.id}`),
       ...state.preview.entries.flatMap((preview) =>
-        wrapPlanLine(`Entry ID: ${preview.entryId}`, width).map(style.muted),
+        styledRow(width, style.muted, `Entry ID: ${preview.entryId}`),
       ),
     );
   return lines;
@@ -940,7 +923,7 @@ function trashReportBodyLines(
   state: Extract<TuiState, { screen: "trash-report" }>,
   style: TuiPaint,
 ): readonly string[] {
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const width = reviewWidth(state);
   const entries = new Map(
     state.operation.entries.map((entry) => [entry.id, entry]),
   );
@@ -977,30 +960,32 @@ function trashReportBodyLines(
         entries.get(result.entryId)?.originalLocation.path ??
         "an unavailable original location";
       if (result.status === "restored")
-        return wrapPlanLine(`✓ Restored ${location}`, width).map(style.success);
+        return styledRow(width, style.success, `✓ Restored ${location}`);
       if (result.status === "purged")
-        return wrapPlanLine(`✓ Permanently purged ${location}`, width).map(
+        return styledRow(
+          width,
           style.success,
+          `✓ Permanently purged ${location}`,
         );
       if (result.status === "not-attempted")
-        return wrapPlanLine(
-          `– Did not restore ${location}: ${result.reason.replaceAll("-", " ")}`,
+        return styledRow(
           width,
-        ).map(style.warning);
-      return wrapPlanLine(
-        `! ${location}: ${result.reason.replaceAll("-", " ")}`,
+          style.warning,
+          `– Did not restore ${location}: ${result.reason.replaceAll("-", " ")}`,
+        );
+      return styledRow(
         width,
-      ).map(style.error);
+        style.error,
+        `! ${location}: ${result.reason.replaceAll("-", " ")}`,
+      );
     }),
   ];
   if (state.technicalDetails)
     lines.push(
       "",
-      ...wrapPlanLine(`Operation ID: ${state.operation.id}`, width).map(
-        style.muted,
-      ),
+      ...styledRow(width, style.muted, `Operation ID: ${state.operation.id}`),
       ...state.result.entries.flatMap((entry) =>
-        wrapPlanLine(`Entry ID: ${entry.entryId}`, width).map(style.muted),
+        styledRow(width, style.muted, `Entry ID: ${entry.entryId}`),
       ),
     );
   return lines;
@@ -1013,23 +998,26 @@ function trashReportFooterLines(
   return [style.muted("d technical details · Esc returns to Trash · q quits")];
 }
 
-export function trashReviewScrollMetrics(
-  state: Extract<TuiState, { screen: "trash-review" }>,
-): ReviewMetrics {
-  return reviewScrollMetrics(state);
-}
-
-export function trashReportScrollMetrics(
-  state: Extract<TuiState, { screen: "trash-report" }>,
-): ReviewMetrics {
-  return reviewScrollMetrics(state);
+function suspensionPaths(
+  action: Exclude<
+    TuiAvailabilityPlanState["plan"]["actions"][number],
+    { kind: "native-control" }
+  >,
+) {
+  if (action.kind === "suspended-enable")
+    return action.entry.schemaVersion === 1
+      ? [action.entry.originalLocation.path]
+      : action.entry.artifacts.map((item) => item.originalLocation.path);
+  return "artifacts" in action.request
+    ? action.request.artifacts.map((item) => item.location.path)
+    : [action.request.location.path];
 }
 
 function availabilityPlanBodyLines(
   state: TuiAvailabilityPlanState,
   style: TuiPaint,
 ): readonly string[] {
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const width = reviewWidth(state);
   const operation = state.plan.intent.operation;
   const lines: string[] = [
     style.title(`Lampwright — Review ${operation}`),
@@ -1042,47 +1030,35 @@ function availabilityPlanBodyLines(
       : style.error(`CANNOT ${operation.toUpperCase()}`),
     "",
   ];
-  const ordinaryActionGroups: Array<
-    Array<(typeof state.plan.actions)[number]>
-  > = [];
-  for (const action of state.plan.actions) {
-    const previous = ordinaryActionGroups.at(-1);
-    const previousAction = previous?.[0];
-    const sameSuspensionOwner =
-      action.kind === "suspended-disable" &&
-      previousAction?.kind === "suspended-disable" &&
-      JSON.stringify(action.request.ownership) ===
-        JSON.stringify(previousAction.request.ownership);
-    if (sameSuspensionOwner) previous!.push(action);
-    else ordinaryActionGroups.push([action]);
-  }
+  const add = (paint: typeof plain, text: string) =>
+    lines.push(...wrapPlanLine(text, width).map(paint));
+
+  const ordinaryActionGroups = consecutiveGroups(
+    state.plan.actions,
+    (action) =>
+      action.kind === "suspended-disable"
+        ? JSON.stringify(action.request.ownership)
+        : null,
+  );
   for (const actions of ordinaryActionGroups) {
     const action = actions[0]!;
     if (actions.length > 1 && action.kind === "suspended-disable") {
-      const suspensionActions = actions as readonly Extract<
-        (typeof state.plan.actions)[number],
-        { kind: "suspended-disable" }
-      >[];
-      const artifactCount = suspensionActions.reduce(
-        (total, candidate) =>
-          total +
-          ("artifacts" in candidate.request
-            ? candidate.request.artifacts.length
-            : 1),
+      const artifactCount = actions.reduce(
+        (sum, item) =>
+          sum +
+          (item.kind === "suspended-disable"
+            ? suspensionPaths(item).length
+            : 0),
         0,
       );
-      lines.push(
-        ...wrapPlanLine(
-          `Suspended: move ${String(suspensionActions.length)} selected Skills (${String(artifactCount)} artifacts) to non-expiring Disabled Storage as separate recoverable operations.`,
-          width,
-        ).map(style.active),
+      add(
+        style.active,
+        `Suspended: move ${String(actions.length)} selected Skills (${String(artifactCount)} artifacts) to non-expiring Disabled Storage as separate recoverable operations.`,
       );
       if (action.request.ownership.kind === "manager")
-        lines.push(
-          ...wrapPlanLine(
-            "Manager records remain unchanged. Running the Manager may recreate displaced artifacts and block Enable until those conflicts are resolved.",
-            width,
-          ).map(style.warning),
+        add(
+          style.warning,
+          "Manager records remain unchanged. Running the Manager may recreate displaced artifacts and block Enable until those conflicts are resolved.",
         );
       continue;
     }
@@ -1116,11 +1092,9 @@ function availabilityPlanBodyLines(
           (total, plugin) => total + plugin.resources.length,
           0,
         );
-        lines.push(
-          ...wrapPlanLine(
-            `Native Plugin: ${operation} ${plugins.map((plugin) => plugin.pluginId).join(", ")} in ${harnesses.map(agentLabel).join(", ")} by changing harness configuration. ${String(ownedSkills.size)} owned Skill${ownedSkills.size === 1 ? "" : "s"} and ${String(resources)} other known resource${resources === 1 ? "" : "s"} remain installed and change availability together.`,
-            width,
-          ).map(style.active),
+        add(
+          style.active,
+          `Native Plugin: ${operation} ${plugins.map((plugin) => plugin.pluginId).join(", ")} in ${harnesses.map(agentLabel).join(", ")} by changing harness configuration. ${String(ownedSkills.size)} owned Skill${ownedSkills.size === 1 ? "" : "s"} and ${String(resources)} other known resource${resources === 1 ? "" : "s"} remain installed and change availability together.`,
         );
         for (const check of state.plan.verificationChecks) {
           if (
@@ -1128,17 +1102,15 @@ function availabilityPlanBodyLines(
             check.bundle &&
             check.actionId === action.id
           )
-            lines.push(
-              ...wrapPlanLine(
-                terminalText(
-                  check.bundle.scope +
-                    " · " +
-                    check.bundle.root +
-                    " · " +
-                    check.bundle.resources.join(", "),
-                ),
-                width,
-              ).map(style.muted),
+            add(
+              style.muted,
+              terminalText(
+                check.bundle.scope +
+                  " · " +
+                  check.bundle.root +
+                  " · " +
+                  check.bundle.resources.join(", "),
+              ),
             );
         }
         if (pluginEffects.length === action.effects.length) continue;
@@ -1156,81 +1128,48 @@ function availabilityPlanBodyLines(
           ),
         ),
       ].sort();
-      lines.push(
-        ...wrapPlanLine(
-          `Native: ${operation === "disable" ? "hide" : "show"} ${skills.join(", ")} ${operation === "disable" ? "from" : "in"} ${harnesses.map(agentLabel).join(", ")} by changing harness configuration; the Skill remains installed.`,
-          width,
-        ).map(style.active),
+      add(
+        style.active,
+        `Native: ${operation === "disable" ? "hide" : "show"} ${skills.join(", ")} ${operation === "disable" ? "from" : "in"} ${harnesses.map(agentLabel).join(", ")} by changing harness configuration; the Skill remains installed.`,
       );
     } else if (action.kind === "suspended-disable") {
-      const paths =
-        "artifacts" in action.request
-          ? action.request.artifacts.map((artifact) => artifact.location.path)
-          : [action.request.location.path];
+      const paths = suspensionPaths(action);
       const manager = action.request.ownership.kind === "manager";
-      lines.push(
-        ...wrapPlanLine(
-          `Suspended: move ${action.request.operation.displayNames.join(", ")} (${String(paths.length)} artifact${paths.length === 1 ? "" : "s"}) to non-expiring Disabled Storage. It does not enter Trash and can be restored to ${paths.join(", ")}.`,
-          width,
-        ).map(style.active),
+      add(
+        style.active,
+        `Suspended: move ${action.request.operation.displayNames.join(", ")} (${String(paths.length)} artifact${paths.length === 1 ? "" : "s"}) to non-expiring Disabled Storage. It does not enter Trash and can be restored to ${paths.join(", ")}.`,
       );
       if (manager)
-        lines.push(
-          ...wrapPlanLine(
-            "Manager records remain unchanged. Running the Manager may recreate a displaced artifact and block Enable until that conflict is resolved.",
-            width,
-          ).map(style.warning),
+        add(
+          style.warning,
+          "Manager records remain unchanged. Running the Manager may recreate a displaced artifact and block Enable until that conflict is resolved.",
         );
     } else {
-      const paths =
-        action.entry.schemaVersion === 1
-          ? [action.entry.originalLocation.path]
-          : action.entry.artifacts.map(
-              (artifact) => artifact.originalLocation.path,
-            );
-      lines.push(
-        ...wrapPlanLine(
-          `Suspended: restore ${action.entry.operation.displayNames.join(", ")} from Disabled Storage to ${String(paths.length)} exact original path${paths.length === 1 ? "" : "s"} without overwriting anything. This enables ${[...new Set(action.entry.harnessExposures.map((x) => x.harnessId))].sort().map(agentLabel).join(", ") || "its recorded harnesses"}.`,
-          width,
-        ).map(style.active),
+      const paths = suspensionPaths(action);
+      add(
+        style.active,
+        `Suspended: restore ${action.entry.operation.displayNames.join(", ")} from Disabled Storage to ${String(paths.length)} exact original path${paths.length === 1 ? "" : "s"} without overwriting anything. This enables ${[...new Set(action.entry.harnessExposures.map((x) => x.harnessId))].sort().map(agentLabel).join(", ") || "its recorded harnesses"}.`,
       );
     }
   }
-  const blockGroups = new Map<
-    string,
-    {
-      readonly kind: (typeof state.plan.blocks)[number]["kind"];
-      readonly reason: string;
-      count: number;
-    }
-  >();
-  for (const block of state.plan.blocks) {
-    const reason = "reason" in block ? block.reason : block.dependency.reason;
-    const key = `${block.kind}\u0000${reason}`;
-    const group = blockGroups.get(key) ?? {
-      kind: block.kind,
-      reason,
-      count: 0,
-    };
-    group.count += 1;
-    blockGroups.set(key, group);
+
+  const reasonFor = (block: (typeof state.plan.blocks)[number]) =>
+    "reason" in block ? block.reason : block.dependency.reason;
+  for (const group of groupValues(
+    state.plan.blocks,
+    (block) => block.kind + "\u0000" + reasonFor(block),
+  )) {
+    const first = group[0];
+    add(
+      style.error,
+      `Blocked (${first.kind}, ${countLabel(group.length, "block occurrence")}): ${reasonFor(first)}`,
+    );
   }
-  for (const group of blockGroups.values())
-    lines.push(
-      ...wrapPlanLine(
-        `Blocked (${group.kind}, ${String(group.count)} block occurrence${group.count === 1 ? "" : "s"}): ${group.reason}`,
-        width,
-      ).map(style.error),
-    );
   for (const warning of state.plan.warnings)
-    lines.push(
-      ...wrapPlanLine(`Warning: ${warning.reference.evidence}`, width).map(
-        style.warning,
-      ),
-    );
+    add(style.warning, `Warning: ${warning.reference.evidence}`);
   if (state.technicalDetails) {
     const technical = (value: string): void => {
-      lines.push(...wrapPlanLine(value, width).map(style.muted));
+      add(style.muted, value);
     };
     lines.push("");
     technical(`Plan ID: ${state.plan.id}`);
@@ -1256,21 +1195,13 @@ function availabilityPlanBodyLines(
           technical(
             `  Config: ${mutation.path} · ${mutation.format} · ${mutation.documentScope} · preimage ${mutation.expectedPreimageHash?.digest ?? "absent"}`,
           );
-      } else if (action.kind === "suspended-enable") {
-        technical(`  Disabled entry ID: ${action.entry.id}`);
-        const paths =
-          action.entry.schemaVersion === 1
-            ? [action.entry.originalLocation.path]
-            : action.entry.artifacts.map(
-                (artifact) => artifact.originalLocation.path,
-              );
-        for (const path of paths) technical(`  Stored path: ${path}`);
       } else {
-        const paths =
-          "artifacts" in action.request
-            ? action.request.artifacts.map((artifact) => artifact.location.path)
-            : [action.request.location.path];
-        for (const path of paths) technical(`  Original path: ${path}`);
+        const restoring = action.kind === "suspended-enable";
+        if (restoring) technical("  Disabled entry ID: " + action.entry.id);
+        for (const path of suspensionPaths(action))
+          technical(
+            (restoring ? "  Stored path: " : "  Original path: ") + path,
+          );
       }
     }
     for (const check of state.plan.verificationChecks) {
@@ -1316,7 +1247,7 @@ function availabilityReportBodyLines(
   state: TuiAvailabilityReportState,
   style: TuiPaint,
 ): readonly string[] {
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const width = reviewWidth(state);
   const lines: string[] = [
     style.title("Lampwright — Availability result"),
     "",
@@ -1327,6 +1258,9 @@ function availabilityReportBodyLines(
         : style.error(`${state.label}: ${state.report.status}`),
     "",
   ];
+  const add = (paint: typeof plain, text: string) =>
+    lines.push(...wrapPlanLine(text, width).map(paint));
+
   for (const result of state.report.targetResults)
     lines.push(
       ...wrapPlanLine(
@@ -1340,24 +1274,15 @@ function availabilityReportBodyLines(
     );
   for (const result of state.report.actionResults) {
     if (result.status !== "failed") continue;
-    lines.push(
-      ...wrapPlanLine(`Action failed: ${result.error.message}`, width).map(
-        style.error,
-      ),
-    );
+    add(style.error, `Action failed: ${result.error.message}`);
   }
   for (const result of state.report.verificationResults) {
     if (result.status !== "failed") continue;
-    lines.push(
-      ...wrapPlanLine(
-        `Verification failed: ${result.error.message}`,
-        width,
-      ).map(style.error),
-    );
+    add(style.error, `Verification failed: ${result.error.message}`);
   }
   if (state.technicalDetails) {
     const technical = (value: string): void => {
-      lines.push(...wrapPlanLine(value, width).map(style.muted));
+      add(style.muted, value);
     };
     lines.push(
       "",
@@ -1442,156 +1367,109 @@ function updatePlanBodyLines(
 ): readonly string[] {
   const { plan } = state;
   const review = reviewedCommands(plan);
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const width = reviewWidth(state);
+  const muted = (...rows: string[]) => styledRow(width, style.muted, ...rows);
   const lines: string[] = [
     style.title(`Lampwright - Update ${state.label}`),
     "",
   ];
-  if (plan.blocks.length > 0) {
-    const groups = groupUpdateBlocks(plan.blocks);
-    lines.push(
-      style.title("Why Update cannot run"),
-      ...groups.flatMap((group) =>
-        wrapPlanLine(`! ${describeUpdateBlockGroup(group)}`, width).map(
-          style.error,
-        ),
-      ),
-      "",
-    );
-  }
-  if (plan.warnings.length > 0) {
-    const groups = groupUpdateWarnings(plan.warnings);
-    lines.push(
-      style.title("Review these warnings"),
-      ...groups.flatMap((group) =>
-        wrapPlanLine(
-          `! ${describeUpdateWarningGroup(group, state)}`,
-          width,
-        ).map(style.warning),
-      ),
-      "",
-    );
-  }
-  if (plan.actions.length > 0) {
-    lines.push(
-      style.title("Planned updates"),
-      ...groupUpdateActions(plan.actions, plan.warnings).flatMap((group) =>
-        updateActionGroupLines(group, state, review).flatMap((line) =>
-          wrapPlanLine(line, width).map(style.muted),
-        ),
-      ),
-      "",
-    );
-    const approvals = uniqueUpdateApprovals(plan.actions).filter(
-      (approval) => approval.kind === "package-trust",
-    );
-    if (approvals.length > 0)
-      lines.push(
-        style.title("Before update"),
-        ...approvals.flatMap((approval) =>
-          wrapPlanLine(`• ${describeUpdateApproval(approval)}`, width).map(
-            style.muted,
-          ),
-        ),
-        "",
-      );
-  }
-  if (plan.verificationChecks.length > 0) {
-    lines.push(
-      style.title("After the update"),
-      ...groupUpdateVerificationChecks(plan.verificationChecks).flatMap(
-        (group) =>
-          updateVerificationGroupLines(
-            group,
-            state,
-            state.technicalDetails,
-          ).flatMap((line) => wrapPlanLine(line, width).map(style.muted)),
-      ),
-      "",
-    );
-  }
+
+  const section = (
+    title: string,
+    rows: readonly string[],
+    paint = style.muted,
+  ) => lines.push(...reviewSection(style.title(title), rows, width, paint));
+  section(
+    "Why Update cannot run",
+    groupUpdateBlocks(plan.blocks).map(
+      (group) => "! " + describeUpdateBlockGroup(group),
+    ),
+    style.error,
+  );
+  section(
+    "Review these warnings",
+    groupUpdateWarnings(plan.warnings).map(
+      (group) => "! " + describeUpdateWarningGroup(group, state),
+    ),
+    style.warning,
+  );
+  section(
+    "Planned updates",
+    groupUpdateActions(plan.actions, plan.warnings).flatMap((group) =>
+      updateActionGroupLines(group, state, review),
+    ),
+  );
+  section(
+    "Before update",
+    displayedApprovals(plan.actions)
+      .filter((approval) => approval.kind === "package-trust")
+      .map((approval) => "• " + describeUpdateApproval(approval)),
+  );
+  section(
+    "After the update",
+    groupUpdateVerificationChecks(plan.verificationChecks).flatMap((group) =>
+      updateVerificationGroupLines(group, state, state.technicalDetails),
+    ),
+  );
   lines.push(
-    ...wrapPlanLine("Lampwright cannot undo this update for you.", width).map(
+    ...styledRow(
+      width,
       style.warning,
+      "Lampwright cannot undo this update for you.",
     ),
   );
   if (state.technicalDetails) {
     lines.push(
       "",
       style.title("Exact Update evidence"),
-      ...wrapPlanLine(`Plan ID: ${plan.id}`, width).map(style.muted),
-      ...wrapPlanLine(`Inventory ID: ${plan.inventoryId}`, width).map(
-        style.muted,
-      ),
-      ...wrapPlanLine(
-        `Target: ${describeUpdateTarget(plan.intent.target)}`,
-        width,
-      ).map(style.muted),
+      ...muted(`Plan ID: ${plan.id}`),
+      ...muted(`Inventory ID: ${plan.inventoryId}`),
+      ...muted(`Target: ${describeUpdateTarget(plan.intent.target)}`),
     );
-    if (plan.blocks.length > 0)
-      lines.push(
-        style.title("Exact blocks"),
-        ...plan.blocks.flatMap((block) =>
-          wrapPlanLine(`• ${JSON.stringify(block)}`, width).map(style.muted),
-        ),
-        "",
-      );
-    if (plan.warnings.length > 0)
-      lines.push(
-        style.title("Exact warnings"),
-        ...plan.warnings.flatMap((warning) =>
-          wrapPlanLine(`• ${JSON.stringify(warning)}`, width).map(style.muted),
-        ),
-        "",
-      );
+
+    section(
+      "Exact blocks",
+      plan.blocks.map((block) => "• " + JSON.stringify(block)),
+    );
+    section(
+      "Exact warnings",
+      plan.warnings.map((warning) => "• " + JSON.stringify(warning)),
+    );
     for (const action of plan.actions) {
       const hasPerCopyChecks =
         review.commands.get(action.id)!.copies.length > 0;
-      lines.push(
-        style.title(`Action ID: ${action.id}`),
-        ...updateActionLines(action).flatMap((line) =>
-          wrapPlanLine(line, width).map(style.muted),
-        ),
-        ...action.selectedInstallations.flatMap((installation) =>
-          [
-            `• Selected Installation ID: ${installation.id}`,
-            `  Location: ${installation.location.path}`,
-            `  Canonical path: ${installation.location.canonicalPath}`,
-            `  Artifact type: ${JSON.stringify(installation.location.artifactType)}`,
-            `  Strong identity: ${JSON.stringify(installation.strongEvidence)}`,
-            `  Lifecycle facts: ${JSON.stringify(installation.lifecycle)}`,
-          ].flatMap((line) => wrapPlanLine(line, width).map(style.muted)),
-        ),
-        ...(hasPerCopyChecks ? [] : updateEvidenceLines(action)).flatMap(
-          (line) => wrapPlanLine(line, width).map(style.muted),
-        ),
-        "",
-      );
+
+      section("Action ID: " + action.id, [
+        ...updateActionLines(action),
+        ...action.selectedInstallations.flatMap((installation) => [
+          `• Selected Installation ID: ${installation.id}`,
+          `  Location: ${installation.location.path}`,
+          `  Canonical path: ${installation.location.canonicalPath}`,
+          `  Artifact type: ${JSON.stringify(installation.location.artifactType)}`,
+          `  Strong identity: ${JSON.stringify(installation.strongEvidence)}`,
+          `  Lifecycle facts: ${JSON.stringify(installation.lifecycle)}`,
+        ]),
+        ...(hasPerCopyChecks ? [] : updateEvidenceLines(action)),
+      ]);
     }
     for (const check of plan.verificationChecks)
-      lines.push(
-        style.title(`Check ID: ${check.id}`),
-        ...[
-          `• Action ID: ${check.actionId}`,
-          `• Target: ${describeUpdateTarget(check.target)}`,
-          `• Installation ID: ${check.installationId ?? "none"}`,
-          `• Plugin boundary ID: ${check.pluginBoundaryId ?? "none"}`,
-          `• Strong identity: ${JSON.stringify(check.identity)}`,
-          `• Source: ${JSON.stringify(check.source)}`,
-          `• Ref: ${check.ref ?? "none"}`,
-          `• Scope: ${JSON.stringify(check.scope)}`,
-          `• Owner: ${JSON.stringify(check.owner)}`,
-          `• Current revision: ${check.currentRevision.map(describeUpdateRevision).join(" · ")}`,
-          ...describeUpdateAvailabilityExpectation(
-            check.availabilityExpectation,
-            true,
-          ),
-          ...(check.pluginMember
-            ? updateEvidenceLines(check.pluginMember)
-            : []),
-        ].flatMap((line) => wrapPlanLine(line, width).map(style.muted)),
-        "",
-      );
+      section("Check ID: " + check.id, [
+        `• Action ID: ${check.actionId}`,
+        `• Target: ${describeUpdateTarget(check.target)}`,
+        `• Installation ID: ${check.installationId ?? "none"}`,
+        `• Plugin boundary ID: ${check.pluginBoundaryId ?? "none"}`,
+        `• Strong identity: ${JSON.stringify(check.identity)}`,
+        `• Source: ${JSON.stringify(check.source)}`,
+        `• Ref: ${check.ref ?? "none"}`,
+        `• Scope: ${JSON.stringify(check.scope)}`,
+        `• Owner: ${JSON.stringify(check.owner)}`,
+        `• Current revision: ${check.currentRevision.map(describeUpdateRevision).join(" · ")}`,
+        ...describeUpdateAvailabilityExpectation(
+          check.availabilityExpectation,
+          true,
+        ),
+        ...(check.pluginMember ? updateEvidenceLines(check.pluginMember) : []),
+      ]);
   }
   return lines;
 }
@@ -1664,14 +1542,14 @@ function groupValues<Value>(
   values: readonly Value[],
   keyFor: (value: Value) => string,
 ): readonly (readonly [Value, ...Value[]])[] {
-  const groups = new Map<string, Value[]>();
+  const groups = new Map<string, [Value, ...Value[]]>();
   for (const value of values) {
     const key = keyFor(value);
     const group = groups.get(key);
     if (group === undefined) groups.set(key, [value]);
     else group.push(value);
   }
-  return [...groups.values()].map((group) => [group[0]!, ...group.slice(1)]);
+  return [...groups.values()];
 }
 
 function updateRiskKey(
@@ -1817,18 +1695,18 @@ function updateActionGroupLines(
   ];
 }
 
-function uniqueUpdateApprovals(
-  actions: readonly UpdateAction[],
+function displayedApprovals(
+  actions: readonly { approvals: readonly ApprovalRequirement[] }[],
 ): readonly ApprovalRequirement[] {
-  const approvals = actions
+  const seen = new Set<string>();
+  return actions
     .flatMap((action) => action.approvals)
-    .filter((approval) => approval.kind !== "confirmation");
-  return approvals.filter(
-    (approval, index) =>
-      approvals.findIndex(
-        (candidate) => JSON.stringify(candidate) === JSON.stringify(approval),
-      ) === index,
-  );
+    .filter((approval) => {
+      const key = JSON.stringify(approval);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
 function updateInvocationPattern(
@@ -1986,10 +1864,7 @@ function summarizeUpdateAvailability(
 
 function updateActionLines(action: UpdateAction): readonly string[] {
   const operation = action.operation;
-  const owner =
-    operation.owner.kind === "manager"
-      ? `Manager ${operation.owner.managerId}`
-      : `Plugin ${operation.owner.pluginId}`;
+  const owner = describeOwner(operation.owner);
   const network =
     operation.network.kind === "required"
       ? `required — ${operation.network.reason}`
@@ -2002,7 +1877,7 @@ function updateActionLines(action: UpdateAction): readonly string[] {
     `• Owner: ${owner}`,
     `• Authority: Adapter ${operation.adapterId} · operation ${operation.operationId} · selector ${operation.externalId}`,
     `• Invocation: ${describeUpdateInvocation(operation.invocation)}`,
-    `• Source: ${operation.source.id}${operation.source.url === null ? "" : ` (${operation.source.url})`}`,
+    `• Source: ${describeSource(operation.source)}`,
     `• Ref: ${operation.ref ?? "not pinned"}`,
     `• Scope: ${describeUpdateScope(operation.scope, undefined, true)}`,
     "• Current local revision evidence:",
@@ -2039,32 +1914,40 @@ function updateEvidenceLines({
   ];
 }
 
-function updatePlanFooterLines(
-  state: TuiUpdatePlanState,
+function updateFooter(
+  state: TuiUpdatePlanState | TuiUpdateReportState,
   style: TuiPaint,
 ): readonly string[] {
-  if (state.plan.blocks.length > 0)
+  const plan = state.screen === "update-plan";
+  if (plan && state.plan.blocks.length)
     return [style.error("Blocked — Esc returns without changing anything.")];
-  const details = state.technicalDetails
-    ? "hide technical details"
-    : "technical details";
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
-  return [
-    fitStyledSegments(
-      [
-        { text: "y", paint: style.title },
-        { text: " update · ", paint: style.muted },
-        { text: "d", paint: style.title },
-        { text: ` ${details} · `, paint: style.muted },
-        { text: "Esc", paint: style.title },
-        { text: " returns to the previous view · ", paint: style.muted },
-        { text: "q", paint: style.title },
-        { text: " quits", paint: style.muted },
-      ],
-      width,
-      style.muted,
-    ),
+  const hints: [string, string][] = [
+    ["d", detailsLabel(state)],
+    ["Esc", plan ? "returns to the previous view" : "refreshes Inventory"],
+    ["q", "quits"],
   ];
+  if (plan) hints.unshift(["y", "update"]);
+  const row = keyHints(hints, reviewWidth(state), style);
+  return plan ? [row] : ["", row];
+}
+
+function keyHints(
+  hints: readonly (readonly [string, string])[],
+  width: number,
+  style: TuiPaint,
+) {
+  return fitStyledSegments(
+    hints.flatMap(([key, label], index) => [
+      { text: key, paint: style.title },
+      {
+        text:
+          (label ? " " + label : "") + (index + 1 < hints.length ? " · " : ""),
+        paint: style.muted,
+      },
+    ]),
+    width,
+    style.muted,
+  );
 }
 
 export function updatePlanScrollMetrics(
@@ -2085,13 +1968,8 @@ function updateReportBodyLines(
   style: TuiPaint,
 ): readonly string[] {
   const { report } = state;
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
-  const updated = report.verificationResults.filter(
-    (result) => result.status === "passed" && result.changed,
-  ).length;
-  const unchanged = report.verificationResults.filter(
-    (result) => result.status === "passed" && !result.changed,
-  ).length;
+  const width = reviewWidth(state);
+  const { updated, unchanged } = updateCounts(report.verificationResults);
   const targetStatus =
     report.targetResults.length === 1
       ? report.targetResults[0]!.status.replace(
@@ -2099,63 +1977,56 @@ function updateReportBodyLines(
           "partially updated",
         )
       : report.status;
+  const muted = (...rows: string[]) => styledRow(width, style.muted, ...rows);
   const lines: string[] = [
     style.title(`Lampwright - Update ${state.label}`),
     "",
-    (report.status === "succeeded"
-      ? style.success
-      : report.status === "partial"
-        ? style.warning
-        : style.error)(
+    resultPaint(
+      report.status,
+      style,
+    )(
       `${state.label}: ${String(updated)} updated, ${String(unchanged)} unchanged${report.status === "succeeded" ? "" : ` (${targetStatus})`}`,
     ),
   ];
   for (const copy of report.pluginResults ?? [])
     lines.push(
-      ...wrapPlanLine(
+      ...muted(
         `${copy.pluginId} · ${copy.agents.map(agentLabel).join(", ")} · ${describeUpdateScope(copy.scope, copy.ownerScope)}: ${copy.status}${copy.reason ? " — " + copy.reason : ""}`,
-        width,
-      ).map(style.muted),
+      ),
     );
   if (state.technicalDetails)
     lines.push(
       "",
       style.title("Technical details"),
-      ...wrapPlanLine(`Plan ID: ${report.planId}`, width).map(style.muted),
-      ...wrapPlanLine(`Inventory ID: ${report.inventoryId}`, width).map(
-        style.muted,
-      ),
-      ...wrapPlanLine(
+      ...muted(`Plan ID: ${report.planId}`),
+      ...muted(`Inventory ID: ${report.inventoryId}`),
+      ...muted(
         `Final Inventory ID: ${report.finalInventoryId ?? "unavailable"}`,
-        width,
-      ).map(style.muted),
+      ),
       ...report.actionResults.flatMap((result) =>
-        wrapPlanLine(`Action ${result.actionId}: ${result.status}`, width).map(
-          style.muted,
-        ),
+        muted(`Action ${result.actionId}: ${result.status}`),
       ),
       ...report.verificationResults.flatMap((result) =>
-        wrapPlanLine(`Check ${result.checkId}: ${result.status}`, width).map(
-          style.muted,
-        ),
+        muted(`Check ${result.checkId}: ${result.status}`),
       ),
       ...report.targetResults.flatMap((result) =>
-        wrapPlanLine(
+        muted(
           `Target ${describeUpdateTarget(result.target)}: ${result.status}${result.reason === null ? "" : ` — ${result.reason}`}`,
-          width,
-        ).map(style.muted),
+        ),
       ),
       ...report.actionResults.flatMap((result) =>
         "error" in result
-          ? wrapPlanLine(
-              `Action ${result.actionId} error: ${result.error.message}`,
+          ? styledRow(
               width,
-            ).map(style.error)
+              style.error,
+              `Action ${result.actionId} error: ${result.error.message}`,
+            )
           : "reason" in result
-            ? wrapPlanLine(
-                `Action ${result.actionId} reason: ${result.reason}`,
+            ? styledRow(
                 width,
-              ).map(style.warning)
+                style.warning,
+                `Action ${result.actionId} reason: ${result.reason}`,
+              )
             : [],
       ),
       ...report.verificationResults.flatMap((result) =>
@@ -2173,31 +2044,6 @@ function updateReportBodyLines(
           ),
     );
   return lines;
-}
-
-function updateReportFooterLines(
-  state: TuiUpdateReportState,
-  style: TuiPaint,
-): readonly string[] {
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
-  const details = state.technicalDetails
-    ? "hide technical details"
-    : "technical details";
-  return [
-    "",
-    fitStyledSegments(
-      [
-        { text: "d", paint: style.title },
-        { text: ` ${details} · `, paint: style.muted },
-        { text: "Esc", paint: style.title },
-        { text: " refreshes Inventory · ", paint: style.muted },
-        { text: "q", paint: style.title },
-        { text: " quits", paint: style.muted },
-      ],
-      width,
-      style.muted,
-    ),
-  ];
 }
 
 export function updateReportScrollMetrics(
@@ -2249,14 +2095,6 @@ function describeUpdateScope(
   return ownerScope ?? scope.kind;
 }
 
-function describeUpdateRevision(
-  revision: UpdateAction["operation"]["currentRevision"][number],
-): string {
-  if (revision.kind === "content-hash")
-    return `content digest ${revision.digest.digest} at ${revision.path}`;
-  return `${revision.format} value ${String(revision.value)} at ${revision.path} ${revision.recordPointer}`;
-}
-
 function describeUpdateProtection(
   protection: UpdateAction["operation"]["effects"][number]["protection"],
 ): string {
@@ -2292,18 +2130,6 @@ function describeUpdateAvailabilityExpectation(
   return lines.length === 0
     ? ["  No Harness or Plugin availability state is recorded."]
     : lines;
-}
-
-function describeUpdateTarget(target: UpdateTarget): string {
-  if (target.kind === "installation")
-    return `Installation ${target.installationId}`;
-  if (target.kind === "logical-skill")
-    return `Logical Skill ${target.logicalSkillId}`;
-  if (target.kind === "source-group")
-    return `Installation Group ${target.groupId}`;
-  if (target.kind === "marketplace")
-    return `Marketplace ${target.marketplaceId}`;
-  return `Plugin ${target.pluginBoundaryId}`;
 }
 
 function renderResizeNotice(viewport: Viewport, style: TuiPaint): string {
@@ -2407,19 +2233,7 @@ function renderSearchSurface(
       usable,
       style.muted,
     ),
-    fitStyledSegments(
-      surface.hints.flatMap(([key, label], index) => [
-        { text: key, paint: style.title },
-        {
-          text:
-            (label ? " " + label : "") +
-            (index + 1 < surface.hints.length ? " · " : ""),
-          paint: style.muted,
-        },
-      ]),
-      usable,
-      style.muted,
-    ),
+    keyHints(surface.hints, usable, style),
     ...(grid.resultStartRow === 6
       ? [style.border(`┌${"─".repeat(Math.max(0, usable - 2))}┐`)]
       : []),
@@ -3131,7 +2945,7 @@ function fit(value: string, width: number): string {
 function planBodyLines(state: TuiPlanState, style: TuiPaint): string[] {
   const removalPlan = state.plan;
   const ready = removalPlan.blocks.length === 0;
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const width = reviewWidth(state);
   const lines = [
     style.title("Lampwright — Review removal"),
     "",
@@ -3146,52 +2960,37 @@ function planBodyLines(state: TuiPlanState, style: TuiPaint): string[] {
       ? [style.muted("No blockers or warnings were found.")]
       : []),
     "",
-    ...(removalPlan.blocks.length === 0
-      ? []
-      : [
-          style.error("Why it cannot be removed"),
-          ...wrapPlanLines(
-            removalPlan.blocks.flatMap(describePlainBlock),
-            width,
-          ).map(style.error),
-          "",
-        ]),
-    ...(removalPlan.warnings.length === 0
-      ? []
-      : [
-          style.warning(
-            removalPlan.warnings.length === 1
-              ? "Review this warning"
-              : "Review these warnings",
-          ),
-          ...removalPlan.warnings
-            .flatMap(describePlainWarning)
-            .flatMap((line) => wrapPlanLine(line, width))
-            .map(style.warning),
-          "",
-        ]),
-    ...(removalPlan.actions.length === 0
-      ? []
-      : [
-          style.title("What will happen"),
-          ...plainActionGroups(removalPlan.actions).flatMap((actions, index) =>
-            wrapPlanLines(describePlainActions(state, actions, index), width),
-          ),
-          "",
-        ]),
-    ...(removalPlan.verificationChecks.length === 0
-      ? []
-      : [
-          style.title("After removal, Lampwright will verify"),
-          ...plainVerificationGroups(removalPlan.verificationChecks).flatMap(
-            (checks) =>
-              wrapPlanLine(
-                `  • ${describePlainVerifications(state, checks)}`,
-                width,
-              ),
-          ),
-          "",
-        ]),
+
+    ...reviewSection(
+      style.error("Why it cannot be removed"),
+      removalPlan.blocks.flatMap(describePlainBlock),
+      width,
+      style.error,
+    ),
+    ...reviewSection(
+      style.warning(
+        removalPlan.warnings.length === 1
+          ? "Review this warning"
+          : "Review these warnings",
+      ),
+      removalPlan.warnings.flatMap(describePlainWarning),
+      width,
+      style.warning,
+    ),
+    ...reviewSection(
+      style.title("What will happen"),
+      consecutiveGroups(removalPlan.actions, plainActionGroupKey).flatMap(
+        (actions, index) => describePlainActions(state, actions, index),
+      ),
+      width,
+    ),
+    ...reviewSection(
+      style.title("After removal, Lampwright will verify"),
+      groupValues(removalPlan.verificationChecks, (item) => item.kind).map(
+        (checks) => "  • " + describePlainVerifications(state, checks),
+      ),
+      width,
+    ),
   ];
   if (state.technicalDetails)
     lines.push(...technicalPlanLines(removalPlan, style, width), "");
@@ -3250,9 +3049,7 @@ function planControlLines(
   kind: "ready" | "force" | "blocked",
   columns: number,
 ): readonly string[] {
-  const details = state.technicalDetails
-    ? "hide technical details"
-    : "technical details";
+  const details = detailsLabel(state);
   if (kind === "ready") {
     const first =
       style.title("y") +
@@ -3286,10 +3083,6 @@ function planControlLines(
   ];
 }
 
-export function planScrollMetrics(state: TuiPlanState): ReviewMetrics {
-  return reviewScrollMetrics(state);
-}
-
 function technicalPlanLines(
   plan: RemovalPlan,
   style: TuiPaint,
@@ -3297,7 +3090,7 @@ function technicalPlanLines(
 ): readonly string[] {
   return [
     style.info("Technical details"),
-    ...wrapPlanLine(`Plan: ${plan.id}`, width).map(style.muted),
+    ...styledRow(width, style.muted, `Plan: ${plan.id}`),
     style.info(`Targets (${plan.targets.length}):`),
     ...wrapPlanLines(indented(plan.targets.map(describeTarget)), width),
     style.info(`Actions (${plan.actions.length}):`),
@@ -3316,10 +3109,43 @@ function technicalPlanLines(
     ),
     style.info("Approvals:"),
     ...wrapPlanLines(
-      indented(orNone(planApprovals(plan).map(describeApproval))),
+      indented(orNone(displayedApprovals(plan.actions).map(describeApproval))),
       width,
     ),
   ];
+}
+
+function reviewSection(
+  title: string,
+  rows: readonly string[],
+  width: number,
+  paint: typeof plain = plain,
+) {
+  return rows.length
+    ? [title, ...wrapPlanLines(rows, width).map(paint), ""]
+    : [];
+}
+
+function resultPaint(status: string, style: TuiPaint) {
+  return status === "succeeded"
+    ? style.success
+    : status === "partial"
+      ? style.warning
+      : style.error;
+}
+
+function detailsLabel(state: { technicalDetails: boolean }) {
+  return state.technicalDetails
+    ? "hide technical details"
+    : "technical details";
+}
+
+function reviewWidth(state: { browse: { model: { viewport: Viewport } } }) {
+  return Math.max(1, state.browse.model.viewport.columns - 1);
+}
+
+function styledRow(width: number, paint: typeof plain, ...values: string[]) {
+  return wrapPlanLines(values, width).map(paint);
 }
 
 function wrapPlanLines(
@@ -3329,17 +3155,18 @@ function wrapPlanLines(
   return lines.flatMap((line) => wrapPlanLine(line, width));
 }
 
-function plainActionGroups(
-  actions: readonly RemovalAction[],
-): readonly (readonly RemovalAction[])[] {
-  const groups: RemovalAction[][] = [];
-  let previousKey: string | null = null;
-  for (const action of actions) {
-    const key = plainActionGroupKey(action);
-    const group = groups.at(-1);
-    if (group === undefined || key !== previousKey) groups.push([action]);
-    else group.push(action);
-    previousKey = key;
+function consecutiveGroups<T>(
+  items: readonly T[],
+  keyFor: (item: T) => string | null,
+) {
+  const groups: [T, ...T[]][] = [];
+  let previous: string | null = null;
+  for (const item of items) {
+    const key = keyFor(item),
+      group = groups.at(-1);
+    if (!group || key === null || key !== previous) groups.push([item]);
+    else group.push(item);
+    previous = key;
   }
   return groups;
 }
@@ -3372,6 +3199,7 @@ function codexRemovalDetails(item: RemovalAction) {
     ),
   ];
 }
+
 function describePlainActions(
   state: TuiPlanState,
   actions: readonly RemovalAction[],
@@ -3592,18 +3420,6 @@ function describePlainVerification(
   return "The removal command succeeds";
 }
 
-function plainVerificationGroups(
-  checks: readonly VerificationCheck[],
-): readonly (readonly VerificationCheck[])[] {
-  const groups = new Map<VerificationCheck["kind"], VerificationCheck[]>();
-  for (const check of checks) {
-    const group = groups.get(check.kind);
-    if (group === undefined) groups.set(check.kind, [check]);
-    else group.push(check);
-  }
-  return [...groups.values()];
-}
-
 function describePlainVerifications(
   state: TuiPlanState,
   checks: readonly VerificationCheck[],
@@ -3622,38 +3438,37 @@ function describePlainVerifications(
   return `All ${count} removal verification commands succeed`;
 }
 
-function targetLabel(state: TuiPlanState, target: RemovalTarget): string {
+function targetLabel(
+  state: TuiPlanState | TuiReportState,
+  target: RemovalTarget,
+): string {
   const inventory = state.browse.inventory;
   if (target.kind === "installation")
     return (
-      inventory.installations.find(
-        (installation) => installation.id === target.installationId,
-      )?.skill.name ?? state.label
+      inventory.installations.find((item) => item.id === target.installationId)
+        ?.skill.name ??
+      (state.screen === "plan" ? state.label : "selected capability")
     );
   if (target.kind === "logical-skill")
     return (
-      inventory.logicalSkills.find(
-        (logicalSkill) => logicalSkill.id === target.logicalSkillId,
-      )?.skill.name ?? state.label
+      inventory.logicalSkills.find((item) => item.id === target.logicalSkillId)
+        ?.skill.name ??
+      (state.screen === "plan" ? state.label : "selected capability")
     );
   if (target.kind === "source-group")
     return (
-      inventory.groups.find((group) => group.id === target.groupId)?.label ??
-      state.label
+      inventory.groups.find((item) => item.id === target.groupId)?.label ??
+      (state.screen === "plan" ? state.label : "selected group")
     );
   return (
-    inventory.plugins.find((plugin) => plugin.id === target.pluginBoundaryId)
-      ?.pluginId ?? state.label
+    inventory.plugins.find((item) => item.id === target.pluginBoundaryId)
+      ?.pluginId ?? (state.screen === "plan" ? state.label : "selected Plugin")
   );
-}
-
-export function reportScrollMetrics(state: TuiReportState): ReviewMetrics {
-  return reviewScrollMetrics(state);
 }
 
 function reportBodyLines(state: TuiReportState, style: TuiPaint): string[] {
   const { report } = state;
-  const width = Math.max(1, state.browse.model.viewport.columns - 1);
+  const width = reviewWidth(state);
   const outcome =
     report.status === "succeeded"
       ? "Completed"
@@ -3662,12 +3477,7 @@ function reportBodyLines(state: TuiReportState, style: TuiPaint): string[] {
         : report.status === "blocked"
           ? "Blocked"
           : "Could not complete";
-  const outcomeStyle =
-    report.status === "succeeded"
-      ? style.success
-      : report.status === "partial"
-        ? style.warning
-        : style.error;
+  const outcomeStyle = resultPaint(report.status, style);
   const removed = report.targetResults.filter(
     (item) => item.status === "removed",
   ).length;
@@ -3696,17 +3506,13 @@ function reportBodyLines(state: TuiReportState, style: TuiPaint): string[] {
           (item) => item.status !== "succeeded" && item.status !== "unchanged",
         )
         .map(
-          (item) =>
-            `An approved removal ${item.status}: ${actionResultReason(item)}`,
+          (item) => `An approved removal ${item.status}: ${resultReason(item)}`,
         ),
     ),
     ...condenseReportConcerns(
       report.verificationResults
         .filter((item) => item.status !== "passed")
-        .map(
-          (item) =>
-            `Verification ${item.status}: ${verificationResultReason(item)}`,
-        ),
+        .map((item) => `Verification ${item.status}: ${resultReason(item)}`),
     ),
     ...(report.rescanError === null
       ? []
@@ -3784,9 +3590,9 @@ function condenseTargetConcerns(
 ): readonly string[] {
   const groups = new Map<string, string[]>();
   for (const result of results) {
-    const reason = targetResultReason(result);
+    const reason = resultReason(result);
     const names = groups.get(reason) ?? [];
-    names.push(reportTargetLabel(state, result.target));
+    names.push(targetLabel(state, result.target));
     groups.set(reason, names);
   }
   return [...groups].map(([reason, names]) =>
@@ -3796,25 +3602,12 @@ function condenseTargetConcerns(
   );
 }
 
-function targetResultReason(
-  result: import("../model/types.js").TargetResult,
-): string {
-  return "reason" in result ? result.reason : "did not finish";
-}
-
-function actionResultReason(
-  result: import("../model/types.js").ActionResult,
-): string {
-  return "error" in result
-    ? result.error.message
-    : "reason" in result
-      ? result.reason
-      : "did not finish";
-}
-
-function verificationResultReason(
-  result: import("../model/types.js").VerificationResult,
-): string {
+function resultReason(
+  result:
+    | import("../model/types.js").TargetResult
+    | import("../model/types.js").ActionResult
+    | import("../model/types.js").VerificationResult,
+) {
   return "error" in result
     ? result.error.message
     : "reason" in result
@@ -3824,9 +3617,7 @@ function verificationResultReason(
 
 function reportFooterLines(state: TuiReportState, style: TuiPaint): string[] {
   const fallbacks = state.report.fallbackPlans;
-  const details = state.technicalDetails
-    ? "hide technical details"
-    : "technical details";
+  const details = detailsLabel(state);
   const lines: string[] = [""];
   if (fallbacks.length > 0) {
     const selected = fallbacks[state.fallbackCursor]!;
@@ -3854,89 +3645,53 @@ function reportFooterLines(state: TuiReportState, style: TuiPaint): string[] {
   return lines;
 }
 
-function reportTargetLabel(
-  state: TuiReportState,
-  target: RemovalTarget,
-): string {
-  const inventory = state.browse.inventory;
-  if (target.kind === "installation")
-    return (
-      inventory.installations.find((item) => item.id === target.installationId)
-        ?.skill.name ?? "selected capability"
-    );
-  if (target.kind === "logical-skill")
-    return (
-      inventory.logicalSkills.find((item) => item.id === target.logicalSkillId)
-        ?.skill.name ?? "selected capability"
-    );
-  if (target.kind === "source-group")
-    return (
-      inventory.groups.find((item) => item.id === target.groupId)?.label ??
-      "selected group"
-    );
-  return (
-    inventory.plugins.find((item) => item.id === target.pluginBoundaryId)
-      ?.pluginId ?? "selected Plugin"
-  );
-}
-
 function technicalReportLines(
   state: TuiReportState,
   style: TuiPaint,
   width: number,
 ): string[] {
   const { report } = state;
+  const muted = (...rows: string[]) => styledRow(width, style.muted, ...rows);
   return [
     style.info("Technical details"),
     style.info("Report"),
-    ...wrapPlanLine(`Status: ${report.status}`, width).map(style.muted),
-    ...wrapPlanLine(`Plan: ${report.planId}`, width).map(style.muted),
-    ...wrapPlanLine(`Source inventory: ${report.inventoryId}`, width).map(
-      style.muted,
-    ),
-    ...wrapPlanLine(`Started: ${report.startedAt}`, width).map(style.muted),
-    ...wrapPlanLine(`Completed: ${report.completedAt}`, width).map(style.muted),
-    ...wrapPlanLine(
+    ...muted(
+      `Status: ${report.status}`,
+      `Plan: ${report.planId}`,
+      `Source inventory: ${report.inventoryId}`,
+      `Started: ${report.startedAt}`,
+      `Completed: ${report.completedAt}`,
       `Final inventory: ${report.finalInventoryId ?? "unavailable"}`,
-      width,
-    ).map(style.muted),
+    ),
     style.info(`Targets (${String(report.targetResults.length)})`),
     ...report.targetResults.flatMap((item) =>
-      wrapPlanLine(
+      muted(
         `Target ${describeTarget(item.target)} — ${item.status}${"reason" in item ? `: ${item.reason}` : ""}`,
-        width,
-      ).map(style.muted),
+      ),
     ),
     style.info(`Actions (${String(report.actionResults.length)})`),
     ...report.actionResults.flatMap((item) => [
-      ...wrapPlanLine(
+      ...muted(
         `Action ${item.actionId} — ${item.status}${"error" in item ? `: ${item.error.code}: ${item.error.message}` : "reason" in item ? `: ${item.reason}` : ""}`,
-        width,
-      ).map(style.muted),
-      ...wrapPlanLine(`  Started: ${item.startedAt}`, width).map(style.muted),
-      ...wrapPlanLine(`  Completed: ${item.completedAt}`, width).map(
-        style.muted,
       ),
+      ...muted(`  Started: ${item.startedAt}`),
+      ...muted(`  Completed: ${item.completedAt}`),
     ]),
     style.info(`Verification (${String(report.verificationResults.length)})`),
     ...report.verificationResults.flatMap((item) =>
-      wrapPlanLine(
+      muted(
         `Check ${item.checkId} — ${item.status}${"error" in item ? `: ${item.error.code}: ${item.error.message}` : "reason" in item ? `: ${item.reason}` : ""}`,
-        width,
-      ).map(style.muted),
+      ),
     ),
     ...(report.rescanError === null
       ? []
       : [
           style.info("Rescan error"),
-          ...wrapPlanLine(
-            `${report.rescanError.code}: ${report.rescanError.message}`,
-            width,
-          ).map(style.muted),
+          ...muted(`${report.rescanError.code}: ${report.rescanError.message}`),
         ]),
     style.info(`Fallback plans (${String(report.fallbackPlans.length)})`),
     ...report.fallbackPlans.flatMap((plan) =>
-      wrapPlanLine(`Fallback plan: ${plan.id}`, width).map(style.muted),
+      muted(`Fallback plan: ${plan.id}`),
     ),
   ];
 }
@@ -4017,16 +3772,6 @@ function describeVerification(check: VerificationCheck): string {
   return `${check.id}: command succeeds — ${describeCommand(check.command)}`;
 }
 
-function planApprovals(plan: RemovalPlan): readonly ApprovalRequirement[] {
-  const approvals = plan.actions.flatMap((action) => action.approvals);
-  return approvals.filter(
-    (approval, index) =>
-      approvals.findIndex(
-        (candidate) => JSON.stringify(candidate) === JSON.stringify(approval),
-      ) === index,
-  );
-}
-
 function describeApproval(approval: ApprovalRequirement): string {
   if (approval.kind === "confirmation") return "ordinary confirmation";
   if (approval.kind === "brute-force-confirmation")
@@ -4046,12 +3791,9 @@ function describeUpdateApproval(approval: ApprovalRequirement): string {
 }
 
 function describeTarget(target: RemovalTarget): string {
-  if (target.kind === "installation")
-    return `Installation ${target.installationId}`;
-  if (target.kind === "logical-skill")
-    return `Logical Skill ${target.logicalSkillId}`;
-  if (target.kind === "source-group") return `Source Group ${target.groupId}`;
-  return `Plugin ${target.pluginBoundaryId}`;
+  return target.kind === "source-group"
+    ? "Source Group " + target.groupId
+    : describeUpdateTarget(target);
 }
 
 function indented(lines: readonly string[]): readonly string[] {

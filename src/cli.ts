@@ -1,4 +1,11 @@
 #!/usr/bin/env node
+import {
+  describeTarget,
+  describeOwner,
+  describeSource,
+  describeRevision,
+  updateCounts,
+} from "./display.js";
 
 import { terminalText } from "./terminal-text.js";
 import { reviewedCommands } from "./update/marketplace.js";
@@ -42,7 +49,7 @@ import {
   defaultInventoryScanEnvironment,
 } from "./inventory/index.js";
 import { systemCommandRunner } from "./inventory/process.js";
-import { stringifyModel } from "./model/json.js";
+import { isRecord, stringifyModel } from "./model/json.js";
 import type {
   ApprovalRequirement,
   ExecutionReport,
@@ -1358,9 +1365,7 @@ function human(output: unknown): string {
   if (output.kind === "error")
     return `${String(output.code)}: ${String(output.message)}\n`;
   if (output.kind === "trust-required") {
-    const requirements = Array.isArray(output.requirements)
-      ? output.requirements.filter(isRecord)
-      : [];
+    const requirements = recordList(output.requirements);
     return `Local adapter trust is required:\n${requirements
       .map(
         (requirement) =>
@@ -1461,16 +1466,10 @@ function humanUpdatePlan(plan: unknown): string {
     isRecord(plan.intent) && isRecord(plan.intent.target)
       ? describeTarget(plan.intent.target)
       : "unknown target";
-  const actions = Array.isArray(plan.actions)
-    ? plan.actions.filter(isRecord)
-    : [];
-  const blocks = Array.isArray(plan.blocks) ? plan.blocks.filter(isRecord) : [];
-  const warnings = Array.isArray(plan.warnings)
-    ? plan.warnings.filter(isRecord)
-    : [];
-  const checks = Array.isArray(plan.verificationChecks)
-    ? plan.verificationChecks.filter(isRecord)
-    : [];
+  const actions = recordList(plan.actions);
+  const blocks = recordList(plan.blocks);
+  const warnings = recordList(plan.warnings);
+  const checks = recordList(plan.verificationChecks);
   const review = checks.some((check) => check.pluginMember)
     ? reviewedCommands(parseUpdatePlan(plan))
     : null;
@@ -1504,11 +1503,7 @@ function humanUpdatePlan(plan: unknown): string {
       lines.push(`- Owner: ${describeOwner(operation.owner)}`);
     lines.push(
       `- Authority: Adapter ${String(operation.adapterId)}, operation ${String(operation.operationId)}, external selector ${String(operation.externalId)}`,
-    );
-    lines.push(
       `- Owner invocation: ${describeInvocation(operation.invocation)}`,
-    );
-    lines.push(
       `- Source policy: ${describeSource(operation.source)}; ref ${operation.ref === null ? "not pinned" : String(operation.ref)}; ${describeScope(operation.scope)}`,
     );
     if (isRecord(operation.antigravity)) {
@@ -1540,9 +1535,7 @@ function humanUpdatePlan(plan: unknown): string {
           describeRevision,
         ),
       );
-    const effects = Array.isArray(operation.effects)
-      ? operation.effects.filter(isRecord)
-      : [];
+    const effects = recordList(operation.effects);
     lines.push("- Affected boundary:");
     lines.push(
       ...(effects.length === 0
@@ -1597,12 +1590,15 @@ function humanUpdatePlan(plan: unknown): string {
   return `${lines.join("\n")}\n`;
 }
 
+function recordList(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
 function reviewedEvidence(
   heading: string,
   values: unknown,
   describe: (value: Record<string, unknown>) => string,
 ): string[] {
-  const records = Array.isArray(values) ? values.filter(isRecord) : [];
+  const records = recordList(values);
   return [
     heading,
     ...(records.length
@@ -1612,32 +1608,22 @@ function reviewedEvidence(
 }
 
 function humanUpdateReport(report: Record<string, unknown>): string {
-  const targets = Array.isArray(report.targetResults)
-    ? report.targetResults.filter(isRecord)
-    : [];
-  const checks = Array.isArray(report.verificationResults)
-    ? report.verificationResults.filter(isRecord)
-    : [];
+  const targets = recordList(report.targetResults);
+  const checks = recordList(report.verificationResults);
   const lines = [`Update ${String(report.status)}.`];
   for (const target of targets) {
     lines.push(
       `Target ${describeTarget(target.target)}: ${String(target.status)}${typeof target.reason === "string" ? `; ${target.reason}` : ""}.`,
     );
   }
-  if (Array.isArray(report.pluginResults))
-    for (const copy of report.pluginResults.filter(isRecord))
-      lines.push(
-        `${String(copy.pluginId)} · ${Array.isArray(copy.agents) ? copy.agents.join(", ") : ""} · ${describeScope(copy.scope, copy.ownerScope)}: ${String(copy.status)}${copy.reason ? " — " + String(copy.reason) : ""}`,
-      );
+  for (const copy of recordList(report.pluginResults))
+    lines.push(
+      `${String(copy.pluginId)} · ${Array.isArray(copy.agents) ? copy.agents.join(", ") : ""} · ${describeScope(copy.scope, copy.ownerScope)}: ${String(copy.status)}${copy.reason ? " — " + String(copy.reason) : ""}`,
+    );
   const successfulTarget = targets.every(
     (target) => target.status === "updated" || target.status === "unchanged",
   );
-  const updated = checks.filter(
-    (check) => check.status === "passed" && check.changed === true,
-  ).length;
-  const unchanged = checks.filter(
-    (check) => check.status === "passed" && check.changed === false,
-  ).length;
+  const { updated, unchanged } = updateCounts(checks);
   if (
     targets.length === 1 &&
     successfulTarget &&
@@ -1656,33 +1642,6 @@ function humanUpdateReport(report: Record<string, unknown>): string {
       `Final Inventory failed: ${String(report.rescanError.message)}.`,
     );
   return `${lines.join("\n")}\n`;
-}
-
-function describeTarget(value: unknown): string {
-  if (!isRecord(value)) return "unknown target";
-  if (value.kind === "installation")
-    return `Installation ${String(value.installationId)}`;
-  if (value.kind === "logical-skill")
-    return `Logical Skill ${String(value.logicalSkillId)}`;
-  if (value.kind === "source-group")
-    return `Installation Group ${String(value.groupId)}`;
-  if (value.kind === "marketplace")
-    return `Marketplace ${String(value.marketplaceId)}`;
-  if (value.kind === "plugin" || value.kind === "marketplace-plugin")
-    return `Plugin ${String(value.pluginBoundaryId)}`;
-  return `unknown target ${String(value.kind)}`;
-}
-
-function describeOwner(value: unknown): string {
-  if (!isRecord(value)) return "unresolved";
-  if (value.kind === "manager") return `Manager ${String(value.managerId)}`;
-  if (value.kind === "plugin") return `Plugin ${String(value.pluginId)}`;
-  return String(value.kind);
-}
-
-function describeSource(value: unknown): string {
-  if (!isRecord(value)) return "unresolved source";
-  return `${String(value.id)}${typeof value.url === "string" ? ` (${value.url})` : ""}`;
 }
 
 function describeInvocation(value: unknown): string {
@@ -1705,12 +1664,6 @@ function describeScope(value: unknown, ownerScope?: unknown): string {
     return `${typeof ownerScope === "string" ? ownerScope : "workspace"} Scope ${String(value.workspacePath)}`;
   if (value.kind === "agent") return `agent Scope ${String(value.agentId)}`;
   return `${String(ownerScope ?? value.kind)} Scope`;
-}
-
-function describeRevision(value: Record<string, unknown>): string {
-  if (value.kind === "content-hash" && isRecord(value.digest))
-    return `content digest ${String(value.digest.digest)} at ${String(value.path)}`;
-  return `${String(value.format)} value ${String(value.value)} at ${String(value.path)} ${String(value.recordPointer)}`;
 }
 
 function describeProtection(value: unknown): string {
@@ -1752,95 +1705,86 @@ function describeUpdateWarning(value: Record<string, unknown>): string {
   return String(value.kind);
 }
 
+function planSummary(plan: Record<string, unknown>, label: string) {
+  const targets = Array.isArray(plan.targets) ? plan.targets.length : 0;
+  const actions = Array.isArray(plan.actions) ? plan.actions.length : 0;
+  const blocks = recordList(plan.blocks);
+  const blockSummary =
+    blocks.length === 0
+      ? ""
+      : `${blocks.map((block) => `- ${describeBlock(block)}`).join("\n")}\nResolve the blocks or use --force only where the plan marks a block overridable.\n`;
+
+  return {
+    summary: `${label} plan: ${targets} target(s), ${actions} action(s), ${blocks.length} block(s).\n`,
+    blockSummary,
+  };
+}
 function humanAvailabilityPlan(plan: unknown): string {
   if (!isRecord(plan)) return "Availability plan unavailable.\n";
   const operation = isRecord(plan.intent)
     ? String(plan.intent.operation)
     : "change";
-  const targets = Array.isArray(plan.targets) ? plan.targets.length : 0;
-  const actions = Array.isArray(plan.actions) ? plan.actions.length : 0;
-  const blocks = Array.isArray(plan.blocks) ? plan.blocks.filter(isRecord) : [];
-  const blockSummary =
-    blocks.length === 0
-      ? ""
-      : `${blocks.map((block) => `- ${describeBlock(block)}`).join("\n")}\nResolve the blocks or use --force only where the plan marks a block overridable.\n`;
-  const details = Array.isArray(plan.verificationChecks)
-    ? plan.verificationChecks.filter(isRecord).flatMap((check) => {
-        const bundle = check.bundle;
-        if (!isRecord(bundle) || !Array.isArray(bundle.resources)) return [];
-        return [
-          terminalText(
-            `Antigravity ${String(bundle.name)} · ${String(bundle.scope)} · ${String(bundle.root)} · plugin:${String(check.pluginBoundaryId)}`,
-          ) +
-            "\n" +
-            terminalText(bundle.resources.join(", ")) +
-            "\n",
-        ];
-      })
-    : [];
-  return `Availability ${operation} plan: ${targets} target(s), ${actions} action(s), ${blocks.length} block(s).\n${details.join("")}${blockSummary}${approvalGuidance(plan)}`;
+  const { summary, blockSummary } = planSummary(
+    plan,
+    "Availability " + operation,
+  );
+  const details = recordList(plan.verificationChecks).flatMap((check) => {
+    const bundle = check.bundle;
+    if (!isRecord(bundle) || !Array.isArray(bundle.resources)) return [];
+    return [
+      terminalText(
+        `Antigravity ${String(bundle.name)} · ${String(bundle.scope)} · ${String(bundle.root)} · plugin:${String(check.pluginBoundaryId)}`,
+      ) +
+        "\n" +
+        terminalText(bundle.resources.join(", ")) +
+        "\n",
+    ];
+  });
+  return `${summary}${details.join("")}${blockSummary}${approvalGuidance(plan)}`;
 }
 
 function humanRemovalPlan(plan: unknown): string {
   if (!isRecord(plan)) return "Removal plan unavailable.\n";
-  const targets = Array.isArray(plan.targets) ? plan.targets.length : 0;
-  const actions = Array.isArray(plan.actions) ? plan.actions.length : 0;
-  const blocks = Array.isArray(plan.blocks) ? plan.blocks.filter(isRecord) : [];
-  const summary = `Removal plan: ${targets} target(s), ${actions} action(s), ${blocks.length} block(s).\n`;
-  const blockSummary =
-    blocks.length === 0
-      ? ""
-      : `${blocks
-          .map((block) => `- ${describeBlock(block)}`)
-          .join(
-            "\n",
-          )}\nResolve the blocks or use --force only where the plan marks a block overridable.\n`;
-  const details = Array.isArray(plan.warnings)
-    ? plan.warnings.filter(isRecord).flatMap((warning) => {
-        if (
-          warning.kind !== "plugin-impact" ||
-          !Array.isArray(warning.affectedResources) ||
-          !isRecord(warning.antigravity) ||
-          !isRecord(warning.antigravity.scope) ||
-          !isRecord(warning.target)
-        )
-          return [];
-        return [
-          terminalText(
-            `Antigravity ${String(warning.pluginId)} · ${String(warning.antigravity.scope.kind)} · ${String(warning.antigravity.root)} · ${describeTarget(warning.target)}`,
-          ) +
-            "\n" +
-            terminalText(warning.affectedResources.join(", ")) +
-            "\n",
-        ];
-      })
-    : [];
-  if (Array.isArray(plan.actions))
-    for (const action of plan.actions.filter(isRecord)) {
-      if (isRecord(action.codexClone) && Array.isArray(action.effects))
-        details.push(
-          terminalText(
-            describeInvocation(action.invocation) +
-              ". Network required to verify published Git data at " +
-              String(action.codexClone.origin) +
-              ". Codex removes the cache and edits configuration at " +
-              action.effects
-                .filter(isRecord)
-                .map((e) => String(e.path))
-                .join(", "),
-          ) + "\n",
-        );
-    }
+  const { summary, blockSummary } = planSummary(plan, "Removal");
+  const details = recordList(plan.warnings).flatMap((warning) => {
+    if (
+      warning.kind !== "plugin-impact" ||
+      !Array.isArray(warning.affectedResources) ||
+      !isRecord(warning.antigravity) ||
+      !isRecord(warning.antigravity.scope) ||
+      !isRecord(warning.target)
+    )
+      return [];
+    return [
+      terminalText(
+        `Antigravity ${String(warning.pluginId)} · ${String(warning.antigravity.scope.kind)} · ${String(warning.antigravity.root)} · ${describeTarget(warning.target)}`,
+      ) +
+        "\n" +
+        terminalText(warning.affectedResources.join(", ")) +
+        "\n",
+    ];
+  });
+  for (const action of recordList(plan.actions)) {
+    if (isRecord(action.codexClone) && Array.isArray(action.effects))
+      details.push(
+        terminalText(
+          describeInvocation(action.invocation) +
+            ". Network required to verify published Git data at " +
+            String(action.codexClone.origin) +
+            ". Codex removes the cache and edits configuration at " +
+            action.effects
+              .filter(isRecord)
+              .map((e) => String(e.path))
+              .join(", "),
+        ) + "\n",
+      );
+  }
   return `${summary}${details.join("")}${blockSummary}${approvalGuidance(plan)}`;
 }
 
 function approvalGuidance(plan: Record<string, unknown>): string {
-  const actions = Array.isArray(plan.actions)
-    ? plan.actions.filter(isRecord)
-    : [];
-  const approvals = actions.flatMap((action) =>
-    Array.isArray(action.approvals) ? action.approvals.filter(isRecord) : [],
-  );
+  const actions = recordList(plan.actions);
+  const approvals = actions.flatMap((action) => recordList(action.approvals));
   const guidance: string[] = [];
   if (
     approvals.some((approval) => approval.kind === "brute-force-confirmation")
@@ -1905,9 +1849,6 @@ function isInventory(
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 if (isMainModule(import.meta.url, process.argv[1])) void main();
 
 function isMainModule(

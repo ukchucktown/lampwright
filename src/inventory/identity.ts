@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { stableId } from "../model/targets.js";
+import { compareText } from "../model/order.js";
 
 import { stringifyModel } from "../model/json.js";
 import type {
@@ -17,16 +18,7 @@ interface StrongGroupCandidate {
   readonly installations: readonly Installation[];
 }
 
-export function stableId(prefix: string, ...parts: readonly string[]): string {
-  const hash = createHash("sha256");
-  for (const part of parts) {
-    hash.update(String(Buffer.byteLength(part, "utf8")));
-    hash.update(":");
-    hash.update(part);
-  }
-  return `${prefix}-${hash.digest("hex").slice(0, 24)}`;
-}
-
+export { stableId } from "../model/targets.js";
 export function groupInstallations(
   installations: readonly Installation[],
 ): readonly LogicalSkill[] {
@@ -184,6 +176,24 @@ function compareInstallation(left: Installation, right: Installation): number {
   return compareText(left.id, right.id);
 }
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+export function skillHints(
+  name: string,
+  contentHash: string | null,
+): WeakIdentityEvidence[] {
+  const weakEvidence: WeakIdentityEvidence[] = [
+    {
+      strength: "weak",
+      kind: "name",
+      normalizedName: name.normalize("NFKC").toLowerCase(),
+    },
+  ];
+  if (contentHash !== null) {
+    weakEvidence.push({
+      strength: "weak",
+      kind: "content-hash",
+      algorithm: "sha256",
+      digest: contentHash,
+    });
+  }
+  return weakEvidence;
 }

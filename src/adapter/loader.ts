@@ -1,3 +1,4 @@
+import { compareText } from "../model/order.js";
 import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -366,8 +367,4 @@ function currentAdapterPlatform(): AdapterPlatform {
 
 function sourcePath(source: CompiledAdapterSource): string | null {
   return source.kind === "local" ? source.path : null;
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

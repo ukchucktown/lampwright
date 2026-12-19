@@ -7,7 +7,7 @@ import {
   resolvedArgumentSafetyIssue,
 } from "./command-safety.js";
 
-const nonEmptyString = z
+export const nonEmptyString = z
   .string()
   .refine((value) => value.trim().length > 0, "must not be blank");
 const absoluteFilesystemPath = nonEmptyString.refine(
@@ -27,7 +27,7 @@ const exactPackageName = z
     /^(?:@[a-z\d](?:[a-z\d._~-]*[a-z\d])?\/)?[a-z\d](?:[a-z\d._~-]*[a-z\d])?$/,
     "must be an exact npm package identifier",
   );
-const timestamp = z.iso.datetime({ offset: true });
+export const timestamp = z.iso.datetime({ offset: true });
 const modelId = nonEmptyString;
 const jsonObject = z.record(z.string(), z.json());
 
@@ -173,7 +173,7 @@ export const protectionStatusSchema = z.strictObject({
   filesystem: filesystemProtectionSchema,
 });
 
-const artifactTypeSchema = z.discriminatedUnion("kind", [
+export const artifactTypeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("file") }),
   z.strictObject({ kind: z.literal("directory") }),
   z.strictObject({
@@ -216,20 +216,22 @@ export const sourceReferenceSchema = z.strictObject({
   url: z.url().nullable(),
 });
 
-const pluginReferenceSchema = z.strictObject({
+export const pluginReferenceSchema = z.strictObject({
   id: nonEmptyString,
   version: nonEmptyString.nullable(),
 });
 
-const managerReferenceSchema = z.strictObject({ id: nonEmptyString });
+export const managerReferenceSchema = z.strictObject({ id: nonEmptyString });
+
+const pluginTargetSchema = z.strictObject({
+  kind: z.literal("plugin"),
+  pluginBoundaryId: nonEmptyString,
+});
 
 export const removalTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("installation"), installationId: modelId }),
   z.strictObject({ kind: z.literal("logical-skill"), logicalSkillId: modelId }),
-  z.strictObject({
-    kind: z.literal("plugin"),
-    pluginBoundaryId: nonEmptyString,
-  }),
+  pluginTargetSchema,
   z.strictObject({ kind: z.literal("source-group"), groupId: modelId }),
 ]);
 
@@ -298,44 +300,35 @@ const executableCommandSchema = z.strictObject({
   arguments: z.array(commandArgument),
 });
 
+const workingDirectorySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("exact"), path: absoluteFilesystemPath }),
+  z.strictObject({ kind: z.literal("isolated-temporary") }),
+]);
+
 const managedRemovalInvocationSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("direct"),
     command: executableCommandSchema,
-    workingDirectory: z
-      .discriminatedUnion("kind", [
-        z.strictObject({
-          kind: z.literal("exact"),
-          path: absoluteFilesystemPath,
-        }),
-        z.strictObject({ kind: z.literal("isolated-temporary") }),
-      ])
-      .nullable()
-      .optional(),
+    workingDirectory: workingDirectorySchema.nullable().optional(),
   }),
   z.strictObject({
     kind: z.literal("ephemeral-package"),
     packageExecution: packageExecutionSchema,
     packageArguments: z.array(commandArgument),
   }),
-]);
-
-const updateWorkingDirectorySchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("exact"), path: absoluteFilesystemPath }),
-  z.strictObject({ kind: z.literal("isolated-temporary") }),
 ]);
 
 const managedUpdateInvocationSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("direct"),
     command: executableCommandSchema,
-    workingDirectory: updateWorkingDirectorySchema,
+    workingDirectory: workingDirectorySchema,
   }),
   z.strictObject({
     kind: z.literal("ephemeral-package"),
     packageExecution: packageExecutionSchema,
     packageArguments: z.array(commandArgument),
-    workingDirectory: updateWorkingDirectorySchema,
+    workingDirectory: workingDirectorySchema,
   }),
 ]);
 
@@ -353,6 +346,12 @@ const recordPointer = z
     "expected a resolved RFC 6901 record pointer",
   );
 
+const commandSuccessSchema = z.strictObject({
+  kind: z.literal("command-succeeds"),
+  command: executableCommandSchema,
+  successExitCodes: z.array(z.number().int().min(0).max(255)).min(1),
+});
+
 const managedVerificationEvidenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("path-absent"), path: nonEmptyString }),
   z.strictObject({
@@ -365,11 +364,7 @@ const managedVerificationEvidenceSchema = z.discriminatedUnion("kind", [
     kind: z.literal("owner-state-absent"),
     externalId: nonEmptyString,
   }),
-  z.strictObject({
-    kind: z.literal("command-succeeds"),
-    command: executableCommandSchema,
-    successExitCodes: z.array(z.number().int().min(0).max(255)).min(1),
-  }),
+  commandSuccessSchema,
 ]);
 
 const adapterExecutionTrustSchema = z.discriminatedUnion("kind", [
@@ -444,11 +439,7 @@ const managedUpdateVerificationEvidenceSchema = z.discriminatedUnion("kind", [
     recordPointer,
     value: z.union([nonEmptyString, z.number().finite()]),
   }),
-  z.strictObject({
-    kind: z.literal("command-succeeds"),
-    command: executableCommandSchema,
-    successExitCodes: z.array(z.number().int().min(0).max(255)).min(1),
-  }),
+  commandSuccessSchema,
 ]);
 
 const antigravityCheckoutSchema = z.strictObject({
@@ -472,6 +463,11 @@ const codexCloneSchema = z.strictObject({
   refs: z.string().regex(/^[a-f0-9]{64}$/),
   network: z.literal("required"),
 });
+const availabilitySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("available") }),
+  z.strictObject({ kind: z.literal("unavailable"), reason: nonEmptyString }),
+]);
+
 export const managedUpdateEvidenceSchema = z.strictObject({
   codexClone: codexCloneSchema.optional(),
   antigravity: z
@@ -494,10 +490,7 @@ export const managedUpdateEvidenceSchema = z.strictObject({
     .optional(),
   adapterId: nonEmptyString,
   operationId: nonEmptyString,
-  availability: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("available") }),
-    z.strictObject({ kind: z.literal("unavailable"), reason: nonEmptyString }),
-  ]),
+  availability: availabilitySchema,
   trust: adapterExecutionTrustSchema,
   owner: managedOwnershipSchema,
   externalId: nonEmptyString,
@@ -543,13 +536,7 @@ const managedRemovalEvidenceSchema = z.strictObject({
   codexClone: codexCloneSchema.optional(),
   adapterId: nonEmptyString,
   operationId: nonEmptyString,
-  availability: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("available") }),
-    z.strictObject({
-      kind: z.literal("unavailable"),
-      reason: nonEmptyString,
-    }),
-  ]),
+  availability: availabilitySchema,
   trust: adapterExecutionTrustSchema,
   externalId: nonEmptyString.nullable(),
   invocation: managedRemovalInvocationSchema,
@@ -649,14 +636,8 @@ const nativeControlDocumentEvidenceSchema = z.strictObject({
 });
 
 const operationAvailabilitySchema = z.strictObject({
-  disable: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("available") }),
-    z.strictObject({ kind: z.literal("unavailable"), reason: nonEmptyString }),
-  ]),
-  enable: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("available") }),
-    z.strictObject({ kind: z.literal("unavailable"), reason: nonEmptyString }),
-  ]),
+  disable: availabilitySchema,
+  enable: availabilitySchema,
 });
 
 /** Canonical persisted shape for Harness Exposure evidence. */
@@ -916,6 +897,19 @@ export const harnessExposureSchema = z
     }
   });
 
+const skillFields = {
+  skill: skillDescriptorSchema,
+  identity: skillIdentitySchema,
+  source: sourceReferenceSchema.nullable(),
+  plugin: pluginReferenceSchema.nullable(),
+  manager: managerReferenceSchema.nullable(),
+  adapterId: nonEmptyString.nullable(),
+};
+const artifactFields = {
+  location: artifactLocationSchema,
+  contentHash: nonEmptyString.nullable(),
+  modifiedAt: timestamp.nullable(),
+};
 export const installationSchema = z
   .strictObject({
     id: modelId,
@@ -925,21 +919,14 @@ export const installationSchema = z
       "standalone-project-skill",
     ]),
     status: z.enum(["active", "broken", "unresolved"]),
-    skill: skillDescriptorSchema,
-    identity: skillIdentitySchema,
-    source: sourceReferenceSchema.nullable(),
-    plugin: pluginReferenceSchema.nullable(),
-    manager: managerReferenceSchema.nullable(),
-    adapterId: nonEmptyString.nullable(),
+    ...skillFields,
     pluginBoundaryId: nonEmptyString.nullable(),
     agentId: nonEmptyString,
     exposedTo: z.array(nonEmptyString),
     harnessExposures: z.array(harnessExposureSchema),
     suspension: suspensionEvidenceSchema,
     scope: scopeSchema,
-    location: artifactLocationSchema,
-    contentHash: nonEmptyString.nullable(),
-    modifiedAt: timestamp.nullable(),
+    ...artifactFields,
     ownership: ownershipSchema,
     protection: protectionStatusSchema,
     agentDestinations: z
@@ -987,17 +974,10 @@ const ordinaryFindingSchema = z.strictObject({
     "cache-or-vendor-artifact",
     "unknown",
   ]),
-  skill: skillDescriptorSchema,
-  identity: skillIdentitySchema,
-  source: sourceReferenceSchema.nullable(),
-  plugin: pluginReferenceSchema.nullable(),
-  manager: managerReferenceSchema.nullable(),
-  adapterId: nonEmptyString.nullable(),
+  ...skillFields,
   agentId: nonEmptyString.nullable(),
   scope: scopeSchema.nullable(),
-  location: artifactLocationSchema,
-  contentHash: nonEmptyString.nullable(),
-  modifiedAt: timestamp.nullable(),
+  ...artifactFields,
   ownership: ownershipSchema,
   protection: protectionStatusSchema,
   tags: z.array(nonEmptyString),
@@ -1007,17 +987,10 @@ const ordinaryFindingSchema = z.strictObject({
 const systemFindingSchema = z.strictObject({
   id: modelId,
   classification: z.literal("system-skill"),
-  skill: skillDescriptorSchema,
-  identity: skillIdentitySchema,
-  source: sourceReferenceSchema.nullable(),
-  plugin: pluginReferenceSchema.nullable(),
-  manager: managerReferenceSchema.nullable(),
-  adapterId: nonEmptyString.nullable(),
+  ...skillFields,
   agentId: nonEmptyString,
   scope: scopeSchema.nullable(),
-  location: artifactLocationSchema,
-  contentHash: nonEmptyString.nullable(),
-  modifiedAt: timestamp.nullable(),
+  ...artifactFields,
   ownership: agentRuntimeOwnershipSchema,
   protection: z.strictObject({
     git: gitProtectionSchema,
@@ -1294,10 +1267,7 @@ const planBlockSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("runtime-default-plugin"),
-    target: z.strictObject({
-      kind: z.literal("plugin"),
-      pluginBoundaryId: nonEmptyString,
-    }),
+    target: pluginTargetSchema,
     pluginId: nonEmptyString,
     exposedTo: z.array(nonEmptyString),
     overridable: z.literal(false),
@@ -1327,10 +1297,7 @@ const planBlockSchema = z.discriminatedUnion("kind", [
     kind: z.literal("plugin-boundary"),
     target: removalTargetSchema,
     pluginId: nonEmptyString,
-    alternative: z.strictObject({
-      kind: z.literal("plugin"),
-      pluginBoundaryId: nonEmptyString,
-    }),
+    alternative: pluginTargetSchema,
     overridable: z.literal(false),
   }),
   z.strictObject({

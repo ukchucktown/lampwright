@@ -14,12 +14,6 @@ import {
 
 import type { NativeConfigurationMutation } from "../availability/types.js";
 
-export async function prepareAvailabilityMutation(
-  mutation: NativeConfigurationMutation,
-): Promise<Buffer> {
-  return prepareAvailabilityMutations([mutation]);
-}
-
 export async function prepareAvailabilityMutations(
   mutations: readonly [
     NativeConfigurationMutation,

@@ -1,3 +1,5 @@
+import { compareText } from "../model/order.js";
+import { deepFreeze } from "../model/json.js";
 import { posix, win32 } from "node:path";
 
 import { isCommandCapable } from "./commands.js";
@@ -1430,18 +1432,4 @@ function comparePlatform(
   right: AdapterPlatform,
 ): number {
   return platformOrder[left] - platformOrder[right];
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function deepFreeze<Value>(value: Value): Value {
-  if (typeof value !== "object" || value === null || Object.isFrozen(value)) {
-    return value;
-  }
-  for (const child of Object.values(value)) {
-    deepFreeze(child);
-  }
-  return Object.freeze(value);
 }

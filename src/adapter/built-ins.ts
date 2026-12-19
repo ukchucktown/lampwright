@@ -99,17 +99,43 @@ export const ANTIGRAVITY_EXECUTABLE = "agy";
 export const GEMINI_CLI_ADAPTER_ID = "gemini-cli";
 export const GEMINI_CLI_EXECUTABLE = "gemini";
 
+const externalIdArgument = { kind: "value", from: "externalId" } as const;
+function argumentTemplates(...args: (string | typeof externalIdArgument)[]) {
+  return args.map((arg) =>
+    typeof arg === "string" ? { kind: "literal" as const, value: arg } : arg,
+  );
+}
+function argumentsFor(
+  templates: ReturnType<typeof argumentTemplates>,
+  externalId: string,
+) {
+  return templates.map((arg) =>
+    arg.kind === "literal" ? arg.value : externalId,
+  );
+}
+
+function geminiUninstallTemplates(scope: "user" | "workspace" | "extension") {
+  return scope === "extension"
+    ? argumentTemplates("extensions", "uninstall", externalIdArgument)
+    : argumentTemplates(
+        "skills",
+        "uninstall",
+        externalIdArgument,
+        "--scope",
+        scope,
+      );
+}
 export function geminiSkillUninstallArguments(
   scope: "user" | "workspace",
   name: string,
 ): readonly string[] {
-  return ["skills", "uninstall", name, "--scope", scope];
+  return argumentsFor(geminiUninstallTemplates(scope), name);
 }
 
 export function geminiExtensionUninstallArguments(
   name: string,
 ): readonly string[] {
-  return ["extensions", "uninstall", name];
+  return argumentsFor(geminiUninstallTemplates("extension"), name);
 }
 
 export function geminiExtensionUpdateArguments(
@@ -119,20 +145,13 @@ export function geminiExtensionUpdateArguments(
 }
 
 function codexPluginRemoveArgumentTemplates() {
-  return [
-    { kind: "literal" as const, value: "plugin" },
-    { kind: "literal" as const, value: "remove" },
-    { kind: "value" as const, from: "externalId" as const },
-    { kind: "literal" as const, value: "--json" },
-  ];
+  return argumentTemplates("plugin", "remove", externalIdArgument, "--json");
 }
 
 export function codexPluginRemoveArguments(
   externalId: string,
 ): readonly string[] {
-  return codexPluginRemoveArgumentTemplates().map((argument) =>
-    argument.kind === "literal" ? argument.value : externalId,
-  );
+  return argumentsFor(codexPluginRemoveArgumentTemplates(), externalId);
 }
 
 const codexPlugins = {
@@ -167,22 +186,23 @@ const codexPlugins = {
 export type ClaudeCodePluginScope = "user" | "project" | "local";
 
 function claudePluginUninstallArgumentTemplates(scope: ClaudeCodePluginScope) {
-  return [
-    { kind: "literal" as const, value: "plugin" },
-    { kind: "literal" as const, value: "uninstall" },
-    { kind: "value" as const, from: "externalId" as const },
-    { kind: "literal" as const, value: "--scope" },
-    { kind: "literal" as const, value: scope },
-    { kind: "literal" as const, value: "--yes" },
-  ];
+  return argumentTemplates(
+    "plugin",
+    "uninstall",
+    externalIdArgument,
+    "--scope",
+    scope,
+    "--yes",
+  );
 }
 
 export function claudeCodePluginUninstallArguments(
   scope: ClaudeCodePluginScope,
   externalId: string,
 ): readonly string[] {
-  return claudePluginUninstallArgumentTemplates(scope).map((argument) =>
-    argument.kind === "literal" ? argument.value : externalId,
+  return argumentsFor(
+    claudePluginUninstallArgumentTemplates(scope),
+    externalId,
   );
 }
 
@@ -221,48 +241,32 @@ const claudeCodePlugins = {
 } as const;
 
 function removalArgumentTemplates(scope: "global" | "project") {
-  return [
-    { kind: "literal" as const, value: "remove" },
-    { kind: "value" as const, from: "externalId" as const },
+  return argumentTemplates(
+    "remove",
+    externalIdArgument,
     ...(scope === "global"
-      ? [
-          { kind: "literal" as const, value: "--global" },
-          { kind: "literal" as const, value: "--agent" },
-          ...VERCEL_SKILLS_GLOBAL_AGENT_IDS.map((value) => ({
-            kind: "literal" as const,
-            value,
-          })),
-        ]
+      ? ["--global", "--agent", ...VERCEL_SKILLS_GLOBAL_AGENT_IDS]
       : []),
-    { kind: "literal" as const, value: "--yes" },
-  ];
+    "--yes",
+  );
 }
 
 export function vercelSkillsRemovalArguments(
   scope: "global" | "project",
   externalId: string,
 ): readonly string[] {
-  return removalArgumentTemplates(scope).map((argument) =>
-    argument.kind === "literal" ? argument.value : externalId,
-  );
+  return argumentsFor(removalArgumentTemplates(scope), externalId);
 }
 
 function updateArgumentTemplates(scope: "global" | "project") {
-  return [
-    { kind: "literal" as const, value: "update" },
-    { kind: "value" as const, from: "externalId" as const },
-    { kind: "literal" as const, value: `--${scope}` },
-    { kind: "literal" as const, value: "--yes" },
-  ];
+  return argumentTemplates("update", externalIdArgument, `--${scope}`, "--yes");
 }
 
 export function vercelSkillsUpdateArguments(
   scope: "global" | "project",
   externalId: string,
 ): readonly string[] {
-  return updateArgumentTemplates(scope).map((argument) =>
-    argument.kind === "literal" ? argument.value : externalId,
-  );
+  return argumentsFor(updateArgumentTemplates(scope), externalId);
 }
 
 const vercelSkills = {
@@ -365,14 +369,8 @@ export const VERCEL_SKILLS_UPDATE_AUTHORITY_HASH = createHash("sha256")
   .digest("hex");
 
 const claudeCodePluginsContent = `${JSON.stringify(claudeCodePlugins, null, 2)}\n`;
-export const CLAUDE_CODE_PLUGIN_ADAPTER_HASH = createHash("sha256")
-  .update(claudeCodePluginsContent)
-  .digest("hex");
 
 const codexPluginsContent = `${JSON.stringify(codexPlugins, null, 2)}\n`;
-export const CODEX_PLUGIN_ADAPTER_HASH = createHash("sha256")
-  .update(codexPluginsContent)
-  .digest("hex");
 
 const geminiCli = {
   schemaVersion: 1,
@@ -386,68 +384,27 @@ const geminiCli = {
       executable: { default: GEMINI_CLI_EXECUTABLE },
     },
   ],
-  actions: [
-    {
-      id: "uninstall-user-skill",
+  actions: (["user", "workspace", "extension"] as const).map((scope) => {
+    const id =
+      scope === "extension"
+        ? "uninstall-extension"
+        : `uninstall-${scope}-skill`;
+    return {
+      id,
       kind: "managed",
-      ownerKind: "manager",
-      operationId: "uninstall-user-skill",
+      ownerKind: scope === "extension" ? "plugin" : "manager",
+      operationId: id,
       requiresProbes: ["gemini-executable"],
       command: {
         default: {
           executable: GEMINI_CLI_EXECUTABLE,
-          arguments: [
-            { kind: "literal", value: "skills" },
-            { kind: "literal", value: "uninstall" },
-            { kind: "value", from: "externalId" },
-            { kind: "literal", value: "--scope" },
-            { kind: "literal", value: "user" },
-          ],
+          arguments: geminiUninstallTemplates(scope),
         },
       },
-    },
-    {
-      id: "uninstall-workspace-skill",
-      kind: "managed",
-      ownerKind: "manager",
-      operationId: "uninstall-workspace-skill",
-      requiresProbes: ["gemini-executable"],
-      command: {
-        default: {
-          executable: GEMINI_CLI_EXECUTABLE,
-          arguments: [
-            { kind: "literal", value: "skills" },
-            { kind: "literal", value: "uninstall" },
-            { kind: "value", from: "externalId" },
-            { kind: "literal", value: "--scope" },
-            { kind: "literal", value: "workspace" },
-          ],
-        },
-      },
-    },
-    {
-      id: "uninstall-extension",
-      kind: "managed",
-      ownerKind: "plugin",
-      operationId: "uninstall-extension",
-      requiresProbes: ["gemini-executable"],
-      command: {
-        default: {
-          executable: GEMINI_CLI_EXECUTABLE,
-          arguments: [
-            { kind: "literal", value: "extensions" },
-            { kind: "literal", value: "uninstall" },
-            { kind: "value", from: "externalId" },
-          ],
-        },
-      },
-    },
-  ],
+    };
+  }),
 } as const;
 const geminiCliContent = `${JSON.stringify(geminiCli, null, 2)}\n`;
-export const GEMINI_CLI_ADAPTER_HASH = createHash("sha256")
-  .update(geminiCliContent)
-  .digest("hex");
 
 const antigravityPlugins = {
   schemaVersion: 1,

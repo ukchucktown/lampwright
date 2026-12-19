@@ -1,3 +1,4 @@
+import { isRecord } from "../model/json.js";
 import { readFile } from "node:fs/promises";
 
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
@@ -71,8 +72,4 @@ async function createValidators(): Promise<AdapterValidators> {
     v1: ajv.getSchema<AdapterDefinitionV1>(schemaV1.$id)!,
     v2: ajv.compile<AdapterDefinitionV2>(schemaV2),
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
