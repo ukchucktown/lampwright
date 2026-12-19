@@ -967,3 +967,495 @@ describe("Whole-repository Codex marketplace review and execution", () => {
     expect(await readFile(config, "utf8")).toBe(configText);
   });
 });
+
+describe("Direct Codex Plugins in a shared local marketplace", () => {
+  // Exercise the order where an ordinary removal changes the next clone's configuration.
+  const ordinaryFirst: typeof plan = (inventory, intent) => {
+    const review = plan(inventory, intent);
+    const direct = (a: (typeof review.actions)[number]) =>
+      Number(a.kind === "managed-removal" && !!a.codexClone);
+    return {
+      ...review,
+      actions: [...review.actions].sort((a, b) => direct(a) - direct(b)),
+    };
+  };
+  async function setup() {
+    const { env, git, json, scanner, config, runner } =
+      await marketplaceFixture();
+    const root = join(
+      env.home,
+      ".claude",
+      "plugins",
+      "marketplaces",
+      "direct-skills",
+    );
+    const catalog = join(root, ".claude-plugin", "marketplace.json");
+    const names = ["pstack", "mattpocock-skills"];
+    const urls = [
+      "https://github.com/backnotprop/pstack.git",
+      "https://github.com/mattpocock/skills.git",
+    ];
+    const plugins = names.map((name, i) => ({
+      name,
+      source: { source: "url", url: urls[i], ref: "main" },
+    }));
+    await json(catalog, { name: "direct-skills", plugins });
+    const header =
+      '[marketplaces.direct-skills]\nsource_type = "local"\nsource = ' +
+      JSON.stringify(root) +
+      "\n";
+    const tables = names.map(
+      (name) => '[plugins."' + name + '@direct-skills"]\nenabled = true\n',
+    );
+    await writeFile(config, header + tables.join(""));
+    const source = (name: string) => join(env.root, "direct", name);
+    const cache = (name: string) =>
+      join(
+        env.home,
+        ".codex",
+        "plugins",
+        "cache",
+        "direct-skills",
+        name,
+        "1.0.0",
+      );
+    for (const [i, name] of names.entries()) {
+      const dir = source(name);
+      await json(join(dir, i === 0 ? "" : ".claude-plugin", "plugin.json"), {
+        name,
+        version: "1.0.0",
+        ...(i === 0
+          ? {
+              $schema:
+                "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            }
+          : {}),
+      });
+      await git(dir, "init", "-q", "-b", "main");
+      await git(dir, "add", ".");
+      await git(
+        dir,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "Initial",
+      );
+      await git(dir, "tag", "published");
+      await git(env.root, "clone", "--no-local", dir, cache(name));
+      await git(cache(name), "remote", "set-url", "origin", urls[i]!);
+    }
+    const scan = () => scanner.scan({});
+    const inventory = await scan();
+    const selected = inventory.plugins.find(
+      (p) => p.pluginId === "pstack@direct-skills",
+    )!;
+    const target = { kind: "plugin" as const, pluginBoundaryId: selected.id };
+    const update = async () =>
+      planUpdate(await scan(), { target, force: true });
+    const remove = async () =>
+      plan(await scan(), {
+        kind: "targets",
+        targets: [target],
+        mode: "managed-first",
+        force: false,
+      });
+    const now = () => new Date(0);
+    const owner = vi.fn(async (args: readonly string[]) => {
+      if (args[1] === "remove") {
+        await rm(dirname(cache("pstack")), { recursive: true });
+        await writeFile(config, header + tables[1]);
+      }
+      return 0;
+    });
+    const execution = createExecutionModule({
+      scan,
+      replan: ordinaryFirst,
+      replanUpdate: planUpdate,
+      now,
+      stateRoot: env.state,
+      quarantine: createQuarantineModule({
+        stateRoot: env.state,
+        now,
+        createId: () => "unused",
+        fileSystem: nodeQuarantineFileSystem,
+      }),
+      processRunner: {
+        async run({ command, cwd }) {
+          if (command.executable === "git") {
+            const args = command.arguments.map((arg) => {
+              const name = names[urls.indexOf(arg)];
+              if (name) return pathToFileURL(source(name)).href;
+              if (arg.includes("://"))
+                throw new Error("Unexpected network URL in an isolated test");
+              return arg;
+            });
+            return {
+              exitCode: 0,
+              stdout: await git(cwd!, ...args),
+              stderr: "",
+            };
+          }
+          expect(command.executable).toBe("codex");
+          return {
+            exitCode: await owner(command.arguments),
+            stdout: "",
+            stderr: "",
+          };
+        },
+      },
+      inspectGitProtection: (path, type) =>
+        inspectGitProtection(path, type?.kind === "directory", runner),
+      auditWriter: { write: vi.fn() },
+      updateAuditWriter: { write: vi.fn() },
+      packageTrustStore: { isTrusted: vi.fn(), trust: vi.fn() },
+    });
+    return {
+      inventory,
+      source,
+      env,
+      runner,
+      root,
+      execution,
+      owner,
+      git,
+      cache,
+      update,
+      remove,
+      config,
+      catalog,
+      scan,
+      header,
+      tables,
+      plugins,
+      json,
+    };
+  }
+  const approved = { grants: [{ kind: "confirmation" as const }] };
+  it("reviews all three owners without the neighboring Plugin", async () => {
+    const { env, runner, root, json, inventory } = await setup();
+    const name = "pstack";
+    const copy = inventory.plugins.find(
+      (p) => p.pluginId === "pstack@direct-skills",
+    )!;
+    const claude = join(env.home, ".claude", "plugins");
+    const installed = join(claude, "cache", "direct-skills", name, "1.0.0");
+    await json(join(installed, ".claude-plugin", "plugin.json"), {
+      name,
+      version: "1.0.0",
+    });
+    await json(join(claude, "installed_plugins.json"), {
+      version: 2,
+      plugins: {
+        [copy.pluginId]: [
+          { scope: "user", version: "1.0.0", installPath: installed },
+        ],
+      },
+    });
+    await json(join(claude, "known_marketplaces.json"), {
+      "direct-skills": {
+        source: { source: "directory", path: root },
+        installLocation: root,
+      },
+    });
+    const agy = join(env.home, ".gemini", "config", "plugins", name);
+    await json(join(agy, "plugin.json"), { name, version: "1" });
+    await json(join(env.config, "lampwright", "antigravity-updates.json"), {
+      version: 1,
+      plugins: [
+        {
+          name,
+          method: "install",
+          source: { github: "backnotprop/pstack" },
+          treeHash: await hashSkillDirectory(agy),
+          marketplace: {
+            id: copy.marketplace!.id,
+            pluginKey: copy.marketplace!.pluginKey,
+          },
+        },
+      ],
+    });
+    const scanner = createInventoryScanner({
+      now: () => new Date(0),
+      environment: {
+        homeDirectory: env.home,
+        workspaceDirectory: env.workspace,
+        configDirectory: env.config,
+        stateDirectory: env.state,
+        agentProcessEnvironment: { LOCALAPPDATA: env.state },
+      },
+      executablePresent: async () => true,
+      commandRunner: {
+        run: async (cmd) =>
+          cmd.executable === "claude"
+            ? { exitCode: 0, stdout: "2.1.224 (Claude Code)\n" }
+            : runner.run(cmd),
+      },
+    });
+    const review = planUpdate(await scanner.scan({}), {
+      target: { kind: "marketplace-plugin", pluginBoundaryId: copy.id },
+      force: false,
+    });
+    expect(review.blocks).toEqual([]);
+    expect(review.actions).toHaveLength(3);
+    expect(review.verificationChecks).toHaveLength(3);
+  }, 30000);
+  it("reviews each source separately and executes only the selected native commands", async () => {
+    const {
+      inventory,
+      execution,
+      owner,
+      update,
+      remove,
+      scan,
+      source,
+      cache,
+      git,
+    } = await setup();
+    for (const p of inventory.plugins.filter((p) =>
+      p.pluginId.endsWith("@direct-skills"),
+    )) {
+      const review = planUpdate(inventory, {
+        target: { kind: "marketplace-plugin", pluginBoundaryId: p.id },
+        force: false,
+      });
+      expect(review.blocks).toEqual([]);
+      expect(review.actions).toHaveLength(1);
+      expect(review.verificationChecks).toHaveLength(1);
+      expect(review.actions[0]?.operation.invocation).toMatchObject({
+        command: { arguments: ["plugin", "add", p.pluginId, "--json"] },
+      });
+    }
+    const upstream = source("pstack");
+    await writeFile(join(upstream, "new.txt"), "upstream");
+    await git(upstream, "add", ".");
+    await git(
+      upstream,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-qm",
+      "Change contents",
+    );
+    owner.mockImplementationOnce(async () => {
+      const installed = cache("pstack");
+      const origin = await git(installed, "remote", "get-url", "origin");
+      await rm(installed, { recursive: true });
+      await git(upstream, "clone", "--no-local", upstream, installed);
+      await git(installed, "remote", "set-url", "origin", origin);
+      return 0;
+    });
+    const result = await execution.executeUpdate(await update(), approved);
+    expect(result.pluginResults?.[0]?.status).toBe("updated");
+    expect(result.actionResults[0]).toMatchObject({ status: "succeeded" });
+    const removal = await remove();
+    expect(removal.blocks).toEqual([]);
+    const report = await execution.execute(removal, approved);
+    expect(report.actionResults[0]).toMatchObject({ status: "succeeded" });
+    expect(owner.mock.calls.flat()).toEqual([
+      ["plugin", "add", "pstack@direct-skills", "--json"],
+      ["plugin", "remove", "pstack@direct-skills", "--json"],
+    ]);
+    expect(
+      (await scan()).plugins.some(
+        (p) => p.pluginId === "mattpocock-skills@direct-skills",
+      ),
+    ).toBe(true);
+  }, 30000);
+  it("rejects disabled copies, stale plans, local files and ambiguous catalogs", async () => {
+    const {
+      execution,
+      owner,
+      update,
+      remove,
+      config,
+      header,
+      tables,
+      cache,
+      json,
+      catalog,
+      plugins,
+    } = await setup();
+    const review = await update();
+    await writeFile(config, header + tables.join("").replace("true", "false"));
+    expect((await update()).actions).toEqual([]);
+    await execution.executeUpdate(review, approved);
+    await writeFile(config, header + tables.join(""));
+    await writeFile(join(cache("pstack"), "draft"), "local");
+    expect((await remove()).actions).toEqual([]);
+    expect((await update()).actions).toEqual([]);
+    await rm(join(cache("pstack"), "draft"));
+    await json(catalog, {
+      name: "direct-skills",
+      plugins: [...plugins, plugins[0]],
+    });
+    expect((await update()).actions).toEqual([]);
+    expect(owner).not.toHaveBeenCalled();
+  }, 30000);
+  it.each(["verified", "unrelated edit", "failed command", "stale"])(
+    "tracks the shared configuration across ordinary and direct removals (%s)",
+    async (scenario) => {
+      const {
+        config,
+        header,
+        tables,
+        cache,
+        env,
+        owner,
+        json,
+        scan,
+        execution,
+      } = await setup();
+      const ordinary = join(
+        env.home,
+        ".codex",
+        "plugins",
+        "cache",
+        "local",
+        "ordinary",
+      );
+      await json(join(ordinary, "1.0.0", ".codex-plugin", "plugin.json"), {
+        name: "ordinary",
+        version: "1.0.0",
+      });
+      const settings =
+        '[other]\nwhen=2025-01-01\nlarge=9007199254740993\n"__proto__"="original"\n';
+      const remaining = settings + header;
+      const first = remaining + tables[0];
+      const original = first + '[plugins."ordinary@local"]\nenabled=true\n';
+      await writeFile(config, original);
+      const inventory = await scan();
+      const review = ordinaryFirst(inventory, {
+        kind: "targets",
+        mode: "managed-first",
+        force: false,
+        targets: inventory.plugins.map((p) => ({
+          kind: "plugin" as const,
+          pluginBoundaryId: p.id,
+        })),
+      });
+      expect(review.blocks).toEqual([]);
+      expect(review.actions).toHaveLength(2);
+      expect(review.actions[0]).toMatchObject({
+        owner: { pluginId: "ordinary@local" },
+      });
+      if (scenario === "stale")
+        await writeFile(config, original.replace("original", "changed"));
+      owner.mockImplementation(async (args) => {
+        const initial = args[2] === "ordinary@local";
+        await rm(initial ? ordinary : dirname(cache("pstack")), {
+          recursive: true,
+        });
+        await writeFile(
+          config,
+          initial
+            ? scenario === "unrelated edit"
+              ? first.replace("original", "changed")
+              : first
+            : remaining,
+        );
+        return scenario === "failed command" ? 1 : 0;
+      });
+      const result = await execution.execute(review, approved);
+      if (scenario === "verified") {
+        expect(result.actionResults.map((r) => r.status)).toEqual([
+          "succeeded",
+          "succeeded",
+        ]);
+        expect(await readFile(config, "utf8")).toBe(remaining);
+      } else {
+        expect(owner).toHaveBeenCalledTimes(scenario === "stale" ? 0 : 1);
+        expect(result.actionResults.some((r) => r.status === "succeeded")).toBe(
+          false,
+        );
+      }
+    },
+    30000,
+  );
+  it.each(["marketplace", "settings", "selected"])(
+    "rejects unexpected %s changes to the Codex configuration",
+    async (scenario) => {
+      const {
+        config,
+        header,
+        tables,
+        owner,
+        cache,
+        remove,
+        update,
+        execution,
+      } = await setup();
+      const settings = "model = 'original'\n";
+      await writeFile(config, settings + header + tables.join(""));
+      owner.mockImplementationOnce(async () => {
+        if (scenario === "marketplace") {
+          await rm(dirname(cache("pstack")), { recursive: true });
+          await writeFile(config, settings + tables[1]);
+        } else {
+          const original = settings + header + tables.join("");
+          await writeFile(
+            config,
+            scenario === "settings"
+              ? original.replace("original", "changed")
+              : original.replace(
+                  "enabled = true",
+                  "enabled = true\nother = true",
+                ),
+          );
+        }
+        return 0;
+      });
+      const result =
+        scenario === "marketplace"
+          ? await execution.execute(await remove(), approved)
+          : await execution.executeUpdate(await update(), approved);
+      expect(result.actionResults[0]).toMatchObject({
+        status: "failed",
+        error: { message: expect.stringContaining("settings outside") },
+      });
+    },
+    30000,
+  );
+  it("rejects a clean local commit even if the local tracking branch points to it", async () => {
+    const { cache, git, owner, execution, update } = await setup();
+    const installed = cache("pstack");
+    const unpublished = await git(
+      installed,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit-tree",
+      "HEAD^{tree}",
+      "-p",
+      "HEAD",
+      "-m",
+      "Unpublished",
+    );
+    await git(installed, "update-ref", "HEAD", unpublished);
+    await git(installed, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const review = await update();
+    expect(review.blocks).toEqual([]);
+    const result = await execution.executeUpdate(review, approved);
+    expect(result.actionResults[0]?.status).toBe("failed");
+    expect(owner).not.toHaveBeenCalled();
+  }, 30000);
+  it("blocks unpublished tags and detects a failed native command", async () => {
+    const { git, cache, owner, execution, update, remove } = await setup();
+    owner.mockResolvedValueOnce(1);
+    expect(
+      (await execution.executeUpdate(await update(), approved)).actionResults[0]
+        ?.status,
+    ).toBe("failed");
+    await git(cache("pstack"), "tag", "local");
+    expect(
+      (await execution.execute(await remove(), approved)).actionResults[0]
+        ?.status,
+    ).toBe("failed");
+    expect(owner).toHaveBeenCalledTimes(1);
+  }, 30000);
+});

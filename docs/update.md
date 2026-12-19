@@ -496,6 +496,107 @@ Leave the original `treeHash` in the configuration for subsequent Updates.
 Local edits block the next Update. A change to the source or marketplace
 association requires a new review of the clean baseline.
 
+### Share a local marketplace across agents
+
+You can use one local catalog for pstack and Matt Pocock’s Skills. Claude Code
+and Codex install each Plugin directly from its upstream repository. Each
+Antigravity copy needs its own association with the same catalog entry.
+
+Save this catalog in
+`~/.claude/plugins/marketplaces/direct-skills/.claude-plugin/marketplace.json`.
+On Windows, start at your user profile in place of `~`.
+
+```json
+{
+  "name": "direct-skills",
+  "owner": {
+    "name": "Local"
+  },
+  "plugins": [
+    {
+      "name": "pstack",
+      "description": "pstack",
+      "strict": false,
+      "source": {
+        "source": "url",
+        "url": "https://github.com/backnotprop/pstack.git",
+        "ref": "main"
+      }
+    },
+    {
+      "name": "mattpocock-skills",
+      "description": "Matt Pocock skills",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/mattpocock/skills.git",
+        "ref": "main"
+      }
+    }
+  ]
+}
+```
+
+For a new installation, register the same absolute directory with both agents.
+The shell example uses `market` for the directory that contains `.claude-plugin`.
+In PowerShell, set `$market = "$HOME/.claude/plugins/marketplaces/direct-skills"`
+and run the same agent commands.
+
+```sh
+market="$HOME/.claude/plugins/marketplaces/direct-skills"
+claude plugin marketplace add "$market"
+codex plugin marketplace add "$market" --json
+claude plugin install pstack@direct-skills --json
+codex plugin add pstack@direct-skills --json
+claude plugin install mattpocock-skills@direct-skills --json
+codex plugin add mattpocock-skills@direct-skills --json
+```
+
+Do not repeat the install commands for an existing copy. Codex can discard
+edits and enable a disabled Plugin.
+
+For each new Antigravity copy, export the committed files from the Codex clone
+to a separate empty directory. The clone is the version directory under
+`~/.codex/plugins/cache/direct-skills/<plugin>`. Replace the paths in this
+example with the clone path and an empty destination for that Plugin.
+The ZIP archive excludes Git metadata.
+
+```sh
+git -C "<clone>" archive --format=zip --output="<absolute archive path>" HEAD
+```
+
+Extract each archive into its own directory under a common parent.
+From that parent, run these commands.
+
+```sh
+agy plugin install ./pstack
+agy plugin import ./mattpocock-skills
+```
+
+Follow [the association procedure](#associate-the-installed-copies) for both
+Plugins. Add a `marketplace` object to the Matt Pocock entry too. Copy its
+`id` and `pluginKey` from the Matt Pocock marketplace entry. The Plugins share
+a marketplace ID, but each has a different Plugin key.
+
+To review one Plugin across all agents, select its marketplace row or run
+`lampwright update marketplace-plugin:<plugin-boundary-id> --dry-run`.
+To review one Codex copy, expand the row and press `u` on that copy.
+The equivalent command is `lampwright update plugin:<codex-boundary-id> --dry-run`.
+Use `lampwright remove plugin:<codex-boundary-id> --dry-run` for removal.
+
+After approval, Lampwright downloads the public repository to verify the
+installed commit, tags and Git objects. Codex then refreshes only the selected
+Plugin or removes its cache and configuration entry. A disabled copy blocks
+Update because the native refresh enables it. Local changes, extra versions
+and unpublished work block both commands, even with `--force`.
+
+Inventory marks a Codex Plugin from a local catalog with
+`codexLocalMarketplace: true`. Its Update never includes a neighbor.
+The JSON review includes `codexClone` on the Update operation or the Managed
+Removal action. It records the clone path, origin, installed commit (`head`),
+and SHA-256 digests of the Git references (`refs`), catalog (`catalogDigest`)
+and configuration (`configDigest`). The `network` field has the value
+`required`. See [ADR 0020](./adr/0020-direct-codex-plugins.md).
+
 ### Codex Plugins and filesystem ownership
 
 A marketplace groups Plugins by their recorded source. A Plugin row combines
@@ -505,7 +606,7 @@ copy. Ambiguous entries retain their individual boundaries.
 
 Update on a marketplace selects its installed Plugins across agents. Update
 on a Plugin selects the existing copies in that row. Claude Code receives a
-separate qualified update for each applicable Plugin and scope. Codex receives
+separate qualified update for each applicable Plugin and scope. For a Git marketplace, Codex receives
 one named Git marketplace upgrade because Codex can refresh every configured
 Plugin from that marketplace. The plan lists each additional Codex Plugin and
 the scope of every affected copy before confirmation. If Inventory cannot

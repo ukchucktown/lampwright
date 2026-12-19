@@ -1815,6 +1815,22 @@ function humanRemovalPlan(plan: unknown): string {
         ];
       })
     : [];
+  if (Array.isArray(plan.actions))
+    for (const action of plan.actions.filter(isRecord)) {
+      if (isRecord(action.codexClone) && Array.isArray(action.effects))
+        details.push(
+          terminalText(
+            describeInvocation(action.invocation) +
+              ". Network required to verify published Git data at " +
+              String(action.codexClone.origin) +
+              ". Codex removes the cache and edits configuration at " +
+              action.effects
+                .filter(isRecord)
+                .map((e) => String(e.path))
+                .join(", "),
+          ) + "\n",
+        );
+    }
   return `${summary}${details.join("")}${blockSummary}${approvalGuidance(plan)}`;
 }
 

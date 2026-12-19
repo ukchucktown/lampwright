@@ -82,11 +82,14 @@ export function marketplaceSelection(
     selected
       .filter(
         (plugin) =>
-          plugin.adapterId === CODEX_PLUGIN_ADAPTER_ID && plugin.marketplace,
+          plugin.adapterId === CODEX_PLUGIN_ADAPTER_ID &&
+          plugin.marketplace &&
+          !plugin.codexLocalMarketplace,
       )
       .map((plugin) => plugin.marketplace!.name),
   );
-  if (target.kind === "plugin" && !names.size) return null;
+  if (target.kind === "plugin" && !names.size && !anchor?.codexLocalMarketplace)
+    return null;
   const selectedIds = new Set(selected.map((plugin) => plugin.id));
   const additional = inventory.plugins.filter(
     (plugin) =>
@@ -126,6 +129,34 @@ export function approvedCheckout(
   git: GitProtection,
 ): boolean {
   const invocation = operation.invocation;
+  const direct = operation.codexClone;
+  if (direct) {
+    const id = operation.externalId;
+    return (
+      operation.adapterId === CODEX_PLUGIN_ADAPTER_ID &&
+      operation.operationId === "refresh-plugin" &&
+      operation.owner.kind === "plugin" &&
+      operation.owner.pluginId === id &&
+      operation.scope.kind === "user" &&
+      operation.network.kind === "required" &&
+      operation.source.url === direct.origin &&
+      operation.ref === "main" &&
+      invocation.kind === "direct" &&
+      invocation.workingDirectory.kind === "isolated-temporary" &&
+      invocation.command.executable === CODEX_EXECUTABLE &&
+      JSON.stringify(invocation.command.arguments) ===
+        JSON.stringify(["plugin", "add", id, "--json"]) &&
+      git.kind === "protected" &&
+      checkoutPathKey(git.worktreeRoot) === checkoutPathKey(direct.path) &&
+      operation.effects.some(
+        (e) =>
+          e.kind === "codex-marketplace-checkout" &&
+          e.path === direct.path &&
+          e.protection.git.kind === "protected" &&
+          e.protection.git.worktreeRoot === git.worktreeRoot,
+      )
+    );
+  }
   const checkout = operation.antigravity?.checkout;
   if (checkout) {
     const name = operation.externalId;
@@ -251,7 +282,9 @@ export function groupMarketplaceUpdates(
         reason: plugin.marketplace.antigravityIssue,
       });
     const siblings =
-      plugin.adapterId === CODEX_PLUGIN_ADAPTER_ID && plugin.marketplace
+      plugin.update.kind === "managed" &&
+      isMarketplaceUpgrade(plugin.update.operation) &&
+      plugin.marketplace
         ? members.filter(
             (member) =>
               member.adapterId === plugin.adapterId &&

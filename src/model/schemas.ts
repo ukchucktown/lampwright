@@ -459,7 +459,21 @@ const antigravityCheckoutSchema = z.strictObject({
   branch: nonEmptyString,
 });
 
+const codexCloneSchema = z.strictObject({
+  path: absoluteFilesystemPath,
+  origin: z
+    .string()
+    .regex(
+      /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.git$/,
+    ),
+  head: z.string().regex(/^[a-f0-9]{40}$/),
+  catalogDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  configDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  refs: z.string().regex(/^[a-f0-9]{64}$/),
+  network: z.literal("required"),
+});
 export const managedUpdateEvidenceSchema = z.strictObject({
+  codexClone: codexCloneSchema.optional(),
   antigravity: z
     .strictObject({
       checkout: antigravityCheckoutSchema.optional(),
@@ -526,6 +540,7 @@ const managedRemovalEffectSchema = z.strictObject({
 });
 
 const managedRemovalEvidenceSchema = z.strictObject({
+  codexClone: codexCloneSchema.optional(),
   adapterId: nonEmptyString,
   operationId: nonEmptyString,
   availability: z.discriminatedUnion("kind", [
@@ -1114,6 +1129,7 @@ export const pluginSettingsRecordSnapshotSchema = z.discriminatedUnion(
 );
 
 const pluginBoundarySchema = z.strictObject({
+  codexLocalMarketplace: z.literal(true).optional(),
   antigravity: z
     .strictObject({
       scope: scopeSchema,
@@ -1206,6 +1222,7 @@ const removalActionBase = {
 };
 
 const managedRemovalActionSchema = z.strictObject({
+  codexClone: codexCloneSchema.optional(),
   ...removalActionBase,
   kind: z.literal("managed-removal"),
   target: removalTargetSchema,

@@ -1,36 +1,11 @@
-import { lstat, realpath, readdir } from "node:fs/promises";
-import { devNull } from "node:os";
+import { lstat, realpath } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import type { AntigravityCheckout } from "../model/types.js";
-import { checkoutIssue } from "./checkout.js";
+import { checkoutIssue, safeMetadata, isolatedGitRunner } from "./checkout.js";
 import { pathKey } from "./evidence.js";
 import { inspectGitProtection } from "./git-protection.js";
 import type { InventoryCommandRunner } from "./types.js";
-
-async function safeMetadata(root: string, relative = ""): Promise<boolean> {
-  const directory = join(root, relative);
-  for (const entry of await readdir(directory)) {
-    const key = relative ? relative + "/" + entry : entry;
-    const stats = await lstat(join(root, key));
-    if (stats.isDirectory()) {
-      if (
-        !/^(?:branches|objects(?:\/pack|\/info|\/[0-9a-f]{2})?|hooks|info|logs(?:\/refs(?:\/.*)?)?|refs(?:\/.*)?)$/.test(
-          key,
-        ) ||
-        !(await safeMetadata(root, key))
-      )
-        return false;
-    } else if (
-      !stats.isFile() ||
-      stats.nlink !== 1 ||
-      !/^(?:HEAD|config|description|packed-refs|shallow|index|info\/exclude|hooks\/[\w-]+\.sample|logs\/HEAD|(?:logs\/)?refs\/(?:heads|remotes\/origin)\/[\w./-]+|objects\/(?:pack\/pack-[0-9a-f]+\.(?:pack|idx|rev)|[0-9a-f]{2}\/[0-9a-f]{38}))$/.test(
-        key,
-      )
-    )
-      return false;
-  }
-  return true;
-}
 
 /** A clean local clone is evidence only. Execution must also check the published ancestry. */
 export async function antigravityCheckout(
@@ -46,21 +21,7 @@ export async function antigravityCheckout(
       "outside-worktree"
   )
     return "The Antigravity clone has unsafe Git metadata, links, hooks or a parent worktree";
-  const isolated: InventoryCommandRunner = {
-    run(command) {
-      const environment: Record<string, string> = {
-        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : devNull,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_NO_LAZY_FETCH: "1",
-        GIT_NO_REPLACE_OBJECTS: "1",
-        ...command.environment,
-      };
-      for (const key of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "PATHEXT"])
-        if (process.env[key]) environment[key] = process.env[key];
-      return runner.run({ ...command, isolatedEnvironment: true, environment });
-    },
-  };
+  const isolated = isolatedGitRunner(runner);
   const git = async (...args: string[]) => {
     const result = await isolated.run({
       executable: "git",

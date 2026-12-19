@@ -1,3 +1,4 @@
+import { directClone } from "./codex-direct.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -155,11 +156,15 @@ export async function scanCodexPlugins(
   const listState = await readInstalledPlugins(home);
   const codexAvailable =
     listState.kind === "valid" &&
-    listState.entries.some((entry) => entry.gitMarketplace) &&
+    listState.entries.some(
+      (entry) => entry.gitMarketplace || entry.source.kind === "external",
+    ) &&
     (await executablePresent(CODEX_EXECUTABLE).catch(() => false));
   const layerIssue =
     listState.kind === "valid" &&
-    listState.entries.some((entry) => entry.gitMarketplace)
+    listState.entries.some(
+      (entry) => entry.gitMarketplace || entry.source.kind === "external",
+    )
       ? await supplementalConfigIssue(environment, home)
       : null;
   const checkoutChecks = new Map<string, Promise<string | null>>();
@@ -712,12 +717,51 @@ async function materializePlugin(input: {
     manifest,
     config,
   });
+  const { entry } = input;
+  const candidate =
+    !input.runtimeDefault &&
+    !entry.gitMarketplace &&
+    entry.marketplaceRoot !== null &&
+    entry.marketplaceSource === entry.marketplaceRoot &&
+    entry.source.kind === "external";
+  const nested =
+    !pathIssue && !entry.gitMarketplace
+      ? await nestedGitCheckouts(cacheBase).catch(() => null)
+      : [];
+  const direct =
+    candidate &&
+    !unsafeReason &&
+    !input.layerIssue &&
+    manifest.name === entry.name &&
+    manifest.version === entry.version &&
+    !entry.name.startsWith("-") &&
+    nested?.length === 1 &&
+    nested[0] === activeRoot
+      ? await directEvidence(
+          entry,
+          input.environment.homeDirectory,
+          activeRoot,
+          input.commandRunner,
+        ).catch(() => "Cannot verify the installed Codex Git clone")
+      : null;
+  const cloneIssue =
+    typeof direct === "string"
+      ? direct
+      : !direct && (candidate || !nested || nested.length > 0)
+        ? "The catalog, installed manifest and sole Codex cache version must identify one GitHub clone on main"
+        : null;
   const managed = await managedRemoval({
     entry: input.entry,
     cacheBase,
     cacheBaseLocation,
     config,
-    unsafeReason,
+    unsafeReason:
+      unsafeReason ??
+      cloneIssue ??
+      (direct && !input.codexAvailable
+        ? "The Codex executable is unavailable"
+        : null),
+    ...(direct && typeof direct !== "string" ? { codexClone: direct } : {}),
     commandRunner: input.commandRunner,
   });
 
@@ -726,6 +770,11 @@ async function materializePlugin(input: {
     otherFindings,
     boundary: {
       id: boundaryId,
+      ...(!entry.gitMarketplace &&
+      entry.marketplaceRoot === entry.marketplaceSource &&
+      entry.marketplaceRoot
+        ? { codexLocalMarketplace: true as const }
+        : {}),
       ...(input.entry.marketplaceSource && input.entry.marketplaceRoot
         ? {
             marketplace: pluginMarketplace(
@@ -766,14 +815,19 @@ async function materializePlugin(input: {
           reason: "Codex Plugin availability evidence is not materialized",
         },
       },
-      update: await codexPluginUpdate({
-        ...input,
-        cacheBase,
-        activeRoot,
-        manifest,
-        managed,
-        unsafeReason,
-      }),
+      update: cloneIssue
+        ? {
+            kind: "unresolved",
+            reason: unsafeReason ?? input.layerIssue ?? cloneIssue,
+          }
+        : await codexPluginUpdate({
+            ...input,
+            cacheBase,
+            activeRoot,
+            manifest,
+            managed,
+            unsafeReason,
+          }),
       removal: {
         managed,
         fallback: {
@@ -787,6 +841,76 @@ async function materializePlugin(input: {
       },
     },
   };
+}
+
+async function directEvidence(
+  entry: CodexPluginEntry,
+  home: string,
+  path: string,
+  runner: InventoryCommandRunner,
+) {
+  const root = join(
+    home,
+    ".claude",
+    "plugins",
+    "marketplaces",
+    entry.marketplaceName,
+  );
+  const catalog = join(root, ".claude-plugin", "marketplace.json");
+  if (
+    entry.marketplaceRoot !== root ||
+    entry.source.kind !== "external" ||
+    (await realpath(catalog)) !== catalog
+  )
+    return null;
+  if (
+    await lstat(join(root, ".agents", "plugins", "marketplace.json"))
+      .then(() => true)
+      .catch((err: unknown) => !isMissing(err))
+  )
+    return null;
+  const doc = await readStableJson(catalog, runner);
+  const plugins = doc?.value.plugins;
+  if (
+    !doc ||
+    doc.location.canonicalPath !== catalog ||
+    doc.value.name !== entry.marketplaceName ||
+    !Array.isArray(plugins)
+  )
+    return null;
+  const matches = plugins.filter(
+    (p: unknown) =>
+      isRecord(p) &&
+      typeof p.name === "string" &&
+      p.name.toLowerCase() === entry.name.toLowerCase(),
+  );
+  const item: unknown = matches[0];
+  if (
+    matches.length !== 1 ||
+    !isRecord(item) ||
+    item.name !== entry.name ||
+    !isRecord(item.source)
+  )
+    return null;
+  const source = item.source;
+  if (
+    externalPluginLocator(source) !== entry.source.locator ||
+    source.source !== "url" ||
+    source.ref !== "main" ||
+    typeof source.url !== "string" ||
+    !/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.git$/.test(
+      source.url,
+    ) ||
+    Object.keys(source).length !== 3
+  )
+    return null;
+  return directClone(
+    path,
+    source.url,
+    digest(Buffer.from(JSON.stringify(doc.value))).digest,
+    entry.policyDigest.digest,
+    runner,
+  );
 }
 
 async function codexPluginUpdate(input: {
@@ -806,7 +930,8 @@ async function codexPluginUpdate(input: {
 }): Promise<PluginBoundary["update"]> {
   const { entry, commandRunner } = input;
   const marketplace = entry.gitMarketplace;
-  if (input.runtimeDefault || !marketplace)
+  const clone = input.managed.codexClone;
+  if (input.runtimeDefault || (!marketplace && !clone))
     return {
       kind: "unsupported",
       reason: input.runtimeDefault
@@ -819,7 +944,7 @@ async function codexPluginUpdate(input: {
   });
   if (input.unsafeReason) return unresolved(input.unsafeReason);
   if (input.layerIssue) return unresolved(input.layerIssue);
-  if (input.incomplete)
+  if (!clone && input.incomplete)
     return unresolved(
       "a configured Codex Plugin in this marketplace has no verified installed boundary",
     );
@@ -832,69 +957,103 @@ async function codexPluginUpdate(input: {
     return unresolved(
       "the marketplace manifest and installed manifest do not establish one Plugin source",
     );
-  const checked = (path: string) => {
-    let check = input.checkoutChecks.get(path);
-    if (!check) {
-      check = codexCheckoutIssue(path, marketplace, commandRunner);
-      input.checkoutChecks.set(path, check);
-    }
-    return check;
-  };
-  const checkoutIssue = await checked(marketplace.root);
-  if (checkoutIssue) return unresolved(checkoutIssue);
   const effects: ManagedUpdateEvidence["effects"][number][] = [];
-  const addCheckout = async (path: string) => {
-    effects.push({
-      kind: "codex-marketplace-checkout",
-      path,
-      exists: true,
-      protection: await protectionFor(
-        { path, canonicalPath: path, artifactType: { kind: "directory" } },
-        commandRunner,
-      ),
-    });
-  };
-  await addCheckout(marketplace.root);
-  const nested = await nestedGitCheckouts(input.cacheBase).catch(() => null);
-  if (nested === null)
-    return unresolved("the installed Codex Plugin cache is unreadable");
-  for (const copy of nested) {
-    const version = basename(copy);
-    if (
-      entry.source.kind !== "local" ||
-      entry.source.path !== marketplace.root ||
-      dirname(copy) !== input.cacheBase ||
-      !isSafeVersion(version)
-    )
+  let nested: string[];
+  if (clone) {
+    if (!entry.enabled)
       return unresolved(
-        "the Codex Plugin cache contains a Git checkout outside the declared whole-repository installation",
+        "Codex plugin add enables disabled Plugins. Enable this copy before Update.",
       );
-    const copyIssue = await checked(copy);
-    if (copyIssue) return unresolved(copyIssue);
-    // Older cached versions can record a different commit. Check the Plugin
-    // and its source in that installed revision before authorizing replacement.
-    const installedSource = await marketplacePluginSource(
-      copy,
-      entry.marketplaceName,
-      entry.name,
+    const config = input.managed.effects.find((e) => e.kind === "modify-path");
+    if (!config) return unresolved("Missing Codex configuration");
+    effects.push(
+      {
+        kind: "configuration-path",
+        exists: true,
+        path: config.path,
+        protection: config.protection,
+      },
+      {
+        kind: "codex-marketplace-checkout",
+        exists: true,
+        path: clone.path,
+        protection: await protectionFor(
+          {
+            path: clone.path,
+            canonicalPath: clone.path,
+            artifactType: { kind: "directory" },
+          },
+          commandRunner,
+        ),
+      },
     );
-    const manifest =
-      copy === input.activeRoot
-        ? input.manifest
-        : await readPluginManifest(copy, commandRunner);
-    if (
-      installedSource.kind !== "local" ||
-      !installedSource.verified ||
-      installedSource.path !== copy ||
-      manifest.invalid ||
-      manifest.name !== entry.name ||
-      (manifest.version ?? "local") !== version
-    )
-      return unresolved(
-        "the installed checkout does not identify the same whole-repository Plugin and cache version",
+    nested = [clone.path];
+  } else if (marketplace) {
+    const checked = (path: string) => {
+      let check = input.checkoutChecks.get(path);
+      if (!check) {
+        check = codexCheckoutIssue(path, marketplace, commandRunner);
+        input.checkoutChecks.set(path, check);
+      }
+      return check;
+    };
+    const checkoutIssue = await checked(marketplace.root);
+    if (checkoutIssue) return unresolved(checkoutIssue);
+    const addCheckout = async (path: string) => {
+      effects.push({
+        kind: "codex-marketplace-checkout",
+        path,
+        exists: true,
+        protection: await protectionFor(
+          { path, canonicalPath: path, artifactType: { kind: "directory" } },
+          commandRunner,
+        ),
+      });
+    };
+    await addCheckout(marketplace.root);
+    const copies = await nestedGitCheckouts(input.cacheBase).catch(() => null);
+    if (copies === null)
+      return unresolved("the installed Codex Plugin cache is unreadable");
+    nested = copies;
+    for (const copy of nested) {
+      const version = basename(copy);
+      if (
+        entry.source.kind !== "local" ||
+        entry.source.path !== marketplace.root ||
+        dirname(copy) !== input.cacheBase ||
+        !isSafeVersion(version)
+      )
+        return unresolved(
+          "the Codex Plugin cache contains a Git checkout outside the declared whole-repository installation",
+        );
+      const copyIssue = await checked(copy);
+      if (copyIssue) return unresolved(copyIssue);
+      // Older cached versions can record a different commit. Check the Plugin
+      // and its source in that installed revision before authorizing replacement.
+      const installedSource = await marketplacePluginSource(
+        copy,
+        entry.marketplaceName,
+        entry.name,
       );
-    await addCheckout(copy);
-  }
+      const manifest =
+        copy === input.activeRoot
+          ? input.manifest
+          : await readPluginManifest(copy, commandRunner);
+      if (
+        installedSource.kind !== "local" ||
+        !installedSource.verified ||
+        installedSource.path !== copy ||
+        manifest.invalid ||
+        manifest.name !== entry.name ||
+        (manifest.version ?? "local") !== version
+      )
+        return unresolved(
+          "the installed checkout does not identify the same whole-repository Plugin and cache version",
+        );
+      await addCheckout(copy);
+    }
+  } else return unresolved("Missing Codex marketplace");
+  const source = clone?.origin ?? marketplace!.source;
   const cache = input.managed.effects.find(
     (effect) => effect.path === input.cacheBase,
   );
@@ -918,7 +1077,8 @@ async function codexPluginUpdate(input: {
     kind: "managed",
     operation: {
       adapterId: CODEX_PLUGIN_ADAPTER_ID,
-      operationId: "upgrade-marketplace",
+      operationId: clone ? "refresh-plugin" : "upgrade-marketplace",
+      ...(clone ? { codexClone: clone } : {}),
       availability: input.codexAvailable
         ? { kind: "available" }
         : {
@@ -932,26 +1092,28 @@ async function codexPluginUpdate(input: {
         independentlySelectable: false,
         confidence: "declared",
       },
-      externalId: entry.marketplaceName,
+      externalId: clone ? entry.pluginId : entry.marketplaceName,
       invocation: {
         kind: "direct",
         command: {
           executable: CODEX_EXECUTABLE,
-          arguments: [
-            "plugin",
-            "marketplace",
-            "upgrade",
-            entry.marketplaceName,
-            "--json",
-          ],
+          arguments: clone
+            ? ["plugin", "add", entry.pluginId, "--json"]
+            : [
+                "plugin",
+                "marketplace",
+                "upgrade",
+                entry.marketplaceName,
+                "--json",
+              ],
         },
         workingDirectory: { kind: "isolated-temporary" },
       },
       source: {
-        id: stableId("marketplace-source", marketplace.source),
-        url: displayMarketplaceSource(marketplace.source),
+        id: stableId("marketplace-source", source),
+        url: displayMarketplaceSource(source),
       },
-      ref: marketplace.ref,
+      ref: clone ? "main" : marketplace!.ref,
       scope: { kind: "user" },
       currentRevision: [
         {
@@ -964,8 +1126,9 @@ async function codexPluginUpdate(input: {
       effects,
       network: {
         kind: "required",
-        reason:
-          "Codex fetches the named marketplace and refreshes its configured Plugins",
+        reason: clone
+          ? "Lampwright verifies published Git data and Codex refreshes only this Plugin"
+          : "Codex fetches the named marketplace and refreshes its configured Plugins",
       },
       packageDownload: { kind: "none" },
       localChanges: {
@@ -1144,6 +1307,7 @@ async function configEvidence(
 }
 
 async function managedRemoval(input: {
+  readonly codexClone?: NonNullable<ManagedRemovalEvidence["codexClone"]>;
   readonly entry: CodexPluginEntry;
   readonly cacheBase: string;
   readonly cacheBaseLocation: ArtifactLocation | null;
@@ -1162,6 +1326,7 @@ async function managedRemoval(input: {
   return {
     adapterId: CODEX_PLUGIN_ADAPTER_ID,
     operationId: "remove-user-plugin",
+    ...(input.codexClone ? { codexClone: input.codexClone } : {}),
     availability:
       input.unsafeReason === null
         ? { kind: "available" }

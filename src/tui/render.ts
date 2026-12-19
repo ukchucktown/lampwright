@@ -3355,6 +3355,23 @@ function plainActionGroupKey(action: RemovalAction): string {
   return `${action.kind}:${owner}`;
 }
 
+function codexRemovalDetails(item: RemovalAction) {
+  if (item.kind !== "managed-removal" || !item.codexClone) return [];
+  return [
+    stylelessDetail(describeInvocation(item.invocation)),
+    stylelessDetail(
+      "Network required to verify published Git data at " +
+        item.codexClone.origin,
+    ),
+    ...item.effects.map((e) =>
+      stylelessDetail(
+        (e.kind === "remove-path"
+          ? "Remove cache at "
+          : "Edit configuration at ") + e.path,
+      ),
+    ),
+  ];
+}
 function describePlainActions(
   state: TuiPlanState,
   actions: readonly RemovalAction[],
@@ -3381,6 +3398,7 @@ function describePlainActions(
     return [
       `${prefix}Ask ${owner} to remove ${capabilities}`,
       stylelessDetail(`Uses ${owner}'s supported removal commands.`),
+      ...actions.flatMap(codexRemovalDetails),
       stylelessDetail(
         "This managed removal will not enter Trash and cannot be restored by Lampwright.",
       ),
@@ -3427,6 +3445,7 @@ function describePlainAction(
     return [
       `${prefix}Ask ${owner} to remove ${targetLabel(state, action.target)}`,
       stylelessDetail(`Uses ${owner}'s supported removal command.`),
+      ...codexRemovalDetails(action),
       stylelessDetail(
         "This managed removal will not enter Trash and cannot be restored by Lampwright.",
       ),

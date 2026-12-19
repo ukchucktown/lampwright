@@ -1,3 +1,4 @@
+import { verifyPublishedClone } from "./codex-direct.js";
 import { lstat, rmdir, unlink } from "node:fs/promises";
 import { dirname, posix, win32 } from "node:path";
 
@@ -440,6 +441,18 @@ async function invoke(
         ? await prepareIsolatedExecutionWorkingDirectory()
         : null;
     try {
+      const verify =
+        operation.codexClone && temporary
+          ? await verifyPublishedClone(
+              operation.codexClone,
+              operation.externalId,
+              operation.effects.find((e) => e.kind === "configuration-path")!
+                .path,
+              false,
+              temporary.cwd,
+              options,
+            )
+          : null;
       markAttempted();
       const cwd =
         temporary?.cwd ??
@@ -451,6 +464,7 @@ async function invoke(
         ...(cwd === undefined ? {} : { cwd }),
         environment: ownerPrivacyEnvironment,
       });
+      if (result.exitCode === 0) await verify?.();
     } finally {
       if (temporary !== null)
         try {
@@ -871,6 +885,7 @@ async function verifyCheck(
       );
   }
   const revisionChanged =
+    action.operation.codexClone?.head !== finalOperation.codexClone?.head ||
     action.operation.antigravity?.checkout?.head !==
       finalOperation.antigravity?.checkout?.head ||
     stringifyModel(check.currentRevision, 0) !==

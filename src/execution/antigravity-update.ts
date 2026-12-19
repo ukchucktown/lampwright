@@ -12,37 +12,10 @@ import type { ExecutionModuleOptions } from "./types.js";
 import { records } from "./antigravity.js";
 import { commitAvailabilityMutation } from "./availability-documents.js";
 import {
+  privateEnvironment,
   ensureStateDirectory,
   prepareIsolatedExecutionWorkingDirectory,
 } from "./state.js";
-
-function privateEnvironment(home: string) {
-  const env: Record<string, string> = {
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: home,
-    LOCALAPPDATA: home,
-    XDG_CONFIG_HOME: home,
-    XDG_STATE_HOME: home,
-    XDG_CACHE_HOME: home,
-    TMPDIR: home,
-    TEMP: home,
-    TMP: home,
-    GIT_CONFIG_GLOBAL: join(home, "empty-gitconfig"),
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_ALLOW_PROTOCOL: "https",
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_LFS_SKIP_SMUDGE: "1",
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "http.followRedirects",
-    GIT_CONFIG_VALUE_0: "false",
-    DO_NOT_TRACK: "1",
-    DISABLE_TELEMETRY: "1",
-  };
-  for (const key of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "PATHEXT"])
-    if (process.env[key]) env[key] = process.env[key];
-  return env;
-}
 
 function findTarget(inventory: Inventory, operation: ManagedUpdateEvidence) {
   const selected = inventory.plugins.find(

@@ -1,3 +1,4 @@
+import { createCodexRemovalGuard } from "./codex-direct.js";
 import { ANTIGRAVITY_PLUGIN_ADAPTER_ID } from "../adapter/built-ins.js";
 import { createAntigravityRemovalGuard } from "./antigravity.js";
 import { lstat, rmdir, stat, unlink } from "node:fs/promises";
@@ -195,6 +196,10 @@ function withoutCreatedAt(plan: RemovalPlan): Omit<RemovalPlan, "createdAt"> {
   return semanticPlan;
 }
 
+interface RemovalGuards {
+  antigravity: ReturnType<typeof createAntigravityRemovalGuard>;
+  codex: ReturnType<typeof createCodexRemovalGuard>;
+}
 async function executeActions(
   plan: RemovalPlan,
   approvals: Approvals,
@@ -204,7 +209,10 @@ async function executeActions(
   const results = new Map<string, ActionResult>();
   const remaining = new Set(plan.actions.map((action) => action.id));
   const concurrency = options.maxConcurrency ?? 4;
-  const guard = createAntigravityRemovalGuard(inventory);
+  const guard = {
+    antigravity: createAntigravityRemovalGuard(inventory),
+    codex: createCodexRemovalGuard(plan),
+  };
 
   while (remaining.size > 0) {
     const ready = selectReadyActions(
@@ -273,7 +281,7 @@ async function runAction(
   priorResults: ReadonlyMap<string, ActionResult>,
   inventory: Inventory,
   options: ExecutionModuleOptions,
-  guard: ReturnType<typeof createAntigravityRemovalGuard>,
+  guard: RemovalGuards,
 ): Promise<ActionResult> {
   const blockedBy = action.dependsOn.filter((dependency) => {
     const result = priorResults.get(dependency);
@@ -355,7 +363,7 @@ async function executeAction(
   plan: RemovalPlan,
   inventory: Inventory,
   options: ExecutionModuleOptions,
-  guard: ReturnType<typeof createAntigravityRemovalGuard>,
+  guard: RemovalGuards,
 ): Promise<
   | {
       readonly status: "succeeded";
@@ -408,7 +416,7 @@ async function executeAction(
 async function executeManagedRemoval(
   action: ManagedRemovalAction,
   options: ExecutionModuleOptions,
-  guard: ReturnType<typeof createAntigravityRemovalGuard>,
+  guard: RemovalGuards,
 ): Promise<
   | {
       readonly status: "succeeded";
@@ -429,7 +437,7 @@ async function executeManagedRemoval(
   if (action.invocation.kind === "direct") {
     const verifyRecords =
       action.adapterId === ANTIGRAVITY_PLUGIN_ADAPTER_ID
-        ? await guard(action)
+        ? await guard.antigravity(action)
         : null;
     const isolated =
       action.invocation.workingDirectory?.kind === "isolated-temporary"
@@ -438,6 +446,7 @@ async function executeManagedRemoval(
     let temporaryCleanupSucceeded: boolean | null = null;
     let result: ExecutionProcessResult;
     try {
+      const verify = await guard.codex(action, isolated?.cwd, options);
       result = await options.processRunner.run({
         command: action.invocation.command,
         environment: ownerPrivacyEnvironment,
@@ -447,6 +456,7 @@ async function executeManagedRemoval(
             ? { cwd: action.invocation.workingDirectory.path }
             : {}),
       });
+      if (result.exitCode === 0) await verify?.();
     } finally {
       if (isolated !== null) {
         temporaryCleanupSucceeded = true;
