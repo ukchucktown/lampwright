@@ -602,6 +602,16 @@ describe("Disabled TUI projection", () => {
     const pluginSection = disabledSections.find(
       (section) => section.key === "plugins",
     )!;
+    const disabledRow = renderBrowseLines(
+      {
+        screen: "browse",
+        view: "disabled",
+        inventory: disabledInventory,
+        model: createBrowseModel([pluginSection], { columns: 170, rows: 24 }),
+      },
+      plainTuiTheme,
+    )[4]!;
+    expect(disabledRow).toContain("claude · custom Plugin · disabled");
     expect(pluginSection.selectable).toBe(true);
     expect(pluginSection.entries[0]).toMatchObject({
       key: `plugin:${plugin.id}`,
@@ -680,6 +690,18 @@ describe("Disabled TUI projection", () => {
       },
     ]);
     expect(section?.selectable).toBe(false);
+    const runtimeRow = renderBrowseLines(
+      {
+        screen: "browse",
+        view: "disabled",
+        inventory,
+        model: createBrowseModel([section!], { columns: 170, rows: 24 }),
+      },
+      plainTuiTheme,
+    )[4]!;
+    expect(runtimeRow).toContain(
+      "fixture-agent · agent default · protected · disabled",
+    );
     expect(
       renderTui(
         {

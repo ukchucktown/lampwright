@@ -136,14 +136,32 @@ export interface TuiPaneView<Item> {
 }
 
 /** One visible inventory row; informational rows have no Removal Target. */
-export interface TuiEntry {
+export type TuiEntry = EntryFields &
+  (
+    | { readonly rowKind?: never }
+    | { readonly rowKind: "plugin"; readonly skillCount?: number }
+    | {
+        readonly rowKind: "marketplace-plugin";
+        readonly skillCount: number;
+        readonly copyKeys: readonly string[];
+      }
+    | {
+        readonly rowKind: "plugin-copy";
+        readonly parentKey: string;
+        readonly version: string;
+        readonly scope: string;
+        readonly status: PluginBoundary["availability"]["status"];
+      }
+    | {
+        readonly rowKind: "plugin-skill";
+        readonly parentBranch?: "middle" | "last";
+      }
+  );
+interface EntryFields {
+  readonly key: string;
   readonly updateTarget?: UpdateTarget;
   readonly expandable?: boolean;
   readonly parentKey?: string;
-  readonly key: string;
-  /** A Plugin row or a read-only row for one of its owned Skills. */
-  readonly rowKind?: "plugin" | "plugin-skill";
-  /** Tree connector used when rendering a child beneath its Plugin. */
   readonly treeBranch?: "middle" | "last";
   readonly name: string;
   readonly description: string | null;
@@ -523,6 +541,7 @@ export type TuiAction =
       readonly kind: "focus";
       readonly pane: "sections" | "entries" | "detail";
     }
+  | { readonly kind: "tree"; readonly direction: "left" | "right" }
   | { readonly kind: "point-section"; readonly index: number }
   | { readonly kind: "point-entry"; readonly index: number }
   | { readonly kind: "point-search-result"; readonly index: number }

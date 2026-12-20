@@ -240,7 +240,7 @@ and the selection decide the hints:
 - A focused detail pane: `↑↓ scroll`, `PgUp PgDn page`, and `tab pane`.
 - A focused row that no plan can contain: `/ search` and `tab pane`.
 
-The header status shows the number of selected rows. Inventory shows the Add
+The header counts each checked marketplace copy, even when its branch is closed. A review counts only the rows that apply to the action. Inventory shows the Add
 agent hint when the focused or selected row offers Add agent. `u update` stays in the row
 when two or more rows are selected. Update accepts one target, and the terminal
 UI shows a notice when the user presses `u` with more.
@@ -311,14 +311,19 @@ or platform-specific executable is required.
 
 Up and down move the highlighted row in a navigation pane or scroll a focused
 detail pane. Page Up and Page Down step exactly one active viewport. Tab and
-Shift-Tab cycle through sections, entries, and detail; left and right remain
-shortcuts between the side-by-side navigation panes. Shift with left or right
+Shift-Tab cycle through sections, entries, and detail. Press Right to enter
+the list from a section. On a marketplace Plugin or its copy with Skills,
+press Right to open the branch. Press Right again to move to its first child. Press Left
+to close an open branch. From a closed branch or a Skill in this tree, press Left to
+return to the parent. From a top-level row with no open branch, press Left
+to return to the sections. Shift with left or right
 moves the vertical pane split, and Shift with up or down changes the detail
 height.
 
-A single click focuses a navigation row or the detail pane. A double-click on a
-navigation row focuses it and toggles its selection, matching space on the
-keyboard; detail remains read-only. The wheel focuses the pane under the
+A single click focuses a navigation row or the detail pane. A double-click
+on a marketplace Plugin opens or closes its list of copies. On other
+navigation rows, a double-click toggles selection like Space. The detail
+pane remains read-only. The wheel focuses the pane under the
 pointer and moves or scrolls only that pane. Dragging the vertical divider
 resizes the navigation panes, while dragging the horizontal divider resizes
 detail. Pointer motion alone does nothing unless a divider drag is active.
@@ -409,9 +414,12 @@ Sections come from declared evidence, never from a name or a path:
 - One section per identified marketplace with custom Plugins. With nothing
   staged, press `u` on the section to review Update for the marketplace. Each
   Plugin row lists the agents that have it. Press `u` on that row to review
-  Update across those agents. Enter expands the row to show each installed
-  copy, its version, Scope, and availability. If a Codex upgrade can affect
-  other Plugins, the review names them before confirmation. Press `d` to
+  Update across those agents. Enter opens or closes the list of installed
+  copies. Each copy shows its version. The detail pane shows the Scope,
+  availability, Skill count and resource count. For Antigravity, it also shows
+  the source and checkout path. Each copy has its own branch for Skills.
+  If a Codex upgrade can affect other Plugins, the review names them before
+  confirmation. Press `d` to
   inspect the Owner record hash and the verification checks for each copy.
 - `Plugins` lists visible custom Plugin boundaries without an identified
   marketplace. An installed copy shows its owned Skills and resources. On an
@@ -429,14 +437,17 @@ Sections come from declared evidence, never from a name or a path:
   and any recorded marketplace and Scope. In Disabled, the section lists only
   disabled runtime-default Plugins.
 
-A section header carries what its entries share: how many, the Owner, the
-Scope, and the path count. Each row shows the agents that can load its Skill.
-A row shows its agents in each condition, so a section whose rows have the same
-agents and a section whose rows have different agents use the same layout. A
-row also shows a note where it departs from the section, such as `protected`,
-`broken`, or `spans groups`. Descriptions are too
-long to read in a row, so they are word-wrapped in the detail area with the
-physical paths.
+The Inventory header shows the section name and totals. Each Plugin
+contributes one Skill per distinct name across all its copies. If two
+Plugins supply a Skill with the same name, each Plugin contributes one.
+The detail pane identifies the names that a copy lacks. Expansion and
+selection leave the totals intact.
+
+A comma and a space separate the agents on each Skill or Plugin row.
+The agent column starts two spaces after the longest name in the section.
+Each marketplace Plugin has its own version column, two spaces after its longest
+agent label. Narrow panes can shorten labels. Focus a row to see its
+full details and paths.
 
 Inventory shows `agy` once for the Antigravity App, the CLI, or both.
 This label applies to Skill rows, Plugin rows, marketplace rows, and
@@ -476,8 +487,16 @@ selection.
 
 `space` on an entry selects it. `space` on a section takes or clears the whole
 section, so a bundle of twenty-two is one keystroke; the left pane shows `[ ]`,
-`[~]`, or `[x]` for none, some, or all taken. Selection spans sections, so
+`[-]`, or `[x]` for none, some, or all taken. Selection spans sections, so
 Skills from several bundles can be reviewed together.
+
+A check on a marketplace section or Plugin selects that scope for Update
+only. The checks on its eligible copies remain visible when you reopen the
+branch. The footer counts all copies that you checked for Update only.
+If you clear one copy, the other checks still apply only to Update.
+Press Ctrl+U to clear all checks. To select a copy for removal or Disable,
+press Space on the unchecked copy itself. Checks on individual copies
+never expand the action to a whole Plugin or marketplace.
 
 Selection resolves to Removal Targets through the same rule the command line
 uses. A fully selected Group collapses into one `source-group` target rather
@@ -665,6 +684,17 @@ ExecutionReport, and AvailabilityReport values. Optional `planUpdate` and
 `TuiTerminal` consumes
 rendered state through `render`, supplies semantic `TuiAction` values through
 `readAction`, and is always closed when the session ends.
+
+For hosts that render Inventory rows, `TuiEntry.rowKind` distinguishes
+a marketplace Plugin (`marketplace-plugin`) from its installed copies
+(`plugin-copy`). A copy has a `parentKey`, a version, a scope and a status.
+The `plugin` and `plugin-skill` values still identify ordinary Plugin
+boundaries and owned Skills. A Skill under a copy has the copy's key as
+its `parentKey`.
+
+Keep `TuiBrowseModel.selected` as a `ReadonlySet<string>` of opaque keys.
+Use the controller to change the selection. The controller distinguishes
+explicit removal and availability targets from Update-only checks.
 
 `renderTui(state, theme?)` and `renderBrowseLines(state, theme?)` accept a
 declarative `TuiTheme`. `createNodeTuiTerminal(input?, output?, options?)`

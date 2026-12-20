@@ -1,3 +1,4 @@
+import { selection, toggleRows, isPlugin } from "./selection.js";
 import { antigravityDetail, inventoryAgentLabels } from "./agent-label.js";
 import { wrapTerminalLine } from "./text.js";
 import type {
@@ -143,14 +144,25 @@ export function visibleSections(model: TuiBrowseModel): readonly TuiSection[] {
     const matching = searching
       ? section.entries.filter((entry) => matches(entry, section, model.query))
       : [];
-    const parents = new Set(matching.map((entry) => entry.parentKey));
+    const visible = new Set(matching.map((row) => row.key));
+    if (searching) {
+      for (const entry of [...section.entries].reverse())
+        if (entry.parentKey && visible.has(entry.key))
+          visible.add(entry.parentKey);
+    }
     return {
       ...section,
-      entries: section.entries.filter((entry) =>
-        searching
-          ? matching.includes(entry) || parents.has(entry.key)
-          : !entry.parentKey || model.expandedPluginRows?.has(entry.parentKey),
-      ),
+      entries: section.entries.filter((entry) => {
+        if (searching) return visible.has(entry.key);
+        if (
+          entry.parentKey &&
+          (!visible.has(entry.parentKey) ||
+            !model.expandedPluginRows?.has(entry.parentKey))
+        )
+          return false;
+        visible.add(entry.key);
+        return true;
+      }),
     };
   });
 }
@@ -190,12 +202,16 @@ export function detailLines(model: TuiBrowseModel): readonly TuiDetailLine[] {
   if (entry === null) return [];
   const heading = `${entry.detailName ?? entry.name}   ${entry.owner}${entry.note === null ? "" : ` · ${entry.note}`}`;
   const hasAntigravity = antigravityDetail(entry.exposedTo) !== null;
-  const lines: TuiDetailLine[] = (
-    hasAntigravity
-      ? wrapTerminalLine(heading, layout(model).usable - 1, "words")
-      : [heading]
+  const lines: TuiDetailLine[] = wrapTerminalLine(
+    heading,
+    layout(model).usable - 1,
+    "words",
   ).map((text) => ({ kind: "heading", text }));
-  if (hasAntigravity && !entry.detailName) {
+  if (
+    !entry.detailName &&
+    entry.exposedTo.length &&
+    (hasAntigravity || !isPlugin(entry))
+  ) {
     const agents = inventoryAgentLabels(entry.exposedTo, "detail").join(", ");
     for (const text of wrapTerminalLine(
       "  " + agents,
@@ -277,11 +293,11 @@ export function sharedPathCount(section: TuiSection): number | null {
 export function selectionSummary(
   model: TuiBrowseModel,
 ): readonly { readonly label: string; readonly count: number }[] {
+  const { checked } = selection(model);
   return model.sections
     .map((section) => ({
       label: section.label,
-      count: section.entries.filter((entry) => model.selected.has(entry.key))
-        .length,
+      count: section.entries.filter((entry) => checked.has(entry.key)).length,
     }))
     .filter((entry) => entry.count > 0);
 }
@@ -299,6 +315,7 @@ export type TuiBrowseCommand =
       readonly delta: number;
     }
   | { readonly kind: "page"; readonly delta: number }
+  | { readonly kind: "tree"; readonly direction: "left" | "right" }
   | { readonly kind: "point-section"; readonly index: number }
   | { readonly kind: "point-entry"; readonly index: number }
   | {
@@ -345,6 +362,24 @@ export function reduceBrowse(
                 : layout(next).detailRows),
         ),
       );
+    case "tree": {
+      const row = currentEntry(next);
+      if (next.focus !== "entries" || !row)
+        return reduceBrowse(next, {
+          kind: "focus",
+          pane: command.direction === "right" ? "entries" : "sections",
+        });
+      const right = command.direction === "right";
+      const expanded = next.expandedPluginRows?.has(row.key) ?? false;
+      if (row.expandable && expanded !== right) return togglePluginRow(next);
+      if (!right && !row.parentKey) return { ...next, focus: "sections" };
+      const index = currentEntries(next).findIndex((item) =>
+        right ? item.parentKey === row.key : item.key === row.parentKey,
+      );
+      return index < 0
+        ? next
+        : settle({ ...next, entryIndex: index, detailScroll: 0 });
+    }
     case "point-section":
       return settle({
         ...next,
@@ -379,7 +414,8 @@ export function reduceBrowse(
               detailScroll: 0,
             },
       );
-      return command.pane === "entries" && currentEntry(pointed)?.expandable
+      return command.pane === "entries" &&
+        currentEntry(pointed)?.rowKind === "marketplace-plugin"
         ? togglePluginRow(pointed)
         : toggleSelect(pointed);
     }
@@ -427,7 +463,10 @@ export function reduceBrowse(
     case "toggle-select":
       return toggleSelect(next);
     case "clear-selection":
-      return { ...next, selected: new Set() };
+      return {
+        ...next,
+        selected: new Set(),
+      };
   }
 }
 
@@ -459,35 +498,10 @@ function move(model: TuiBrowseModel, delta: number): TuiBrowseModel {
 function toggleSelect(model: TuiBrowseModel): TuiBrowseModel {
   if (model.focus === "detail") return model;
   const section = currentSection(model);
-  if (section === null) return model;
+  if (!section) return model;
   if (!section.selectable)
-    return { ...model, notice: `${section.label} cannot be removed here.` };
-
-  // Space on a section row takes the whole section. Refusing the obvious
-  // gesture and naming another key made bulk selection undiscoverable, and a
-  // 22-skill bundle is where pressing space once per row hurts most.
-  const keys =
-    model.focus === "sections"
-      ? section.entries
-          .filter((entry) => !section.updateTarget || entry.expandable)
-          .filter((entry) => entry.selectable ?? entry.target !== null)
-          .map((entry) => entry.key)
-      : [currentEntry(model)]
-          .filter(
-            (entry): entry is TuiEntry =>
-              entry !== null && (entry.selectable ?? entry.target !== null),
-          )
-          .map((entry) => entry.key);
-  if (keys.length === 0) return model;
-
-  const selected = new Set(model.selected);
-  const everyTaken = keys.every((key) => selected.has(key));
-  for (const key of keys) {
-    if (everyTaken) selected.delete(key);
-    else selected.add(key);
-  }
-  // No notice: the checkboxes and the header status already show the result.
-  return { ...model, selected, notice: null };
+    return { ...model, notice: section.label + " cannot be removed here." };
+  return toggleRows(model, section, currentEntry(model));
 }
 
 /** Clamps indices to current contents, then brings both viewports into range. */

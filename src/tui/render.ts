@@ -5,6 +5,14 @@ import {
   describeRevision as describeUpdateRevision,
   updateCounts,
 } from "../display.js";
+import {
+  selection,
+  checkState,
+  rootRows,
+  selectable as canSelect,
+  isMarketplace,
+  isPlugin,
+} from "./selection.js";
 import { browseActions } from "./browse-actions.js";
 import { terminalText } from "../terminal-text.js";
 import {
@@ -52,6 +60,7 @@ import type {
 } from "../update/types.js";
 import {
   currentSection,
+  currentEntry,
   detailPane,
   type PaneGrid,
   layout,
@@ -2488,7 +2497,8 @@ export function renderBrowseLines(
   const isTrash = state.view === "trash";
   const isDisabled = state.view === "disabled";
 
-  const selected = model.selected.size;
+  const { checked, hasCopies, updateOnlyCount } = selection(model);
+  const selected = checked.size;
   const trashCount = state.operations?.size ?? 0;
   const views = `${style.title("Lampwright")} ${state.view === "inventory" || state.view === undefined ? style.selected("Inventory") : style.muted("Inventory")} ${style.muted("|")} ${isDisabled ? style.selected(`Disabled (${String(disabledCount(state))})`) : style.muted(`Disabled (${String(disabledCount(state))})`)} ${style.muted("|")} ${state.view === "trash" ? style.selected(`Trash (${String(trashCount)})`) : style.muted(`Trash (${String(trashCount)})`)}`;
   // The status sits at the right edge so the views keep their click targets.
@@ -2498,7 +2508,10 @@ export function renderBrowseLines(
     (isTrash
       ? ["read-only recovery", "read-only"]
       : selected > 0
-        ? [`${String(selected)} selected`, `${String(selected)} sel`]
+        ? [
+            `${String(selected)} ${hasCopies ? "checked" : "selected"}`,
+            `${String(selected)} sel`,
+          ]
         : ["nothing selected"]
     ).find((text) => text.length <= statusRoom) ?? "";
   const status = (selected > 0 && !isTrash ? style.selected : style.muted)(
@@ -2509,6 +2522,17 @@ export function renderBrowseLines(
   );
   out.push(browseHints(state, view.entries.total, usable, style));
   const detail = detailPane(model);
+  const inventory =
+    !isTrash && !isDisabled
+      ? inventoryRows(
+          model,
+          view.entries,
+          rightWidth,
+          style,
+          theme.mode === "none",
+          checked,
+        )
+      : null;
   out.push(
     ...renderPaneRows(
       grid,
@@ -2517,17 +2541,26 @@ export function renderBrowseLines(
       view.entries,
       detail,
       (row) =>
-        sectionCell(model, view.sections, row, leftWidth, style, isTrash),
-      (row) =>
-        entryCell(
+        sectionCell(
           model,
-          view.entries,
-          section,
+          view.sections,
           row,
-          rightWidth,
+          leftWidth,
           style,
+          checked,
           isTrash,
         ),
+      inventory ??
+        ((row) =>
+          entryCell(
+            model,
+            view.entries,
+            section,
+            row,
+            rightWidth,
+            style,
+            isTrash,
+          )),
       (row) => {
         const line = detail.items[row];
         const paint =
@@ -2541,7 +2574,18 @@ export function renderBrowseLines(
     ),
   );
   out.push(
-    model.notice === null ? "" : style.info(fit(`! ${model.notice}`, usable)),
+    model.notice === null
+      ? updateOnlyCount
+        ? style.info(
+            fit(
+              String(updateOnlyCount) +
+                (updateOnlyCount === 1 ? " copy" : " copies") +
+                " checked for Update only. Ctrl+U clears all checks.",
+              usable,
+            ),
+          )
+        : ""
+      : style.info(fit(`! ${model.notice}`, usable)),
   );
 
   return out.map((line) => fit(line, usable));
@@ -2610,6 +2654,18 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
     ];
   const actions = browseActions(state);
   const hints: KeyHint[] = [];
+  const row = currentEntry(model);
+  if (
+    model.focus === "entries" &&
+    row?.rowKind === "plugin-copy" &&
+    row?.expandable
+  ) {
+    const open = model.expandedPluginRows?.has(row.key);
+    hints.push(
+      open ? { key: "←", label: "collapse" } : { key: "→", label: "skills" },
+    );
+  }
+
   if (actions.selectable) hints.push({ key: "space", label: "select" });
   if (state.view === "disabled") {
     if (actions.availability.length) hints.push({ key: "e", label: "enable" });
@@ -2686,47 +2742,199 @@ function browseHints(
   return `${leftText}${" ".repeat(Math.max(0, gap))}${paint(pinned)}`;
 }
 
+function checkbox(enabled: boolean, state: ReturnType<typeof checkState>) {
+  return !enabled
+    ? " - "
+    : state === "all"
+      ? "[x]"
+      : state === "some"
+        ? "[-]"
+        : "[ ]";
+}
+
 function sectionCell(
   model: TuiBrowseState["model"],
   view: TuiPaneView<TuiSection>,
   row: number,
   width: number,
   style: TuiPaint,
+  checked: ReadonlySet<string>,
   isTrash = false,
 ): string {
   const item = view.items[row];
   if (item === undefined) return " ".repeat(width);
   const index = view.offset + row;
   const focused = index === model.sectionIndex;
-  const counted = item.entries.filter(
-    (entry) =>
-      entry.rowKind !== "plugin-skill" &&
-      (!item.updateTarget || entry.expandable),
-  );
-  const selectable = counted.filter(
-    (entry) => entry.selectable ?? entry.target !== null,
-  );
-  const taken = selectable.filter((entry) =>
-    model.selected.has(entry.key),
-  ).length;
+  const counted = rootRows(item);
+  const selectable = counted.filter(canSelect);
+  const checks = selectable.map((entry) => checkState(entry, checked));
+  const taken = checks.filter((value) => value !== "none").length;
   const marker = isTrash
     ? " • "
-    : !item.selectable
-      ? " - "
-      : taken === 0
-        ? "[ ]"
-        : taken === selectable.length
-          ? "[x]"
-          : "[~]";
+    : checkbox(
+        item.selectable,
+        !taken
+          ? "none"
+          : checks.every((value) => value === "all")
+            ? "all"
+            : "some",
+      );
   const count =
-    taken > 0
+    taken > 0 && !isMarketplace(item)
       ? `${String(taken)}/${String(selectable.length)}`
       : String(counted.length);
-  const text = `${marker} ${fit(item.label, width - 12)} ${fit(count, 6)} `;
+  const text =
+    marker +
+    " " +
+    fit(item.label, width - count.length - 6) +
+    " " +
+    count +
+    " ";
   if (focused && model.focus === "sections")
     return style.focus(fit(text, width));
-  if (focused) return style.active(fit(text, width));
+  if (focused && !taken) return style.active(fit(text, width));
   return taken > 0 ? style.selected(fit(text, width)) : fit(text, width);
+}
+
+function inventoryRows(
+  model: TuiBrowseState["model"],
+  view: TuiPaneView<TuiEntry>,
+  width: number,
+  style: TuiPaint,
+  plainFocus: boolean,
+  checked: ReadonlySet<string>,
+) {
+  const section = model.sections[model.sectionIndex];
+  if (!section) return () => " ".repeat(width);
+  const roots = rootRows(section);
+  const plugins = roots.filter(isPlugin);
+  const skillCount = (row: TuiEntry) =>
+    row.rowKind === "plugin" || row.rowKind === "marketplace-plugin"
+      ? (row.skillCount ?? 0)
+      : 1;
+  const skills = roots.reduce((sum, row) => sum + skillCount(row), 0);
+  const summary = [
+    plugins.length ? countLabel(plugins.length, "plugin") : null,
+    countLabel(skills, "skill"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const title = section.label + " · " + summary;
+  const header = style.title(
+    fit(title.length > width ? summary : title, width),
+  );
+  const exposure = (row: TuiEntry) =>
+    inventoryAgentLabels(row.rowAgentLabels ?? row.exposedTo, "compact").join(
+      ", ",
+    );
+  const label = (row: TuiEntry) => row.rowName ?? row.name;
+  const gutter = 1;
+  const checkboxWidth = "[ ] ".length;
+  const copyPrefixWidth = " ├─ [ ] ".length;
+  const rowWidth = width - gutter;
+  const longest = (values: readonly string[]) =>
+    values.reduce((max, v) => Math.max(max, visibleLength(v)), 0);
+  const countWidth = longest(
+    plugins.map((p) => countLabel(skillCount(p), "skill")),
+  );
+  const agentWidth = longest(roots.map(exposure));
+  const nameAndAgentWidth = rowWidth - 2 - (countWidth ? countWidth + 2 : 0);
+  const nameColumnWidth = Math.min(
+    longest(roots.map(label)) + checkboxWidth,
+    Math.max(12, nameAndAgentWidth - Math.min(agentWidth, 10)),
+  );
+  const agentColumnWidth = Math.max(
+    0,
+    Math.min(agentWidth, nameAndAgentWidth - nameColumnWidth),
+  );
+  // Measure the complete sibling set, including copies hidden by collapse or scrolling.
+  const copyWidths = new Map<string, { agent: number; version: number }>();
+  for (const row of section.entries) {
+    if (row.rowKind !== "plugin-copy") continue;
+    const widths = copyWidths.get(row.parentKey) ?? { agent: 0, version: 0 };
+    widths.agent = Math.max(
+      widths.agent,
+      visibleLength(label(row)) + copyPrefixWidth,
+    );
+    widths.version = Math.max(widths.version, visibleLength(row.version));
+    copyWidths.set(row.parentKey, widths);
+  }
+  function rowText(row: TuiEntry, check: ReturnType<typeof checkState>) {
+    const marker = checkbox(canSelect(row), check);
+    const branch = row.treeBranch === "last" ? "└─ " : "├─ ";
+    if (row.rowKind === "plugin-skill") {
+      const stem = !row.parentBranch
+        ? " "
+        : row.parentBranch === "middle"
+          ? " │   "
+          : "     ";
+      return stem + branch + row.name;
+    }
+    if (row.rowKind === "plugin-copy") {
+      const copyLabel = " " + branch + marker + " " + label(row);
+      const widths = copyWidths.get(row.parentKey)!;
+      const copyLabelWidth = Math.min(
+        widths.agent,
+        Math.max(12, rowWidth - widths.version - 2),
+      );
+      const status = row.status !== "enabled" ? " · " + row.status : "";
+      return (
+        fit(copyLabel, copyLabelWidth) +
+        "  " +
+        row.version +
+        status +
+        (row.scope !== "user" ? " · " + row.scope : "")
+      );
+    }
+    const nameWithCheck = marker + " " + label(row);
+    const plugin = isPlugin(row);
+    const annotation = plugin
+      ? countLabel(skillCount(row), "skill")
+      : row.showNoteInRow === false
+        ? null
+        : (row.rowNote ?? row.note);
+    if (
+      !agentColumnWidth ||
+      (plugin && agentColumnWidth < 3 && agentWidth > agentColumnWidth)
+    ) {
+      if (!annotation) return nameWithCheck;
+      if (!plugin)
+        return fit(nameWithCheck, nameColumnWidth) + "  " + annotation;
+      const nameSpace = rowWidth - countWidth - 2;
+      return nameSpace > checkboxWidth + 2
+        ? fit(nameWithCheck, nameSpace) + "  " + annotation
+        : nameWithCheck;
+    }
+    const agent = exposure(row);
+    if (
+      !annotation &&
+      (!agent || (agentColumnWidth === 1 && visibleLength(agent) > 1))
+    )
+      return nameWithCheck;
+    return (
+      fit(nameWithCheck, nameColumnWidth) +
+      "  " +
+      (annotation
+        ? fit(agent, agentColumnWidth) + "  " + annotation
+        : fit(agent, agentColumnWidth).trimEnd())
+    );
+  }
+  return (index: number) => {
+    if (index === 0) return header;
+    const row = view.items[index - 1];
+    if (!row) return " ".repeat(width);
+    const focus =
+      model.focus === "entries" && view.offset + index - 1 === model.entryIndex;
+    const check = checkState(row, checked);
+    const paint = focus
+      ? style.focus
+      : check === "none"
+        ? plain
+        : style.selected;
+    return paint(
+      fit((plainFocus && focus ? ">" : " ") + rowText(row, check), width),
+    );
+  };
 }
 
 function entryCell(
@@ -2765,17 +2973,16 @@ function entryCell(
   if (entry === undefined) return " ".repeat(width);
   const index = view.offset + row - 1;
   const focused = index === model.entryIndex && model.focus === "entries";
-  const selectable = entry.selectable ?? entry.target !== null;
+
   const marker =
     entry.rowKind === "plugin-skill"
       ? "   "
       : isTrash
         ? " • "
-        : section !== null && (!section.selectable || !selectable)
-          ? " - "
-          : model.selected.has(entry.key)
-            ? "[x]"
-            : "[ ]";
+        : checkbox(
+            section?.selectable !== false && canSelect(entry),
+            checkState(entry, model.selected),
+          );
   const displayName =
     entry.rowKind === "plugin-skill"
       ? `${entry.treeBranch === "last" ? "└─" : "├─"} ${entry.name}`
@@ -2794,16 +3001,14 @@ function entryCell(
   const rowNote =
     entry.showNoteInRow === false ? null : (entry.rowNote ?? entry.note);
   const hasAntigravity = antigravityDetail(entry.exposedTo) !== null;
-  const note = hasAntigravity
-    ? [entry.rowName ? null : exposureNote, rowNote].filter(Boolean).join(" · ")
-    : entry.showNoteInRow === false
-      ? ""
-      : [rowNote, rowNote?.includes(exposureNote) ? null : exposureNote]
-          .filter(Boolean)
-          .join(" · ");
-  const nameWidth = entry.rowName
-    ? width - 5
-    : Math.max(6, Math.min(44, width - 22));
+  const exposure =
+    entry.showNoteInRow === false || rowNote?.includes(exposureNote)
+      ? null
+      : exposureNote;
+  const note = (hasAntigravity ? [exposure, rowNote] : [rowNote, exposure])
+    .filter(Boolean)
+    .join(" · ");
+  const nameWidth = note ? Math.max(6, Math.min(44, width - 22)) : width - 5;
   const head = `${marker} ${fit(displayName, nameWidth)} `;
   const tail = fit(note, Math.max(0, width - nameWidth - 5));
   if (focused) return style.focus(fit(head + tail, width));

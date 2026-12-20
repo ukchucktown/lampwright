@@ -402,10 +402,10 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     if (value === "") return { kind: "select" };
     if (value === "up" || value === "k") return { kind: "move", delta: -1 };
     if (value === "down" || value === "j") return { kind: "move", delta: 1 };
-    if (value === "in" || value === "l")
-      return { kind: "focus", pane: "entries" };
-    if (value === "out" || value === "h")
-      return { kind: "focus", pane: "sections" };
+    if (value === "in" || value === "l" || value === "right")
+      return { kind: "tree", direction: "right" };
+    if (value === "out" || value === "h" || value === "left")
+      return { kind: "tree", direction: "left" };
     if (value === "detail") return { kind: "focus", pane: "detail" };
     if (value === "pageup") return { kind: "page", delta: -1 };
     if (value === "pagedown") return { kind: "page", delta: 1 };
@@ -876,8 +876,8 @@ export function parseRawTuiAction(
     if (resize) return resize;
     if (key.name === "tab")
       return { kind: "focus", pane: nextPane(state.model.focus, key.shift) };
-    if (key.name === "right") return { kind: "focus", pane: "entries" };
-    if (key.name === "left") return { kind: "focus", pane: "sections" };
+    if (key.name === "right" || key.name === "left")
+      return { kind: "tree", direction: key.name };
     if (key.name === "pageup") return { kind: "page", delta: -1 };
     if (key.name === "pagedown") return { kind: "page", delta: 1 };
     if (key.name === "space" || text === " ")

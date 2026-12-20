@@ -36,7 +36,7 @@ function render(inventory: Inventory, expanded = false, columns = 180) {
   const rows = frame
     .slice(0, divider)
     .map((line) => line.split("│").at(-1)!.trim())
-    .filter((line) => line.startsWith("[ ] "));
+    .filter((line) => line.includes("[ ] "));
   const detail = frame
     .slice(divider + 1)
     .join(" ")
@@ -97,7 +97,8 @@ describe.each(variants)("$label in Inventory", ({ agents, label }) => {
     const { rows, detail, sections } = render(inventory, true);
     expect(rows).toHaveLength(2);
     for (const row of rows) expectRow(row);
-    expect(rows[1]).toContain("agy, claude, codex · 1.0.0 · user · enabled");
+    expect(rows[1]).toContain("agy, claude, codex  version 1.0.0");
+    expect(detail).toContain("version 1.0.0 · user · enabled");
     expect(detail).toContain(label + ", claude, codex");
     expect(sections[0]!.entries[1]).toMatchObject({
       name: expect.stringContaining(agents.join(", ")),
@@ -106,6 +107,43 @@ describe.each(variants)("$label in Inventory", ({ agents, label }) => {
     });
   });
 });
+it.each(["acme/design", null])(
+  "retains resource counts, source %s and checkout in marketplace copy details",
+  (source) => {
+    const plugin = buildPluginBoundary({
+      exposedTo: ["antigravity", "antigravity-cli"],
+      marketplace: {
+        name: "design",
+        id: "source",
+        pluginKey: "entry",
+        scope: { kind: "user" },
+      },
+      antigravity: {
+        root: "/fixtures/checkout",
+        source,
+        scope: { kind: "user" },
+        treeHash: null,
+        importHash: null,
+      },
+      resources: [
+        {
+          kind: "agent",
+          id: "guide",
+          location: null,
+          protection: null,
+          cleanupId: null,
+        },
+      ],
+    });
+    const { detail } = render(
+      buildInventory({ installations: [], plugins: [plugin] }),
+      true,
+    );
+    expect(detail).toContain("0 owned Skills and 1 other known resource");
+    expect(detail).toContain(source ?? "unknown source");
+    expect(detail).toContain("/fixtures/checkout");
+  },
+);
 it("wraps mixed availability details without repeating agy on the row", () => {
   const exposedTo = ["antigravity", "antigravity-cli", "codex"];
   const inventory = buildInventory({
@@ -122,7 +160,7 @@ it("wraps mixed availability details without repeating agy on the row", () => {
     ],
   });
   const { rows } = render(inventory);
-  expect(rows[0]).toContain("agy codex · mixed availability");
+  expect(rows[0]).toContain("agy, codex  mixed availability");
   expect(rows[0]).not.toContain("antigravity");
   const { detail } = render(inventory, false, 36);
   expect(detail).toContain("disabled in Antigravity App");

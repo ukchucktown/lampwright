@@ -22,6 +22,7 @@ import type {
   QuarantineOperation,
   RestoreOperationPreview,
 } from "../quarantine/types.js";
+import { selection, retainedSelection } from "./selection.js";
 import {
   createBrowseModel,
   currentEntry,
@@ -630,7 +631,7 @@ export class TuiController {
         force: false,
         mode: "managed-first",
       }),
-      label: planLabel(state),
+      label: browseSelectionLabel(state.model),
       technicalDetails: false,
       scrollOffset: 0,
       returnReport: null,
@@ -867,7 +868,7 @@ export class TuiController {
       screen: "availability-plan",
       browse: browseSnapshot(state),
       plan,
-      label: planLabel(state),
+      label: browseSelectionLabel(state.model),
       technicalDetails: false,
       scrollOffset: 0,
     };
@@ -1484,10 +1485,7 @@ function preserveBrowseModel(
   old: TuiBrowseState["model"],
   sections: TuiBrowseState["model"]["sections"],
 ): TuiBrowseState["model"] {
-  const keys = new Set(
-    sections.flatMap((section) => section.entries.map((entry) => entry.key)),
-  );
-  const selected = new Set([...old.selected].filter((key) => keys.has(key)));
+  const selected = retainedSelection(sections, old.selected);
   return reduceBrowse(
     { ...old, sections, selected, notice: null },
     { kind: "viewport", viewport: old.viewport },
@@ -1675,6 +1673,8 @@ function browseCommand(action: TuiAction): TuiBrowseCommand | null {
       return { kind: "page", delta: action.delta };
     case "focus":
       return { kind: "focus", pane: action.pane };
+    case "tree":
+      return action;
     case "point-section":
       return { kind: "point-section", index: action.index };
     case "point-entry":
@@ -1704,24 +1704,12 @@ function browseCommand(action: TuiAction): TuiBrowseCommand | null {
   }
 }
 
-function planLabel(state: TuiBrowseState): string {
-  if (state.model.selected.size === 0)
-    return currentEntry(state.model)?.name ?? "selected capability";
-  return browseSelectionLabel(state.model);
-}
-
 function browseSelectionLabel(model: TuiBrowseState["model"]): string {
-  if (model.selected.size === 0)
+  const { explicit } = selection(model);
+  if (!explicit.length)
     return currentEntry(model)?.name ?? "selected capability";
-  if (model.selected.size === 1) {
-    const key = model.selected.values().next().value;
-    return (
-      model.sections
-        .flatMap((section) => section.entries)
-        .find((entry) => entry.key === key)?.name ?? "selected capability"
-    );
-  }
-  return `${String(model.selected.size)} selected capabilities`;
+  if (explicit.length === 1) return explicit[0]!.name;
+  return String(explicit.length) + " selected capabilities";
 }
 
 function updateTargetLabel(inventory: Inventory, target: UpdateTarget): string {

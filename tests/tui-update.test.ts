@@ -555,19 +555,19 @@ describe("Update TUI", () => {
     });
     await controller.dispatch({ kind: "cancel" });
     const collapsed = renderTui(controller.state, plainTuiTheme);
-    expect(collapsed).toContain("[ ] diagram-design@design");
+    expect(collapsed).toContain("[ ] diagram-design  claude, codex  0 skills");
     expect(collapsed).toContain("enter expand");
-    expect(collapsed).not.toContain("claude · 1.0 · user");
+    expect(collapsed).not.toContain("claude  version 1.0");
     const enter = parseRawTuiAction(controller.state, "\r", { name: "return" });
     await controller.dispatch(enter);
     const expanded = renderTui(controller.state, plainTuiTheme);
-    expect(expanded).toContain("[ ] diagram-design@design");
+    expect(expanded).toContain("[ ] diagram-design  claude, codex  0 skills");
     expect(expanded).toContain("enter collapse");
-    expect(expanded).toContain("claude · 1.0 · user");
-    expect(expanded).toContain("codex · 1.1 · user");
+    expect(expanded).toContain("claude  version 1.0");
+    expect(expanded).toContain("codex   version 1.1");
     await controller.dispatch(enter);
     expect(renderTui(controller.state, plainTuiTheme)).not.toContain(
-      "codex · 1.1 · user",
+      "codex   version 1.1",
     );
     await controller.dispatch({
       kind: "point-toggle",
@@ -575,7 +575,7 @@ describe("Update TUI", () => {
       index: 0,
     });
     expect(renderTui(controller.state, plainTuiTheme)).toContain(
-      "codex · 1.1 · user",
+      "codex   version 1.1",
     );
   });
   async function expandedMarketplace() {
@@ -765,6 +765,7 @@ describe("Update TUI", () => {
       /Marketplace\s+openai-primary-runtime · user · enabled\./u,
     );
     expect(rendered).toContain("└─ runtime-owned-skill");
+    expect(rendered).toContain("fixture-plugin@1.0.0");
     expect(rendered).not.toContain("u update");
     expect(fixture.planner).not.toHaveBeenCalled();
   });

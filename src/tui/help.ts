@@ -23,7 +23,7 @@ interface HelpSection {
 }
 
 function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
-  const { view, inventory } = browse;
+  const { view = "inventory", inventory } = browse;
   const update = {
     key: "u",
     label: "Review update",
@@ -66,7 +66,11 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
               {
                 key: "enter",
                 label: "Review removal",
-                note: "Inspect files for the checked items or the focused entry.",
+                note: inventory.plugins.some(
+                  (plugin) => plugin.marketplace && !plugin.runtimeDefault,
+                )
+                  ? "Toggle a marketplace Plugin or review removal of the checked items or focused copy."
+                  : "Inspect files for the checked items or the focused entry.",
                 warning: true,
               },
               ...(inventory.installations.some(
@@ -113,7 +117,10 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
         {
           key: "←→",
           label: "Focus a list",
-          note: "Left focuses sections. Right focuses entries.",
+          note:
+            view === "inventory"
+              ? "Right enters the list or opens a marketplace Plugin or copy. Left closes it or returns to its parent."
+              : "Left focuses sections. Right focuses entries.",
         },
         ...(view === "trash"
           ? []

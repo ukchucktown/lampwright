@@ -249,7 +249,9 @@ describe("Add agent", () => {
     expect(sections[0]?.entries[0]?.exposedTo).toEqual(ids);
     for (const path of [f.source, ...links]) expect(frame).toContain(path);
     const row = frame.split("\n").find((line) => line.includes("[ ] review"));
-    expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe("agy claude universal");
+    expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe(
+      "agy, claude, universal",
+    );
   });
 
   it.each([
@@ -308,7 +310,7 @@ describe("Add agent", () => {
       const row = rendered
         .split("\n")
         .find((line) => line.includes("[ ] review"));
-      expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe("agy universal");
+      expect(row?.trimEnd().split(/ {2,}/u).at(-1)).toBe("agy, universal");
       expect(rendered).toContain(
         paths.length === 1 && paths[0] === "cli"
           ? "Antigravity CLI"

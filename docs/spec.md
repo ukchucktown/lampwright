@@ -205,8 +205,12 @@ The UI must:
   clears its selection.
 - Show one row per Logical Skill by default.
 - Group installed custom Plugins by their recorded marketplace source. Show the
-  agents on each Plugin row. Press Enter to see each installed copy and its
-  Scope, version, and availability. List runtime-default Plugins in the
+  agents and the Skill count on each Plugin row. Count each Skill name once
+  per Plugin across all copies. Keep the section totals constant as rows open
+  and close. Press Enter on a marketplace Plugin to see its installed copies.
+  Each copy shows its version. The detail pane includes its Scope and availability.
+  Press Right to open a branch or move to its first child. Press Left to close
+  an open branch or return to the parent. List runtime-default Plugins in the
   read-only `System plugins` section.
 - Show the focused Logical Skill's physical paths in the detail pane. Selecting
   an individual Installation in the terminal is deferred; the CLI accepts that
