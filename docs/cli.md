@@ -1,5 +1,7 @@
 # Non-interactive CLI
 
+The [Catalog CLI contract](./catalog.md#cli-and-tui-contract) describes future export and import commands. Current commands keep their existing output.
+
 `lampwright scan`, `disable`, `enable`, `add-agent`, `update`, `remove`, `restore`, and
 `purge` are thin callers of Inventory, Disabled Storage, Planning, Execution, and
 Quarantine. They do not inspect configuration, edit settings, or move Skill

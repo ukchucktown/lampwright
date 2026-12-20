@@ -1,3 +1,4 @@
+export * from "./catalog/index.js";
 export * from "./adapter/index.js";
 export * from "./availability/index.js";
 export * from "./execution/index.js";

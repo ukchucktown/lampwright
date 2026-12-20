@@ -58,6 +58,10 @@ for (const required of [
   "README.md",
   "SECURITY.md",
   "dist/cli.js",
+  "dist/catalog/index.js",
+  "dist/catalog/index.d.ts",
+  "dist/catalog/schema.js",
+  "dist/catalog/schema.d.ts",
   "dist/index.d.ts",
   "dist/index.js",
   "dist/availability/types.d.ts",
@@ -79,10 +83,12 @@ for (const required of [
   "docs/execution.md",
   "docs/planning.md",
   "docs/cli.md",
+  "docs/catalog.md",
   "docs/tui.md",
   "schemas/adapter-v1.schema.json",
   "schemas/adapter-v2.schema.json",
   "schemas/cli-v1.schema.json",
+  "schemas/catalog-v1.schema.json",
 ]) {
   if (!files.has(required))
     throw new Error(`required package file missing: ${required}`);
