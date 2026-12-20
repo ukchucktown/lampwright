@@ -1,145 +1,77 @@
 # Catalog implementation plan
 
-**Proposed sequence** · [Product specification](./catalog.md) · [Feature](https://github.com/ukchucktown/lampwright/issues/292) · [Decision map](https://github.com/ukchucktown/lampwright/issues/278)
+**One feature, one final pull request.** The maintainer approved the [product specification](https://github.com/ukchucktown/lampwright/issues/292). The complete transfer must pass verification. The maintainer then decides whether to merge the exact commit.
 
-The first useful result is a transfer that a developer can repeat safely. Prove that case with one standalone Skill before work on shared marketplaces. Keep all work on the feature integration branch until the complete experience passes verification.
+Start with [Define the Catalog contract and installation boundary](https://github.com/ukchucktown/lampwright/issues/293). The [decision map](https://github.com/ukchucktown/lampwright/issues/278) holds the research and background. The implementation issues below belong to the feature itself.
 
-[Work packages](#work-in-dependency-order) · [Acceptance](#integrated-acceptance) · [Merge policy](#merge-policy) · [Review](#design-review-before-implementation)
+## Delivery rules
 
-## Architecture
-
-Use the [existing module boundaries](./module-design.md). Introduce one public Catalog workflow for both interfaces. Keep the schema and its transformations independent of agent commands. The names below describe proposed contracts.
-
-| Owner | Responsibility | Observable contract |
-| --- | --- | --- |
-| Catalog document | Parse one YAML document, validate the data against the shared Catalog schema and serialize it deterministically. | A versioned Catalog or field-specific errors. A valid document round-trips deterministically. |
-| Inventory | Discover installed sources, readers, protected locations, scopes, capabilities and tools. Supply bounded evidence for **absent** destinations too. | An immutable snapshot and a local capability assessment for the requested sources and assignments. Evidence distinguishes an absent agent from an unsupported manager. |
-| Planning | Project export selections, compare destination assignments, group shared effects and resolve approvals. | An Export Plan or Import Plan. The same inputs produce the same result. No network, filesystem or manager calls. |
-| Execution | Save approved exports. Resolve external sources after permission, apply approved operations and rescan. | A resolved review when facts change, or a report with per-assignment results and evidence. Native process success alone cannot yield a verified result. |
-| CLI and terminal UI | Collect scope, selection, destination and approvals. Render the same plans and reports. | Equivalent requests produce equivalent effects, regardless of interface. |
-
-### Contracts between modules
-
-The public workflow can expose the following operations. Treat these as interface sketches. Keep dependencies injectable and return plans and reports as values.
-
-| Operation | Inputs | Result |
-| --- | --- | --- |
-| `planCatalogExport` | Inventory, disabled evidence, selection, scope, output-path evidence and revision choices | Preview with candidate Catalog, inclusion reasons, exclusions and output protections |
-| `writeCatalog` | Reviewed export, current evidence and destination approval | File or stream result and exclusion report |
-| `planCatalogImport` | Validated Catalog, workspace, local evidence, overrides and any approved resolution evidence | Deterministic plan with per-assignment decisions, dependencies, actions and approval IDs |
-| `resolveCatalogSources` | Bounded resolution requests and grants | Evidence for a new plan, with no installation changes |
-| `executeCatalogImport` | Fresh plan, approvals, native runners and rescan capability | Verified per-assignment outcomes, partial effects and reasons for a retry |
-
-Keep path and manager lookups out of both planning functions. Execution supplies output-path evidence for file export. The CLI and TUI never construct a native command.
-
-### Data and authority
-
-1. **Keep selection separate from action authority.** Build an export projection from the full Inventory and selection intent. Preserve a parent check even if some agent copies lack a lifecycle checkbox. Never infer permission to disable, remove or update from an export selection. Keep assignment identities distinct from physical paths and checkmarks.
-2. **Describe missing installs explicitly.** Today, a missing Installation supplies no Owner operation. Extend local discovery to assess a requested destination from supported, versioned Adapter definitions. Materialize structured arguments, platform variants, declared writes, network needs, prerequisites, revision evidence and verification checks. Keep executable resolution out of the Catalog. Follow [planner-ready evidence](./adr/0004-materialize-planning-evidence-in-inventory.md).
-3. **Unify matching and reporting.** Use a source-backed item identity plus agent and scope for an assignment. Carry one typed decision per assignment into review, execution and reporting. Group actions that share a path, registration, manifest or lock record. Maintain the reverse mapping from each action to every affected assignment. Two requested agents may need one physical write.
-4. **Separate discovery from downloads.** Produce an offline plan first. When local evidence cannot fix a revision, list the exact resolution request. After explicit permission, resolve through a restricted native operation or isolated temporary checkout. Return evidence to Planning. Bind approvals to the Catalog digest, overrides, destination, relevant snapshot, resolved revisions and exact effects. Reject changes before mutation.
-5. **Reuse supported operations.** Use Add agent for a verified compatible link and Update for a separately approved upgrade. Introduce native installation only for a missing assignment or an explicitly approved safe replacement. Keep those choices separate. Never turn Update into Remove followed by Install.
-6. **Do not persist a second inventory.** Use live state and existing execution audit conventions. A retry needs only the Catalog and a fresh scan. Keep logs local. Sanitize text and suppress credentials, untrusted terminal controls and unnecessary local identifiers in reports.
+- Use `feat/issue-292-catalog-export-import-integration` for integration. Start every child branch from it and target it with the child pull request. Put exactly one closing reference to the child in the PR body.
+- Check the base before you open the PR and again before merge. The [repository check](../.github/scripts/sdlc-contract-lib.mjs) recognizes a child by its base branch. A child that targets `main` directly would bypass the feature checks. Retarget it immediately.
+- The [workflow](./agents/sdlc.md) checks the parent, labels and native blockers. The `ready-for-agent` label identifies implementation work. Start a child only when its native blockers close. After each merge, verify that the child issue closed and its changes reached integration.
+- Keep the feature off `main` until [integrated acceptance](#integrated-acceptance). Do not release individual slices. Spec approval does not authorize a merge or publication.
 
 ## Work in dependency order
 
-Each row is a candidate child issue for the coordinated feature. The order reflects prerequisites. These are implementation tasks to schedule after design review. The Wayfinder tickets remain the record of product decisions.
+The table lists prerequisites, not priority. Follow the GitHub links for acceptance criteria. The export path and the destination preview can proceed independently once the contract is clear.
 
-| Work package | Depends on | Completion evidence |
+| Implementation issue | Requires | What the user can verify |
 | --- | --- | --- |
-| Contract and fixtures | Design review | Approved scope change, shared vocabulary, schema, valid examples and adversarial fixtures. |
-| Export and local preview | Contract and fixtures | Full and selective exports round-trip. Exclusions, scope and assignments match in both interfaces. |
-| Destination comparison | Export and local preview | An offline plan predicts a first transfer, a repeat and a missing-agent retry. No native installer runs. |
-| Standalone Skill transfer | Destination comparison | An isolated source and target prove a complete native Skill transfer, approval checks and a no-op retry. |
-| Marketplace and Plugin transfer | Destination comparison | A missing local marketplace, partial marketplace and conflicting definition all produce the expected isolated effects. |
-| Version agreement and recovery | Both transfer paths | A mixed import demonstrates upgrade approval, conflict isolation, a partial failure and a safe retry. |
-| CLI and TUI parity | Version agreement and recovery | Users can finish the same transfer, decline an upgrade and read the same outcome in either interface. |
-| Integrated acceptance | CLI and TUI parity | The tested feature commit has a cross-platform evidence record and a complete transfer on two machines. |
+| [Define the Catalog contract and installation boundary](https://github.com/ukchucktown/lampwright/issues/293) | None | One YAML model preserves source, scope and targets. The product spec defines limited installation authority before code changes. |
+| [Export a reproducible YAML Catalog from the CLI](https://github.com/ukchucktown/lampwright/issues/294) | [Contract](https://github.com/ukchucktown/lampwright/issues/293) | All and Selected export reproducible assignments. Exclusions appear before save. |
+| [Export the current Inventory selection in the TUI](https://github.com/ukchucktown/lampwright/issues/295) | [CLI export](https://github.com/ukchucktown/lampwright/issues/294) | Existing checkboxes export the same selection as the CLI. |
+| [Preview Catalog assignments against the destination](https://github.com/ukchucktown/lampwright/issues/296) | [Contract](https://github.com/ukchucktown/lampwright/issues/293) | A local dry run explains eligible, installed, unavailable and conflicting assignments. |
+| [Browse a Catalog and select eligible assignments](https://github.com/ukchucktown/lampwright/issues/297) | [Destination preview](https://github.com/ukchucktown/lampwright/issues/296) | Opening a file starts unchecked. Ctrl+A selects eligible assignments across the Catalog. |
+| [Install and verify a standalone Skill through Vercel’s skills CLI](https://github.com/ukchucktown/lampwright/issues/298) | [Destination preview](https://github.com/ukchucktown/lampwright/issues/296) | A reviewed standalone Skill transfer succeeds and a repeat makes no writes. |
+| [Confirm a selective import and report results in the TUI](https://github.com/ukchucktown/lampwright/issues/299) | [Catalog browser](https://github.com/ukchucktown/lampwright/issues/297), [Skill install](https://github.com/ukchucktown/lampwright/issues/298) | Only checked assignments and approved prerequisites reach execution. |
+| [Extend a marketplace and install a Claude Code Plugin](https://github.com/ukchucktown/lampwright/issues/300) | [Skill install](https://github.com/ukchucktown/lampwright/issues/298) | A missing marketplace or definition can be added safely for a Claude Code Plugin. |
+| [Install a selected Codex Plugin from a shared marketplace](https://github.com/ukchucktown/lampwright/issues/301) | [Claude Code](https://github.com/ukchucktown/lampwright/issues/300) | A Codex copy can share the marketplace without changes to existing copies. |
+| [Install an Antigravity Plugin from its original source](https://github.com/ukchucktown/lampwright/issues/302) | [Claude Code](https://github.com/ukchucktown/lampwright/issues/300) | Antigravity uses its own native route and preserves the source association. |
+| [Keep versions consistent across agents during import](https://github.com/ukchucktown/lampwright/issues/303) | [TUI confirmation](https://github.com/ukchucktown/lampwright/issues/299), [Codex](https://github.com/ukchucktown/lampwright/issues/301), [Antigravity](https://github.com/ukchucktown/lampwright/issues/302) | An upgrade requires separate approval. A refusal or failure leaves independent work free to continue. |
+| [Verify the complete Catalog transfer as one feature](https://github.com/ukchucktown/lampwright/issues/304) | [TUI export](https://github.com/ukchucktown/lampwright/issues/295), [Version consistency](https://github.com/ukchucktown/lampwright/issues/303) | The complete transfer works across machines and interfaces on the exact integrated revision. |
 
-### Contract and fixtures
+## Shared design
 
-- Reconcile the [product specification](./spec.md#4-non-goals-for-v1) with the new installation authority. Update [domain terms](../CONTEXT.md) and [module design](./module-design.md) together. Record the boundary between approved source resolution and execution. Review any Adapter schema extension before the new operation can run.
-- Use the existing `yaml` dependency for both interfaces. Check input size first. Inspect the parsed document for unsupported YAML features and enforce depth and collection limits before conversion. Preserve field locations for validation errors.
-- Define the Catalog schema, overrides, validation limits, JSON report envelopes, reason codes and CLI flags. Preserve existing CLI envelopes. Add a separate versioned schema if the existing union cannot expand compatibly. Include published schemas and type declarations in the package audit.
-- Build a common example set. Include a shared standalone Skill, a Plugin with multiple copies, a project installation, an unrelated marketplace entry and a local-only Skill. Run the same cases against the CLI and controller. Keep all homes, workspace roots, caches, state, credentials and managers isolated.
+Use one comparison for every item. For each selected source and scope, compare requested targets with verified local assignments. Keep the reasons for each match, skip or conflict. Plan only the missing eligible assignments. One physical write can satisfy multiple targets. Neither the CLI nor the terminal UI decides ownership or constructs native commands.
 
-### Export and local preview
+| Module | Responsibility |
+| --- | --- |
+| Catalog document | Parse one bounded YAML document. Validate the version, sources and targets. Produce stable output and useful field errors. Exclude enabled state, credentials, machine paths and embedded content. |
+| [Inventory](./inventory.md) | Supply source identity, Owner evidence, effective readers, scope, tools and protection facts. Assess requested destinations even if the item is absent. Distinguish a missing runtime from a missing Manager. |
+| [Planning](./planning.md) | Project export choices and compare imports from immutable local evidence. Group effects by destination, manifest or lock. Keep the selected targets separate from approvals. |
+| [Execution](./execution.md) | Recheck evidence, invoke only reviewed Owner operations and rescan after success or failure. Stop dependent work and report partial effects. Retry from fresh Inventory. |
+| [CLI](./cli.md) and [TUI](./tui.md) | Share plans, approvals and outcomes. Keep YAML output separate from JSON automation reports. Reuse the existing browser, selection and review controls. |
 
-- Extend the Inventory projection to retain original source evidence and distinguish sources from caches, runtime content and ambiguous records. Check safe source reproduction on the exporting machine. Leave missing destination agents to import.
-- Implement scope filters, full and selected export, exclusion reasons, assignment review, canonical serialization, safe file creation and explicit replacement. A change to availability alone must never change the bytes for the same selection.
-- Review a terminal prototype with the maintainer before the final TUI layout. Cover a partially selected Plugin, a shared Skill and excluded items. Keep preview and cancellation free of persistent writes.
+### Implementation boundaries
 
-### Destination comparison
+- First reconcile the [installation exclusion](./spec.md#4-non-goals-for-v1) with Catalog import. Preserve [stateless Inventory](./adr/0001-stateless-inventory-and-declarative-adapters.md), [Git protection](./adr/0003-treat-git-worktree-content-as-protected.md) and [planner-ready evidence](./adr/0004-materialize-planning-evidence-in-inventory.md). No Catalog field can supply a command or a grant.
+- Treat `universal` as a shared Skill target within a scope. Resolve readers on the destination. Preserve separate named assignments when both exist. Never silently turn a named-only request into a universal one.
+- Use [Vercel Skill evidence](https://github.com/ukchucktown/lampwright/issues/281#issuecomment-7894067395) and [native Plugin evidence](https://github.com/ukchucktown/lampwright/issues/282#issuecomment-7894068283) to bound each operation. A Manager version, marketplace reference and installed content revision prove different things. Verify pins and scope support for each route. Unsupported requests stay visible with a reason.
+- Keep previews offline and free of writes. Disclose downloads and shared effects. If remote resolution changes the scope of the work, request a fresh review. Require the existing trust checks before an exact temporary `npx` package can run. An ordinary confirmation never grants trust, an upgrade or replacement.
+- Skip matching copies by default. Reuse Add agent when it can safely add a compatible assignment. Require an explicit upgrade choice before any changes to an item that would otherwise acquire different versions. Never fall back to a removal and reinstall.
 
-- Introduce a comparison result for every requested assignment. Detect collisions in both the destination and the Catalog itself. Include shared readers, ambiguous sources, missing agents, disabled or reserved copies and Git protection. Determine which actions depend on one another.
-- Apply assignment overrides to this run only. Preserve the original file. Reject unsupported scope changes. Present unresolved remote facts honestly in dry runs. Use the same result to drive TUI rows and CLI JSON. Test the case where Codex and another installed agent read the same directory but only Codex appears in the Catalog. Show the mismatch and skip the write unless the user changes the requested assignments.
-- Exercise the same Catalog against an empty destination, an exact match and a partially compatible destination. Prove the offline path makes no network request or mutation.
+## Verification by behavior
 
-### Standalone Skill transfer
+Build one set of isolated source and destination fixtures. Exercise public module interfaces, CLI commands and controller actions against the same facts. Use fake command runners and real temporary filesystems. Keep all homes, profiles, workspaces, state and caches separate from the developer’s installations.
 
-Start with one GitHub-backed Skill from a repository that holds several Skills. Verify that the native tool selects only the requested directory. Account for collisions in the Manager lock, shared destinations, existing links, junctions and additional agent readers. Account for manager configuration that could change scope or edit unrelated files.
-
-Test direct execution and the existing temporary package trust flow. Pin the manager version independently of the Skill revision. Verify each destination and the actual commit or equivalent source evidence after a command. A manager that cannot constrain the effects must return a specific unsupported result.
-
-### Marketplace and Plugin transfer
-
-Build one path through the complete feature for Claude Code, then verify Codex and Antigravity against the same marketplace. Separate the following operations so that a failure does not repeat a successful write.
-
-- Compare and, if safe, create or extend a local definition. Protect concurrent edits and unrelated entries. Native registration and definition edits are distinct effects.
-- Register the marketplace only where necessary. Verify its source, scope and visibility before installation. For a remote marketplace that lacks the definition, report a conflict.
-- Install the complete Plugin through the correct native tool. Verify ownership, source, assignment and scope. Preserve the relationship between a direct Antigravity source and its marketplace entry. Do not infer that a marketplace revision pins an external repository.
-- Exercise unsupported pins, dependency activation, protected destinations and a previously disabled Codex copy. Do not invoke an installer as a presence probe.
-
-### Version agreement and recovery
-
-Preflight all affected copies of an item before its first write. Resolve one intended revision and require a distinct upgrade grant when necessary. Reuse existing protections for unpublished work and shared side effects. If approval fails or the manager cannot honor the revision, leave that item alone. Do not lose independent work.
-
-Inject failures after registration, after an upgrade and after an installer writes but returns an error. Rescan each affected destination. Show which actions completed and what remains uncertain. Repeating the import must leave verified copies untouched. Never automatically delete or downgrade a successful copy to compensate.
-
-### CLI and TUI parity
-
-Expose the same plans, source evidence, conflict explanations, approvals, assignment overrides and reports. Check keyboard navigation, checkbox inheritance, narrow terminals, resize and cancellation. Exercise the installed CLI with interactive prompts, standard output and noninteractive JSON. Automation must be able to distinguish no work, an absent prerequisite, a rejected plan and an execution failure. Keep the YAML Catalog stream separate from JSON reports and human output.
+| Parent acceptance scenario | Evidence to retain |
+| --- | --- |
+| Open `lampwright import team.yaml` | The Catalog supplies the two-pane list. Unrelated local items stay out. All checks start clear and Enter alone does nothing. |
+| Select across groups | Ctrl+A includes eligible descendants of collapsed and off-screen groups. Installed, unavailable, conflicting and blocked assignments stay visible and unchecked. |
+| Review a partial selection | Clear one child, return from review, then use Ctrl+U. Reopening starts empty. Navigation and search never grant approval. |
+| Confirm a selective import | Only checked assignments and their approved prerequisites change. The input file remains identical. |
+| Transfer a mixed Skill | One Skill retains `universal` and a named assignment on a machine with different readers. Verify each outcome and avoid duplicate physical writes. |
+| Export one Plugin copy | Export the Codex assignment alone. Verify that Claude Code and Antigravity remain untouched and owned Skills stay with the Plugin. |
+| Retry with a newly available agent | Only the outstanding assignment and separately approved prerequisites change. Run again and verify zero mutating calls or writes. |
+| Change availability | The same selection produces identical YAML before and after a state change. A disabled destination copy remains disabled. |
+| Extend a marketplace | Preserve unrelated definitions. Refuse a conflicting source. Decline one upgrade and verify independent work still completes. |
+| Exercise failures through both interfaces | Test missing tools, unsafe paths, user and project scope, stale approvals, cancellation and partial failure. Compare the reports and final scans. |
 
 ## Integrated acceptance
 
-### Automated checks
+[Verify the complete Catalog transfer as one feature](https://github.com/ukchucktown/lampwright/issues/304) is the last child. It covers every path above. The maintainer reviews one result for the whole feature.
 
-| Test surface | What must hold |
-| --- | --- |
-| Document and model | Stable YAML round-trip, comments, quoted numeric identifiers, duplicate keys, tags, aliases, multiple documents, unknown versions, conflicting entries, invalid paths and credential redaction. |
-| Inventory and Planning | Strong identity, exact scope, local-only preview, no false matches, coverage of disabled items, correct shared effects and zero independent targets for owned Skills. |
-| Execution with fake command runners | Exact arguments, approvals, trust refusal, stale evidence, unsupported operations, partial progress and verification after failure. Use real temporary filesystems for paths, permissions, links, junctions and Git checks. |
-| CLI and TUI controller | Equivalent plans and outcomes through user-visible controls. Compare every documented command and report against the schema. Test profiles with different installed agents. |
-| Cross-platform package | Fresh install, formatting, lint, type checks, full tests, build and package audit on the supported [CI matrix](../.github/workflows/ci.yml). Install the candidate in isolation. Verify the CLI, schemas and both interfaces. |
-
-Use existing [Add agent tests](../tests/add-agent.test.ts), [shared-reader tests](../tests/shared-readers.test.ts), [marketplace tests](../tests/codex-marketplace-update.test.ts), [update execution tests](../tests/update-planning-execution.test.ts) and [tree interaction tests](../tests/tui-plugin-tree.test.ts) as examples of observable behavior. Avoid tests that assert the shape of private helpers.
-
-### Transfer between machines
-
-Use disposable profiles on separate machines. Use isolated repositories and managers with test data. Never scan or modify a developer’s actual installations in a test. Record the exact platform and native tool versions. Any live test with external side effects needs a controlled test environment and the appropriate approvals.
-
-1. Prepare a source with a user-wide Plugin on several agents, a project Skill and a local-only Skill. Disable one copy. Export a YAML Catalog with the TUI. Confirm the preview explains the exclusion and the document omits availability and secrets.
-2. Move only the Catalog to a different machine and workspace. Give the destination one requested agent, an existing disabled copy and an unrelated marketplace definition. Preview with the CLI. Compare the complete filesystem and configuration before and after preview and cancellation.
-3. Approve the supported actions. Verify the new assignments through native records and a fresh scan. Verify that the disabled copy and unrelated definition remain untouched.
-4. Run the same import again. Record zero mutating calls and no new files or settings from that repeat. Make another requested agent available. Show that a subsequent import offers only the outstanding assignment and any separately approved prerequisites.
-5. Exercise a source collision, a blocked shared path and an older installed copy. Decline an upgrade once, then approve a supported upgrade. Check the revision on every affected copy. Force one native failure and confirm that only dependent actions stop.
-6. Reverse the interface roles with a fresh destination. Export through the CLI and import through the TUI. Compare normalized assignments, actions and results with the earlier run.
-
-### Merge policy
-
-Use the [coordinated feature workflow](./agents/sdlc.md) for [Catalog export and import across machines](https://github.com/ukchucktown/lampwright/issues/292). Keep the [decision map](https://github.com/ukchucktown/lampwright/issues/278) and research branches separate.
-
-- Create implementation children only after the corresponding design choices are clear. Give each child observable acceptance criteria and native blockers. Its branch starts from the integration branch. Its pull request must target `feat/issue-292-catalog-export-import-integration`.
-- Verify each child on integration. Check that GitHub records completed child issues before the final review. Never use a pull request to `main` for an individual capability.
-- Attach a record of the integrated tests, source and destination profiles, redacted examples, verification results and known limitations to the feature issue. Identify the exact commit. Run the entire matrix against that commit. Repeat verification after changes.
-- Only after the integrated feature passes, open one final pull request to `main`. The maintainer must explicitly approve the verified commit before merge. Publication requires a separate decision.
-
-## Design review before implementation
-
-The [map](https://github.com/ukchucktown/lampwright/issues/278) retains the original discussions. The following decisions need evidence before work on the affected route.
-
-- Confirm the first-release matrix of native tools, scopes and sources against the [Skill research](https://github.com/ukchucktown/lampwright/issues/281#issuecomment-7894067395) and [Plugin research](https://github.com/ukchucktown/lampwright/issues/282#issuecomment-7894068283).
-- Identify the same-source replacement operations that preserve unrelated data. For any route that lacks this guarantee, report replacement as unavailable.
-- Identify cases that need a remote lookup before installation. Validate the approval flow with a user who wants unattended execution as well as a user who wants to inspect each exception.
-
-Review these choices one at a time. Require a reviewed specification before the first implementation task.
+1. Prepare isolated profiles on two machines. Export through the TUI on the source, transfer only the YAML file and import through the CLI on the destination. Repeat with fresh profiles and reverse the interfaces. Include all three agents and the Vercel `skills` CLI. Record native tool versions and any unsupported combinations.
+2. On the integration branch, run the [full CI matrix](../.github/workflows/ci.yml) and verify the packaged CLI. Check formatting, lint, types, tests, build and package contents. Attach redacted evidence for each parent criterion, including before and after scans, to the [feature issue](https://github.com/ukchucktown/lampwright/issues/292).
+3. Record the exact integrated commit. If any change lands, including a change from the final verification issue, repeat the checks on the new commit. Keep the parent open and check the closure of every child issue.
+4. Open one final pull request from `feat/issue-292-catalog-export-import-integration` to `main`. Reference only the parent for closure. Require the maintainer’s explicit approval of the verified commit before merge. Release approval remains separate.
