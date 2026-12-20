@@ -1,5 +1,5 @@
 // Read-only review for #274. After npm run build, run
-// node src/tui/plugin-tree.prototype.mjs [1|2|3] in a terminal.
+// node src/tui/plugin-tree.prototype.mjs [2|3|4] in a terminal.
 import { homedir } from "node:os";
 import { emitKeypressEvents } from "node:readline";
 import process, { stdin, stdout } from "node:process";
@@ -51,11 +51,26 @@ const agents = (row) =>
   inventoryAgentLabels(row.exposedTo, "compact").join(", ");
 const compact = (row) =>
   inventoryAgentLabels(row.rowAgentLabels ?? row.exposedTo, "compact").join(
-    " ",
+    ", ",
   );
 const checked = new Set();
 const open = new Set();
-let variant = ["1", "2", "3"].includes(process.argv[2]) ? process.argv[2] : "1";
+const gaps = ["2", "3", "4"];
+let gapKey = gaps.includes(process.argv[2]) ? process.argv[2] : "2";
+const pluginLabels = new Map(
+  inventory.plugins.map((p) => [
+    "plugin:" + p.id,
+    p.version ? p.pluginId + " · version " + p.version : p.pluginId,
+  ]),
+);
+const pluginLabel = (row) => pluginLabels.get(row.key) ?? row.name;
+function copyFields(copy) {
+  const [version, ...rest] = copy.name.split(" · ").slice(1);
+  return [
+    version === "unknown version" ? version : "version " + version,
+    ...rest,
+  ];
+}
 
 // The native projection puts each copy immediately before its owned Skills.
 // Keep the full membership for counts and preview selection even when hidden.
@@ -95,28 +110,7 @@ function group(section) {
     ? count(plugins.length, "plugin") + " · " + count(total)
     : count(total);
   const keys = [...plugins, ...standalone].flatMap((item) => item.keys);
-  const top = plugins.length ? plugins.map((p) => p.row) : standalone;
-  const common = (values) =>
-    values.every((v) => v === values[0]) ? values[0] : null;
-  const copies = marketplace
-    ? plugins.flatMap((p) =>
-        p.copies.map((c) => c.row.name.split(" · ").slice(1)),
-      )
-    : [];
-  const shared = [
-    common(top.map(compact)),
-    common(copies.map((c) => c[1])),
-    common(copies.map((c) => c[2])),
-  ];
-  return {
-    ...section,
-    marketplace,
-    plugins,
-    standalone,
-    summary,
-    keys,
-    shared,
-  };
+  return { ...section, marketplace, plugins, standalone, summary, keys };
 }
 const groups = createTuiSections(inventory).map(group);
 if (!groups.length) throw Error("No Skills or Plugins to preview.");
@@ -153,8 +147,8 @@ function rows({ row, copies, total, keys }, marketplace) {
       ...row,
       keys,
       expandable: marketplace || total > 0,
-      label: marketplace ? shortName(row) : row.name,
-      detailName: marketplace ? shortName(row) : row.detailName,
+      label: marketplace ? shortName(row) : pluginLabel(row),
+      detailName: marketplace ? shortName(row) : pluginLabel(row),
       summary: count(total) + (same ? "" : " (varies)"),
       description: marketplace
         ? [
@@ -180,13 +174,13 @@ function rows({ row, copies, total, keys }, marketplace) {
         keys: [copy.key],
         prefix: last ? "└─ " : "├─ ",
         label: agents(copy),
-        fields: copy.name.split(" · ").slice(1),
+        fields: copyFields(copy),
         detailName: inventoryAgentLabels(copy.exposedTo, "detail").join(", "),
         description:
           "Installed copy of " +
           row.name +
           " · " +
-          copy.name.split(" · ").slice(1).join(" · "),
+          copyFields(copy).join(" · "),
         note: null,
         owner: "",
       });
@@ -233,7 +227,7 @@ function marker(keys) {
   return n === 0 ? "[ ] " : n === keys.length ? "[x] " : "[-] ";
 }
 const viewport = () => ({ rows: stdout.rows, columns: stdout.columns });
-let model = { ...createBrowseModel(sections(), viewport()), leftPercent: 30 };
+let model = { ...createBrowseModel(sections(), viewport()), leftPercent: 25 };
 const apply = (command) => {
   model = reduceBrowse(model, command);
 };
@@ -308,69 +302,70 @@ function cell(text, width, role) {
   return role ? paint(role, value) : value;
 }
 function columns(group, width) {
-  let header = group.label + " · " + group.summary;
-  if (header.length > width) header = group.summary;
-  const shared = group.shared.map((value, index) => {
-    if (variant !== "1" || !value) return false;
-    const full = header + " · " + value;
-    const compact =
-      group.label + "  " + group.summary.replace(" · ", "  ") + "  " + value;
-    if (full.length <= width) header = full;
-    else if (index === 0 && compact.length <= width) header = compact;
-    else return index === 0; // Common agents remain in the detail pane at narrow widths.
-    return true;
-  });
-  const rows = currentEntries(model);
-  const prefix = (row) =>
-    (row.prefix ? " " + row.prefix : "") + marker(row.keys);
-  const name = (row) => prefix(row) + (row.label ?? row.name);
-  const data = (row) => {
-    if (row.fields)
-      return variant === "3"
-        ? []
-        : row.fields.filter((v, i) => !i || !shared[i]);
-    if (row.prefix) return [];
-    const exposure = shared[0] || variant === "3" ? "" : compact(row);
+  const title = group.label + " · " + group.summary;
+  const header = title.length <= width ? title : group.summary;
+  const padding = " ".repeat(Number(gapKey));
+  // Use the complete native section. Expansion and scrolling cannot move the columns.
+  const top = group.entries.filter(
+    (row) => !row.parentKey && row.rowKind !== "plugin-skill",
+  );
+  const copies = group.entries.filter(
+    (row) => row.parentKey && row.rowKind === "plugin",
+  );
+  const longest = (values) => Math.max(0, ...values.map((v) => [...v].length));
+  const labels = top.map(
+    (row) =>
+      (group.selectable ? "[ ] " : "") +
+      (group.marketplace ? shortName(row) : pluginLabel(row)),
+  );
+  const labelWidth = Math.max(
+    longest(labels),
+    longest(copies.map((row) => " ├─ [ ] " + agents(row))),
+  );
+  const exposureWidth = longest(top.map(compact));
+  const summaryWidth = longest(group.plugins.map((p) => count(p.total)));
+  const gap = padding.length;
+  const available = width - gap - (summaryWidth ? summaryWidth + gap : 0);
+  const first = Math.min(
+    labelWidth,
+    Math.max(12, available - Math.min(exposureWidth, 10)),
+  );
+  const second = Math.min(exposureWidth, Math.max(0, available - first));
+  function text(row) {
+    const name =
+      (row.prefix ? " " + row.prefix : "") +
+      marker(row.keys) +
+      (row.label ?? row.name);
+    if (row.prefix && !row.fields) return name;
+    if (row.fields) {
+      const [version, scope, status] = row.fields;
+      const metadata = [
+        version,
+        status === "enabled" ? null : status,
+        scope === "user" ? null : scope,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return fit(name, first) + padding + metadata;
+    }
+    if (summaryWidth && second < 3) {
+      const room = width - gap - summaryWidth;
+      return room > 5 ? fit(name, room) + padding + row.summary : name;
+    }
     const info =
-      variant === "3"
-        ? ""
-        : (row.rowNote ?? (row.showNoteInRow === false ? "" : row.note));
-    return [row.summary, exposure, info].filter(Boolean);
-  };
-  const widths = (records) =>
-    [0, 1, 2].map((_, i) =>
-      Math.max(0, ...records.map((r) => data(r)[i]?.length ?? 0)),
-    );
-  const top = rows.filter((r) => !r.prefix);
-  const parents = widths(top);
-  const copies = widths(rows.filter((r) => r.fields));
-  const maxTail = (lengths) => lengths.reduce((n, x) => n + (x ? x + 2 : 0), 0);
-  const preferred = Math.max(
-    ...rows.filter((r) => !r.prefix || r.fields).map((r) => name(r).length),
-    0,
-  );
-  const reserve = Math.min(
-    Math.max(maxTail(parents), maxTail(copies)),
-    Math.floor(width * 0.61),
-  );
-  const split = Math.min(
-    width - Math.max(reserve, group.plugins.length ? 11 : 0),
-    Math.max(preferred, Math.floor(width * 0.4)),
-  );
-  const text = (row) => {
-    const fields = data(row);
-    if (!fields.length || split < 6) return name(row);
-    const sizes = row.fields ? copies : parents;
+      row.summary ??
+      row.rowNote ??
+      (row.showNoteInRow === false ? "" : row.note);
+    if (!second) return name;
+    const agent = compact(row);
+    if (!info && !agent) return name;
     return (
-      fit(name(row), split) +
-      "  " +
-      fields
-        .map((field, i) =>
-          i === fields.length - 1 ? field : fit(field, sizes[i]),
-        )
-        .join("  ")
+      fit(name, first) +
+      padding +
+      fit(agent, second) +
+      (info ? padding + info : "")
     );
-  };
+  }
   return { header, text };
 }
 function drawLists(lines) {
@@ -466,22 +461,22 @@ function draw() {
     while (hints.length > 1 && hints.join("  ").length > width) hints.pop();
     lines[1] = paint("info", hints.join("  ").slice(0, width));
     drawLists(lines);
-    const labels =
-      width >= 50
-        ? ["1 Shared header", "2 Row columns", "3 Details"]
-        : width >= 31
-          ? ["1 Shared", "2 Rows", "3 Detail"]
-          : ["1", "2", "3"];
-    const actions = width >= 50 ? "  q quit" : "  q";
+    const title = width >= 51 ? "Column gap   " : width >= 20 ? "Gap  " : "";
+    const labels = gaps.map((g) => (width >= 51 ? g + " spaces" : g));
+    const actions = width >= 51 ? "  q quit" : "  q";
     const pad = Math.max(
       0,
-      Math.floor((width - labels.join("  ").length - 2 - actions.length) / 2),
+      Math.floor(
+        (width - title.length - labels.join("  ").length - 2 - actions.length) /
+          2,
+      ),
     );
     lines[lines.length - 1] =
       " ".repeat(pad) +
+      title +
       labels
         .map((s, i) =>
-          String(i + 1) === variant ? paint("selected", "[" + s + "]") : s,
+          gaps[i] === gapKey ? paint("selected", "[" + s + "]") : s,
         )
         .join("  ") +
       actions;
@@ -492,8 +487,8 @@ function keypress(text, key) {
   const { name, shift, ctrl } = key;
   if (name === "q" || (ctrl && name === "c")) process.exit();
   const delta = ["up", "left", "pageup"].includes(name) ? -1 : 1;
-  if (["1", "2", "3"].includes(text)) {
-    variant = text;
+  if (gaps.includes(text)) {
+    gapKey = text;
   } else if (ctrl && name === "u") checked.clear();
   else if (name === "space") toggle();
   else if (name === "tab") focus(nextPane(model.focus, shift));
