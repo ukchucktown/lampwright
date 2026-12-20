@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { emitKeypressEvents } from "node:readline";
 import process, { stdin, stdout } from "node:process";
+import { terminalText } from "../../dist/terminal-text.js";
 import { runCli } from "../../dist/cli.js";
 import {
   createThemePreferences,
@@ -14,6 +15,7 @@ import {
   currentEntry,
   layout,
   nextPane,
+  panes,
   reduceBrowse,
 } from "../../dist/tui/browse.js";
 import { createTuiSections } from "../../dist/tui/sections.js";
@@ -44,114 +46,173 @@ const theme = createTuiTheme(
   detectTuiColorMode({ ...context, isTTY: true }),
 );
 const paint = (role, text) => styleTui(theme, role, text);
-const count = (n) => n + " Skill" + (n === 1 ? "" : "s");
+const count = (n, noun = "skill") => n + " " + noun + (n === 1 ? "" : "s");
 const agents = (row) =>
-  inventoryAgentLabels(row.exposedTo, "compact").join(" ");
-
-// Each copy precedes its owned Skills in the existing marketplace projection.
-function group(section) {
-  const plugins = [];
-  for (const row of section.entries) {
-    if (row.expandable) plugins.push({ row, copies: [] });
-    else if (row.rowKind === "plugin-skill")
-      plugins.at(-1).copies.at(-1).skills.push(row);
-    else plugins.at(-1).copies.push({ row, skills: [] });
-  }
-  return { ...section, selectable: false, plugins };
-}
-const markets = createTuiSections(inventory)
-  .filter((s) => s.key.startsWith("marketplace:"))
-  .map(group);
-if (!markets.length)
-  throw Error("No installed marketplace Plugins to preview.");
-let variant = ["1", "2", "3"].includes(process.argv[2]) ? process.argv[2] : "1";
+  inventoryAgentLabels(row.exposedTo, "compact").join(", ");
+const checked = new Set();
 const open = new Set();
-const arrow = (row) => (variant === "1" ? "" : open.has(row.key) ? "▼ " : "▶ ");
-function rows({ row, copies }, width) {
-  const sizes = [...new Set(copies.map((c) => c.skills.length))].sort(
-    (a, b) => a - b,
+let variant = ["1", "2", "3"].includes(process.argv[2]) ? process.argv[2] : "3";
+let indicators = variant === "2";
+const arrow = (row) =>
+  !indicators || !(row.expandable || row.branch)
+    ? ""
+    : open.has(row.key)
+      ? "▼ "
+      : "▶ ";
+
+// The native projection puts each copy immediately before its owned Skills.
+// Keep the full membership for counts and preview selection even when hidden.
+function group(section) {
+  const marketplace = section.key.startsWith("marketplace:");
+  const plugins = [];
+  const standalone = [];
+  for (const row of section.entries) {
+    if (row.rowKind === "plugin-skill")
+      plugins.at(-1).copies.at(-1).skills.push(row);
+    else if (row.expandable) plugins.push({ row, copies: [] });
+    else if (row.rowKind === "plugin") {
+      const copy = { row, skills: [] };
+      if (marketplace) plugins.at(-1).copies.push(copy);
+      else plugins.push({ row, copies: [copy] });
+    } else
+      standalone.push({ ...row, keys: section.selectable ? [row.key] : [] });
+  }
+  for (const plugin of plugins) {
+    plugin.keys = section.selectable ? plugin.copies.map((c) => c.row.key) : [];
+    plugin.total = new Set(
+      plugin.copies.flatMap((c) => c.skills.map((s) => s.name)),
+    ).size;
+  }
+  const total = plugins.reduce((sum, p) => sum + p.total, standalone.length);
+  const summary = plugins.length
+    ? count(plugins.length, "plugin") + " · " + count(total)
+    : count(total);
+  const keys = [...plugins, ...standalone].flatMap((item) => item.keys);
+  return { ...section, marketplace, plugins, standalone, summary, keys };
+}
+const groups = createTuiSections(inventory).map(group);
+if (!groups.length) throw Error("No Skills or Plugins to preview.");
+const shortName = (row) => row.name.split("@")[0] || row.name;
+const initial =
+  groups.find(
+    (s) =>
+      s.plugins.some((p) => shortName(p.row) === "pstack") && s.marketplace,
+  ) ??
+  groups.find((s) => s.marketplace) ??
+  groups[0];
+const parent =
+  initial.plugins.find((p) => shortName(p.row) === "pstack") ??
+  initial.plugins[0];
+if (parent) open.add(parent.row.key);
+
+function rows({ row, copies, total, keys }, marketplace) {
+  const names = new Set(copies.flatMap((c) => c.skills.map((s) => s.name)));
+  const details = copies.map((c) => {
+    const owned = new Set(c.skills.map((s) => s.name));
+    const missing = [...names].filter((name) => !owned.has(name));
+    return (
+      agents(c.row) +
+      " · " +
+      count(owned.size) +
+      (missing.length ? " (missing " + missing.join(", ") + ")" : "")
+    );
+  });
+  const same = copies.every(
+    (c) => new Set(c.skills.map((s) => s.name)).size === total,
   );
-  const same =
-    new Set(
-      copies.map((c) => JSON.stringify(c.skills.map((s) => s.name).sort())),
-    ).size === 1;
-  const summary =
-    sizes.length === 1 ? count(sizes[0]) : sizes.join("/") + " Skills";
-  const details = copies
-    .map((c) => agents(c.row) + " · " + count(c.skills.length))
-    .join("   ");
-  const name = row.name.split("@")[0] || row.name;
-  const room = Math.max(2, width - 8 - arrow(row).length - summary.length);
   const result = [
     {
       ...row,
-      rowName:
-        arrow(row) +
-        (name.length > room ? name.slice(0, room - 1) + "…" : name) +
-        " · " +
-        summary +
-        (same ? "" : " (varies)") +
-        " · " +
-        agents(row),
-      description: (same ? "" : "Skill names differ across copies. ") + details,
+      keys,
+      expandable: marketplace || total > 0,
+      label: marketplace ? shortName(row) : row.name,
+      detailName: marketplace ? shortName(row) : row.detailName,
+      summary: count(total) + (same ? "" : " (varies)"),
+      suffix:
+        marketplace && copies.length > 1
+          ? "All " + count(copies.length, "agent")
+          : agents(row),
+      description: marketplace
+        ? same
+          ? inventoryAgentLabels(row.exposedTo, "detail").join(", ")
+          : "Skill names differ across copies. " + details.join("   ")
+        : row.description?.split(" Enter reviews")[0],
     },
   ];
   if (!open.has(row.key)) return result;
-  for (const { row: copy, skills } of copies) {
-    const branch = variant === "3" && skills.length > 0;
-    result.push({
-      ...copy,
-      branch,
-      rowName:
-        "  " +
-        (branch ? arrow(copy) : "") +
-        agents(copy) +
-        " · " +
-        count(skills.length) +
-        " · " +
-        copy.name.split(" · ").slice(1).join(" · "),
-      description:
-        "Installed copy of " + row.name + " · " + count(skills.length),
-      showNoteInRow: false,
-    });
-    if (!branch || open.has(copy.key)) {
+  for (const [i, { row: copy, skills }] of copies.entries()) {
+    const last = i === copies.length - 1;
+    const branch = marketplace && variant === "3" && skills.length > 0;
+    if (marketplace)
+      result.push({
+        ...copy,
+        branch,
+        keys: [copy.key],
+        prefix: last ? "└─ " : "├─ ",
+        label: agents(copy),
+        suffix: copy.name.split(" · ").slice(1).join(" · "),
+        description: "Installed copy of " + row.name,
+        note: null,
+        owner: "",
+      });
+    if (!branch || open.has(copy.key))
       for (const skill of skills)
         result.push({
           ...skill,
-          rowKind: "leaf",
-          rowName:
-            "    " + (skill.treeBranch === "last" ? "└─ " : "├─ ") + skill.name,
-          note: agents(copy) + " · owned Skill · view only",
-          copyKey: copy.key,
+          keys: [],
+          prefix:
+            (marketplace ? (last ? "    " : "│   ") : "") +
+            (skill.treeBranch === "last" ? "└─ " : "├─ "),
+          copyKey: marketplace ? copy.key : null,
           parentKey: branch ? copy.key : row.key,
+          note: agents(copy) + " · owned Skill · view only",
         });
-    }
   }
   return result;
 }
-const sections = (width) =>
-  markets.map((s) => ({
+function sections() {
+  return groups.map((s) => ({
     ...s,
-    entries: s.plugins.flatMap((plugin) => rows(plugin, width)),
+    entries: [
+      ...s.standalone,
+      ...s.plugins.flatMap((p) => rows(p, s.marketplace)),
+    ],
   }));
+}
+function selectionKeys() {
+  if (model.focus === "sections") return groups[model.sectionIndex].keys;
+  return model.focus === "entries" ? (currentEntry(model)?.keys ?? []) : [];
+}
+function toggle() {
+  const keys = selectionKeys();
+  const all = keys.every((k) => checked.has(k));
+  for (const key of keys)
+    if (all) checked.delete(key);
+    else checked.add(key);
+}
+function marker(keys) {
+  if (!keys.length) return "";
+  const n = keys.filter((k) => checked.has(k)).length;
+  return n === 0 ? "[ ] " : n === keys.length ? "[x] " : "[-] ";
+}
 const viewport = () => ({ rows: stdout.rows, columns: stdout.columns });
-let model = createBrowseModel(sections(stdout.columns), viewport());
+let model = createBrowseModel(sections(), viewport());
 const apply = (command) => {
   model = reduceBrowse(model, command);
 };
 const focus = (pane) => apply({ kind: "focus", pane });
+apply({ kind: "point-section", index: groups.indexOf(initial) });
 apply({
-  kind: "point-section",
+  kind: "point-entry",
   index: Math.max(
     0,
-    markets.findIndex((m) => m.label.toLowerCase().includes("ukchucktown")),
+    currentEntries(model).findIndex((r) => r.key === parent?.row.key),
   ),
 });
-focus("entries");
 function refresh() {
   const row = currentEntry(model);
   if (variant === "3" && row?.copyKey) open.add(row.copyKey);
-  const next = sections(layout({ ...model, viewport: viewport() }).rightWidth);
+  const next = sections();
   model = {
     ...model,
     sections: next,
@@ -194,10 +255,88 @@ function navigate(name) {
   } else if (name === "right" && branch && expanded)
     apply({ kind: "move", delta: 1 });
 }
-const selectionMarker = new RegExp(
-  `((?:^|│)(?:${String.fromCharCode(27)}\\[[\\d;]*m)*) - {2}`,
-  "gu",
-);
+const fit = (text, width) => {
+  const chars = [...terminalText(text)];
+  return chars.length > width
+    ? chars.slice(0, width - 1).join("") + "…"
+    : text + " ".repeat(width - chars.length);
+};
+function cell(text, width, role) {
+  text = (role === "focus" && theme.mode === "none" ? ">" : " ") + text;
+  const value = fit(terminalText(text), width);
+  return role ? paint(role, value) : value;
+}
+function entryText(row, width) {
+  const prefix =
+    (row.prefix ? " " + row.prefix : "") + marker(row.keys) + arrow(row);
+  let label = row.label ?? row.name;
+  if (row.summary) {
+    const room = Math.max(2, width - prefix.length - row.summary.length - 4);
+    if (label.length > room) label = fit(label, room);
+  }
+  return [
+    prefix + label,
+    row.summary,
+    row.suffix ?? (row.keys.length ? agents(row) : ""),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function drawLists(lines) {
+  const { leftWidth, rightWidth, paneRows } = layout(model);
+  const view = panes(model);
+  const group = groups[model.sectionIndex];
+  const header = group.label + " · " + group.summary;
+  const { total, height, offset } = view.entries;
+  const start = Math.round((offset * height) / total);
+  const end = start + Math.max(1, Math.round((height * height) / total));
+  for (let i = 0; i < paneRows; i++) {
+    const section = view.sections.items[i];
+    const active = group.key === section?.key;
+    const size = section
+      ? String(section.plugins.length + section.standalone.length)
+      : "";
+    const left = cell(
+      section
+        ? fit(
+            marker(section.keys) + section.label,
+            Math.max(1, leftWidth - size.length - 3),
+          ) +
+            " " +
+            size
+        : "",
+      leftWidth,
+      active ? (model.focus === "sections" ? "focus" : "active") : null,
+    );
+    const row = view.entries.items[i - 1];
+    const focused =
+      model.focus === "entries" && offset + i - 1 === model.entryIndex;
+    const right =
+      i === 0
+        ? cell(
+            header.length < rightWidth ? header : group.summary,
+            rightWidth,
+            "title",
+          )
+        : cell(
+            row ? entryText(row, rightWidth) : "",
+            rightWidth,
+            focused ? "focus" : row?.expandable ? "active" : null,
+          );
+    const scroll =
+      total > height && i >= start && i < end ? paint("path", "│") : " ";
+    lines[i + 3] = left + paint("border", "│") + right + scroll;
+  }
+}
+function selectionCount() {
+  const copies = groups
+    .filter((g) => g.marketplace)
+    .flatMap((g) => g.keys)
+    .filter((k) => checked.has(k)).length;
+  return copies && copies === checked.size
+    ? copies + (copies === 1 ? " copy" : " copies")
+    : String(checked.size);
+}
 function draw() {
   const lines = renderBrowseLines(
     { screen: "browse", view: "inventory", model, inventory },
@@ -207,47 +346,54 @@ function draw() {
   if (lines.length >= 4) {
     lines[0] = paint(
       "title",
-      "Lampwright   Marketplace Plugins   ·   Read-only preview".slice(
-        0,
-        width,
-      ),
+      (
+        "Lampwright   Inventory   ·   Read-only preview   ·   " +
+        selectionCount() +
+        " checked"
+      ).slice(0, width),
     );
     const row = currentEntry(model);
     const hint =
       model.focus === "sections"
-        ? "→ entries"
+        ? "→ list"
         : model.focus === "detail"
-          ? "← entries"
+          ? "← list"
           : row?.expandable || row?.branch
             ? (open.has(row.key)
                 ? "← collapse   → first child"
                 : "← " +
                   (row.parentKey ? "parent" : "sections") +
                   "   → expand") + "   Enter toggle"
-            : "← parent";
+            : row?.parentKey
+              ? "← parent"
+              : "← sections";
     const hints = [
       hint,
+      ...(selectionKeys().length ? ["Space check"] : []),
+      ...(checked.size ? ["Ctrl+U clear"] : []),
+      "Tab pane",
       "↑↓ move",
       "PgUp/PgDn page",
-      "Tab pane",
       "Shift+arrows resize",
     ];
     while (hints.length > 1 && hints.join("  ").length > width) hints.pop();
     lines[1] = paint("info", hints.join("  ").slice(0, width));
-    // Hide only the read-only dashes in the two selection columns.
-    for (let i = 3; i < 4 + layout(model).entryRows; i++) {
-      lines[i] = lines[i].replace(selectionMarker, "$1    ");
-    }
+    drawLists(lines);
     const labels =
-      width >= 49
+      width >= 67
         ? ["1 Counts", "2 Indicators", "3 Expand copies"]
-        : width >= 36
+        : width >= 54
           ? ["1 Count", "2 Arrows", "3 Copies"]
           : ["1", "2", "3"];
-    const quit = width >= 17 ? "  q quit" : " q";
+    const actions =
+      width >= 54
+        ? "  i triangles " + (indicators ? "on" : "off") + "  q quit"
+        : width >= 19
+          ? "  i " + (indicators ? "on" : "off") + "  q"
+          : " i q";
     const pad = Math.max(
       0,
-      Math.floor((width - labels.join("  ").length - 2 - quit.length) / 2),
+      Math.floor((width - labels.join("  ").length - 2 - actions.length) / 2),
     );
     lines[lines.length - 1] =
       " ".repeat(pad) +
@@ -256,7 +402,7 @@ function draw() {
           String(i + 1) === variant ? paint("selected", "[" + s + "]") : s,
         )
         .join("  ") +
-      quit;
+      actions;
   }
   stdout.write("\x1b[H" + lines.join("\x1b[K\r\n") + "\x1b[J");
 }
@@ -266,8 +412,12 @@ function keypress(text, key) {
   const delta = ["up", "left", "pageup"].includes(name) ? -1 : 1;
   if (["1", "2", "3"].includes(text)) {
     variant = text;
+    indicators = variant === "2";
     refresh();
-  } else if (name === "tab") focus(nextPane(model.focus, shift));
+  } else if (name === "i") indicators = !indicators;
+  else if (ctrl && name === "u") checked.clear();
+  else if (name === "space") toggle();
+  else if (name === "tab") focus(nextPane(model.focus, shift));
   else if (shift && ["left", "right"].includes(name))
     apply({ kind: "resize-panes", delta: 2 * delta });
   else if (shift && ["up", "down"].includes(name))
