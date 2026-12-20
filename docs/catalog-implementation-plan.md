@@ -12,7 +12,7 @@ Use the [existing module boundaries](./module-design.md). Introduce one public C
 
 | Owner | Responsibility | Observable contract |
 | --- | --- | --- |
-| Catalog document | Parse, validate, normalize and serialize untrusted input. | A versioned Catalog or field-specific errors. A valid document round-trips deterministically. |
+| Catalog document | Parse one YAML document, validate the data against the shared Catalog schema and serialize it deterministically. | A versioned Catalog or field-specific errors. A valid document round-trips deterministically. |
 | Inventory | Discover installed sources, readers, protected locations, scopes, capabilities and tools. Supply bounded evidence for **absent** destinations too. | An immutable snapshot and a local capability assessment for the requested sources and assignments. Evidence distinguishes an absent agent from an unsupported manager. |
 | Planning | Project export selections, compare destination assignments, group shared effects and resolve approvals. | An Export Plan or Import Plan. The same inputs produce the same result. No network, filesystem or manager calls. |
 | Execution | Save approved exports. Resolve external sources after permission, apply approved operations and rescan. | A resolved review when facts change, or a report with per-assignment results and evidence. Native process success alone cannot yield a verified result. |
@@ -59,7 +59,8 @@ Each row is a candidate child issue for the coordinated feature. The order refle
 ### Contract and fixtures
 
 - Reconcile the [product specification](./spec.md#4-non-goals-for-v1) with the new installation authority. Update [domain terms](../CONTEXT.md) and [module design](./module-design.md) together. Record the boundary between approved source resolution and execution. Review any Adapter schema extension before the new operation can run.
-- Define the Catalog schema, overrides, validation limits, report envelopes, reason codes and CLI flags. Preserve existing CLI envelopes. Add a separate versioned schema if the existing union cannot expand compatibly. Include published schemas and type declarations in the package audit.
+- Use the existing `yaml` dependency for both interfaces. Check input size first. Inspect the parsed document for unsupported YAML features and enforce depth and collection limits before conversion. Preserve field locations for validation errors.
+- Define the Catalog schema, overrides, validation limits, JSON report envelopes, reason codes and CLI flags. Preserve existing CLI envelopes. Add a separate versioned schema if the existing union cannot expand compatibly. Include published schemas and type declarations in the package audit.
 - Build a common example set. Include a shared standalone Skill, a Plugin with multiple copies, a project installation, an unrelated marketplace entry and a local-only Skill. Run the same cases against the CLI and controller. Keep all homes, workspace roots, caches, state, credentials and managers isolated.
 
 ### Export and local preview
@@ -97,7 +98,7 @@ Inject failures after registration, after an upgrade and after an installer writ
 
 ### CLI and TUI parity
 
-Expose the same plans, source evidence, conflict explanations, approvals, assignment overrides and reports. Check keyboard navigation, checkbox inheritance, narrow terminals, resize and cancellation. Exercise the installed CLI with interactive prompts, standard output and noninteractive JSON. Automation must be able to distinguish no work, an absent prerequisite, a rejected plan and an execution failure. Never mix a Catalog stream with human output.
+Expose the same plans, source evidence, conflict explanations, approvals, assignment overrides and reports. Check keyboard navigation, checkbox inheritance, narrow terminals, resize and cancellation. Exercise the installed CLI with interactive prompts, standard output and noninteractive JSON. Automation must be able to distinguish no work, an absent prerequisite, a rejected plan and an execution failure. Keep the YAML Catalog stream separate from JSON reports and human output.
 
 ## Integrated acceptance
 
@@ -105,7 +106,7 @@ Expose the same plans, source evidence, conflict explanations, approvals, assign
 
 | Test surface | What must hold |
 | --- | --- |
-| Document and model | Stable round-trip, duplicate keys, unknown versions, conflicting entries, invalid paths, credential redaction and deterministic ordering. |
+| Document and model | Stable YAML round-trip, comments, quoted numeric identifiers, duplicate keys, tags, aliases, multiple documents, unknown versions, conflicting entries, invalid paths and credential redaction. |
 | Inventory and Planning | Strong identity, exact scope, local-only preview, no false matches, coverage of disabled items, correct shared effects and zero independent targets for owned Skills. |
 | Execution with fake command runners | Exact arguments, approvals, trust refusal, stale evidence, unsupported operations, partial progress and verification after failure. Use real temporary filesystems for paths, permissions, links, junctions and Git checks. |
 | CLI and TUI controller | Equivalent plans and outcomes through user-visible controls. Compare every documented command and report against the schema. Test profiles with different installed agents. |
@@ -117,7 +118,7 @@ Use existing [Add agent tests](../tests/add-agent.test.ts), [shared-reader tests
 
 Use disposable profiles on separate machines. Use isolated repositories and managers with test data. Never scan or modify a developer’s actual installations in a test. Record the exact platform and native tool versions. Any live test with external side effects needs a controlled test environment and the appropriate approvals.
 
-1. Prepare a source with a user-wide Plugin on several agents, a project Skill and a local-only Skill. Disable one copy. Export with the TUI. Confirm the preview explains the exclusion and the document omits availability and secrets.
+1. Prepare a source with a user-wide Plugin on several agents, a project Skill and a local-only Skill. Disable one copy. Export a YAML Catalog with the TUI. Confirm the preview explains the exclusion and the document omits availability and secrets.
 2. Move only the Catalog to a different machine and workspace. Give the destination one requested agent, an existing disabled copy and an unrelated marketplace definition. Preview with the CLI. Compare the complete filesystem and configuration before and after preview and cancellation.
 3. Approve the supported actions. Verify the new assignments through native records and a fresh scan. Verify that the disabled copy and unrelated definition remain untouched.
 4. Run the same import again. Record zero mutating calls and no new files or settings from that repeat. Make another requested agent available. Show that a subsequent import offers only the outstanding assignment and any separately approved prerequisites.

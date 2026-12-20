@@ -4,9 +4,9 @@
 
 A Catalog lets someone reproduce selected Skills and Plugins on another machine. Export records where they came from, which agents use them and where they apply. The Catalog leaves enabled and disabled state out of the transfer. Import shows the differences, asks for approval and uses the appropriate native tools to install missing assignments.
 
-This is a design for review. The commands below do not exist in the current CLI. The maintainer agreed on the transfer behavior. The file format, command spelling, initial support matrix and safeguards for uncertain cases are proposals that make that behavior testable.
+This is a design for review. The commands below do not exist in the current CLI. The maintainer chose YAML for the Catalog and JSON for CLI reports. The schema details, command spelling, initial support matrix and safeguards for uncertain cases remain proposals.
 
-[Export](#export) · [Example file](#proposed-catalog-document) · [Import](#import) · [Native tools](#first-release-proposal) · [Interfaces](#what-the-user-sees) · [Acceptance](#acceptance-examples)
+[Export](#export) · [Example file](#yaml-catalog) · [Import](#import) · [Native tools](#first-release-proposal) · [Interfaces](#what-the-user-sees) · [Acceptance](#acceptance-examples)
 
 ## A transfer in practice
 
@@ -66,63 +66,56 @@ Preview the sources, scopes and revision choices alongside counts for items, ass
 
 Recheck the selection before the write. Refuse an existing destination unless the user separately approves replacement of that exact file. Write atomically to a safe path. Protect links, junctions and non-ignored worktree paths. Offer standard output so the user can manage the file in Git independently.
 
-## Proposed Catalog document
+## YAML Catalog
 
-Use UTF-8 JSON. A strict, versioned schema makes hand edits easy to validate. Export uses stable key and array order, two-space indentation and a final newline. Omit timestamps, scan IDs, absolute paths, environment values, commands, credentials, machine-local identifiers and embedded content.
+Use a single UTF-8 YAML document. Export uses the `.yaml` extension, stable key and list order, two-space indentation and a final newline. Comments are welcome in hand-edited files. Import leaves the file untouched. Omit timestamps, scan IDs, absolute paths, environment values, commands, credentials, machine-local identifiers and embedded content.
+
+Both interfaces validate the parsed data against the same versioned Catalog schema. The proposed parser uses YAML 1.2 with string keys and JSON-compatible values. Reject duplicate keys, custom tags, anchors, aliases, merge keys and multiple documents. Quote any string that YAML would otherwise read as a number, boolean or null. Report both the field and the source location when available.
 
 The same evidence and choices produce the same bytes. Sort marketplaces and definitions by name, items by kind and source identity, and assignments by scope and canonical agent ID. Use locale-independent order.
 
 This illustrative document uses fictional sources. The local marketplace name identifies a Catalog definition. The destination chooses its physical directory.
 
-```json
-{
-  "schemaVersion": 1,
-  "marketplaces": [
-    {
-      "name": "team-tools",
-      "kind": "local",
-      "plugins": [
-        {
-          "name": "review",
-          "source": { "kind": "github", "repository": "example/review" }
-        }
-      ]
-    }
-  ],
-  "items": [
-    {
-      "kind": "plugin",
-      "name": "review",
-      "marketplace": "team-tools",
-      "revision": { "policy": "latest" },
-      "assignments": [
-        { "agent": "claude-code", "scope": "user" },
-        { "agent": "codex", "scope": "user" }
-      ]
-    },
-    {
-      "kind": "skill",
-      "name": "lint",
-      "manager": "vercel-skills",
-      "source": {
-        "kind": "github",
-        "repository": "example/engineering",
-        "directory": "skills/lint"
-      },
-      "revision": { "policy": "latest" },
-      "assignments": [
-        { "agent": "codex", "scope": "project" }
-      ]
-    }
-  ]
-}
+```yaml
+schemaVersion: 1
+marketplaces:
+  - name: team-tools
+    kind: local
+    plugins:
+      - name: review
+        source:
+          kind: github
+          repository: example/review
+items:
+  - kind: plugin
+    name: review
+    marketplace: team-tools
+    revision:
+      policy: latest
+    assignments:
+      - agent: claude-code
+        scope: user
+      - agent: codex
+        scope: user
+  - kind: skill
+    name: lint
+    manager: vercel-skills
+    source:
+      kind: github
+      repository: example/engineering
+      directory: skills/lint
+    revision:
+      policy: latest
+    assignments:
+      - agent: codex
+        scope: project
 ```
 
-- Require the schema version, both arrays and at least one item. An empty marketplace list is valid. Each item needs a nonempty assignment list. Use canonical agent IDs. Resolve `user` against the destination profile and `project` against the explicitly reviewed workspace. Never promote project scope to user scope.
+- Require the schema version, both lists and at least one item. An empty marketplace list is valid. Each item needs a nonempty assignment list. Use canonical agent IDs. Resolve `user` against the destination profile and `project` against the explicitly reviewed workspace. Never promote project scope to user scope.
 - A local marketplace definition describes only the selected original sources. For a remote marketplace, retain its canonical origin and optional reference plus the expected source of each selected Plugin. Verify the upstream definition before use. Direct Plugins carry their original source instead of a marketplace name. A Plugin must have exactly one source route.
 - Use a structured repository identifier and safe relative subdirectory. For GitHub use `owner/repository` and a repository-relative directory with forward slashes. Resolve case and path collisions on the destination before any write. Reject absolute, drive-relative, network-share, traversal and encoded escape paths, embedded credentials, executable fields and unsupported source schemes. Resolve no remote schema or file includes.
-- Default an omitted revision to `latest`, the latest release or tip that the Owner selects for the source. Export defaults to this policy even when the installed version is known. Offer exact pins in the preview only for supported routes. An exact pin uses `{"policy":"version","value":"1.2.3"}` or `{"policy":"commit","value":"<full Git object ID>"}`. The latter placeholder illustrates the shape. A real Catalog needs the complete hexadecimal ID. Preserve an explicit source branch or tag separately from an exact pin. A moving tag cannot prove an immutable revision.
-- Validate the entire file before a network call or mutation. Reject duplicate object keys, unknown schema versions or fields, invalid values, duplicate definitions, dangling references, contradictory assignments and ambiguous entries. Report the field location and redact secret values. Enforce documented limits for file size, nesting and collection sizes. A valid request that a destination cannot support gets an individual outcome.
+- Default an omitted revision to `latest`, the latest release or tip that the Owner selects for the source. Export defaults to this policy even when the installed version is known. Offer exact pins in the preview only for supported routes. An exact pin uses `{policy: version, value: "1.2.3"}` or `{policy: commit, value: "<full Git object ID>"}`. The latter placeholder illustrates the shape. A real Catalog needs the complete hexadecimal ID. Preserve an explicit source branch or tag separately from an exact pin. A moving tag cannot prove an immutable revision.
+- Validate the entire file before a network call or mutation. Reject unknown schema versions or fields, invalid values, duplicate definitions, dangling references, contradictory assignments and ambiguous entries. Report the field location and redact secret values. Enforce documented limits for file size, nesting and collection sizes. A valid request that a destination cannot support gets an individual outcome.
 
 ## Import
 
@@ -218,19 +211,19 @@ lint
 Proposed examples use the same selectors as existing actions where possible. IDs from the source Inventory serve only to make an export selection. They never enter the Catalog.
 
 ```console
-lampwright catalog export --all --scope both --out team.json --dry-run
-lampwright catalog export --all --scope both --out team.json --yes
-lampwright catalog export --select "plugin:<boundary-id>" --scope user --out team.json --yes
-lampwright catalog import team.json --workspace . --dry-run --json
-lampwright catalog import team.json --workspace . --yes --json
+lampwright catalog export --all --scope both --out team.yaml --dry-run
+lampwright catalog export --all --scope both --out team.yaml --yes
+lampwright catalog export --select "plugin:<boundary-id>" --scope user --out team.yaml --yes
+lampwright catalog import team.yaml --workspace . --dry-run --json
+lampwright catalog import team.yaml --workspace . --yes --json
 ```
 
 - Require either `--all` or repeated `--select` for export. `plugin:` selects one copy. `marketplace-plugin:` selects a parent. `marketplace:` selects its installed Plugins. Support `logical-skill:`, `installation:` and `group:` for standalone Skills. Reject independent Plugin child selections. Scope values are `user`, `project` and `both`.
-- Use `--out -` for just the Catalog on standard output. Send human diagnostics to standard error. Reject a simultaneous `--json` report on that stream. A dry run never writes the Catalog. The review lists exclusions before approval. With a file destination, `--json` emits one machine-readable plan or report even on error.
+- Use `--out -` to write only the YAML Catalog to standard output. Send human diagnostics to standard error. Reject a simultaneous `--json` report on that stream. A dry run never writes the Catalog. The review lists exclusions before approval. With a file destination, `--json` emits one machine-readable plan or report even on error.
 - Require a destination workspace for unattended project imports. Show the resolved workspace in interactive mode. Use `--assignments <file>` for per-run agent choices. The file lists items by source identity and scope, with the desired agent IDs for this run. Omit an agent to skip it. Leave an item out of the file to keep its Catalog assignments. Allow only scope-preserving agent changes and omissions. Never edit the input file.
 - Without approval, return the review. `--yes` permits ordinary reviewed actions. Require separate grants for source resolution when necessary, package trust, replacement and upgrades. Bind each exceptional grant to the exact action and reviewed evidence. Support automation through opaque approval IDs from a plan. Reject stale grants and grants for another plan. A missing grant never becomes approval.
 - Proposed flags are `--resolve` for an approved lookup and repeatable `--approve <id>` for individual decisions. Use the existing `--trust-package` and `--trust-adapter` formats. Regenerate the plan before execution. If the evidence differs from the approved plan, return a new review. Never read a grant from the Catalog.
-- Use versioned JSON envelopes for export plans, export reports, import plans and import reports. Include a plan identifier, item and assignment totals, stable reason codes, required approvals, prerequisite relationships, actions and verification outcomes. Distinguish skipped assignments from completed changes. Keep the Catalog document separate from machine-local reports.
+- The `--json` flag selects the report format only. Use versioned JSON envelopes for export plans, export reports, import plans and import reports. Include a plan identifier, item and assignment totals, stable reason codes, required approvals, prerequisite relationships, actions and verification outcomes. Distinguish skipped assignments from completed changes. Keep the Catalog document separate from machine-local reports.
 - Report decisions as `install`, `link`, `upgrade`, `replace`, `unchanged`, `skipped` or `blocked`. For each attempted change, report `verified`, `failed` or `unresolved`. If a write succeeds before a later failure, mark the item partial and list the verified changes.
 
 | Outcome | Example | Proposed CLI exit status |
