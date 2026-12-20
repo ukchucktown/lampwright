@@ -14,7 +14,7 @@ const absoluteFilesystemPath = nonEmptyString.refine(
   (value) => posix.isAbsolute(value) || win32.isAbsolute(value),
   "must be an absolute filesystem path",
 );
-const exactPackageVersion = z
+export const exactPackageVersion = z
   .string()
   .regex(
     /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*)|(?:\d*[A-Za-z-][0-9A-Za-z-]*))(?:\.(?:(?:0|[1-9]\d*)|(?:\d*[A-Za-z-][0-9A-Za-z-]*)))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,

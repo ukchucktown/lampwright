@@ -1,0 +1,19 @@
+schemaVersion: 1
+items:
+  - kind: plugin
+    name: review
+    source:
+      repository: example/review
+      marketplace: team-tools
+    revision: { version: "1.2.3" }
+    targets:
+      user: [codex]
+  - kind: skill
+    name: lint
+    source:
+      repository: example/engineering
+      directory: skills/lint
+    revision: { commit: "0123456789abcdef0123456789abcdef01234567" }
+    targets:
+      user: [claude-code]
+      project: [universal, claude-code]

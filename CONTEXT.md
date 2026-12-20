@@ -41,6 +41,16 @@ _Avoid_: Skill, server process
 A declaration that associates an installed Plugin with an app connector through an exact alias and connector identity. A binding does not prove account authorization or an MCP Registration.
 _Avoid_: Connection, MCP server
 
+**Catalog**:
+A versioned YAML document that describes the original sources and requested
+assignments for standalone Skills and complete Plugins. It carries no
+availability state, credentials or installation authority.
+
+**Catalog Assignment**:
+A request for one Catalog item in one Scope for one named agent or the
+shared `universal` Skill target. A single Installation can satisfy several
+assignments.
+
 ## Ownership
 
 **Owner**:

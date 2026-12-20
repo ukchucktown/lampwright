@@ -8,6 +8,14 @@ The application should expose a small number of deep module interfaces. Callers 
 
 The terminal UI and non-interactive CLI are callers of the same interfaces. Neither may implement discovery, safety, or removal rules itself.
 
+## Catalog document
+
+The [Catalog contract](./catalog.md) defines the shared parser, writer and
+identity key. The document module accepts text or values and performs no
+I/O. Inventory supplies local evidence, Planning compares assignments and
+Execution applies approved operations. Neither UI interprets YAML or builds
+manager commands.
+
 ## Inventory module
 
 Interface:

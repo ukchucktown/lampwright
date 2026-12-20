@@ -1,10 +1,194 @@
 # Catalog export and import
 
-The approved [Catalog specification](https://github.com/ukchucktown/lampwright/issues/292) defines the behavior for this feature. It supersedes the earlier proposal in this file. The [implementation plan](./catalog-implementation-plan.md) links the work and verification criteria for delivery as one feature.
+A Catalog describes what to install on another machine. It records each source
+once and lists the requested targets by scope. The [approved specification](https://github.com/ukchucktown/lampwright/issues/292)
+and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
-The first release targets Claude Code, Codex and Antigravity. Vercel’s `skills` CLI manages standalone Skills. A Skill can have both universal and individual targets.
+**Delivery status.** The document API and its schema are available on the
+integration branch. The CLI commands and TUI flows below define the contract
+for later issues. This change adds no installation command.
 
-- **Export** starts from local Inventory. Save all eligible items or a selection of assignments in a YAML Catalog. Enabled and disabled state stays on each machine.
-- **Import** starts from the Catalog. In an interactive terminal, `lampwright import team.yaml` will open the two-pane browser with nothing checked. Ctrl+A selects eligible assignments. Enter opens a review. Only explicit confirmation can start installation.
+## Catalog v1
 
-The commands above describe the intended behavior. Follow the [feature issue](https://github.com/ukchucktown/lampwright/issues/292) for implementation status and the [decision map](https://github.com/ukchucktown/lampwright/issues/278) for background.
+The [shared example](../tests/fixtures/catalog/team.yaml) contains a Skill
+with both shared and named targets, and a Plugin with three agent copies.
+
+```yaml
+schemaVersion: 1
+items:
+  - kind: skill
+    name: lint
+    source:
+      repository: example/engineering
+      directory: skills/lint
+    targets:
+      project: [universal, claude-code]
+
+  - kind: plugin
+    name: review
+    source:
+      repository: example/review
+      marketplace: team-tools
+    targets:
+      user: [claude-code, codex, antigravity]
+```
+
+- Use one UTF-8 YAML 1.2 document with `schemaVersion: 1` and a nonempty
+  `items` list. Quote numeric or boolean names so YAML preserves their type.
+  The reader rejects duplicate keys, non-string keys, aliases, anchors, tags,
+  merge keys, explicit YAML directives and unknown fields.
+- Each item has a `kind`, `name`, `source` and `targets`. A repository is a
+  GitHub `owner/repository` identifier. Omit credentials and URL syntax.
+  A Skill can name a repository-relative `directory` with forward slashes.
+  Omission means the repository root. A Plugin can name a local
+  `marketplace`. Omission specifies a direct source. Never embed files,
+  executable instructions, local paths, credentials or availability state.
+- Each target list contains unique identifiers. Include `user`, `project`
+  or both. Resolve project scope in the destination workspace. Preserve
+  `universal` on a Skill alongside any named assignments. The destination
+  determines which agents read its shared location. Named targets alone
+  never authorize wider exposure. Plugins accept only named agents.
+- Omit `revision` for the latest version. For an exact pin use
+  `revision: {version: "1.2.3"}` or `revision: {commit: "<full commit>"}`.
+  A version must be an exact semantic version. A commit needs 40 hexadecimal
+  digits. The [pin examples](../tests/fixtures/catalog/pins.yaml) illustrate
+  both forms. The Manager package version is independent of the item pin.
+- The reader accepts up to 1,000 items and 128 targets per list. Both the
+  input and the canonical output must fit in 1 MiB. The YAML tree limit is
+  50,000 nodes and 16 levels of ancestry, including mapping pairs.
+
+### Shared document API
+
+The package exports `Catalog`, `CatalogItem`, `parseCatalog(text)`,
+`serializeCatalog(catalog)` and `catalogItemId(item)`. Both interfaces use
+this API. The [JSON Schema](../schemas/catalog-v1.schema.json) at
+`lampwright/catalog-v1.schema.json` describes the decoded data. The reader
+also enforces YAML restrictions, size limits and unique item identities.
+Validation raises `ModelValidationError`. Schema errors identify the field
+path or its parent for an unknown key. Syntax errors report a character
+offset when available. Structural limits apply to the whole document.
+No document operation uses a manager, the network or persistent state.
+
+The identity key is a JSON tuple of kind, lowercase repository, source
+directory or marketplace (empty when absent), and name. The last two
+components preserve case. Targets and revisions do not change the key.
+Combine all assignments for one key in one item. Reject duplicate keys
+even if their revisions differ. Inventory must still verify actual ownership
+and destination collisions before any write.
+
+The reader returns an immutable value. The writer validates its input and
+emits items in key order, target lists in identifier order and user scope
+before project scope. Both sorts use ordinal comparison. The writer uses
+lowercase repository names and commit IDs, two-space indentation and a final
+newline. Comments and input layout do not affect canonical output.
+
+## CLI and TUI contract
+
+```console
+lampwright export --all --scope both --out team.yaml --dry-run --json
+lampwright export --select 'plugin:<boundary-id>' --scope user --out team.yaml --yes
+lampwright import team.yaml
+lampwright import team.yaml --all --workspace . --dry-run --json
+lampwright import team.yaml --select '<item-id>' --target codex --scope user --yes
+```
+
+**Export.** Choose All or Selected in local Inventory. The CLI requires
+either `--all` or repeated `--select` values from the current Inventory.
+Accept `logical-skill:`, `installation:`, `group:`, `marketplace:`,
+`marketplace-plugin:` and `plugin:` selectors. A Plugin parent includes
+all copies in scope. A copy includes only its assignments. Owned Skills
+travel with their Plugin. The `--scope` filter accepts `user`, `project` or `both` (default).
+
+Preview exclusions before save. An empty selection or an entirely excluded
+selection produces no file. An existing output file needs separate approval
+for replacement. Use `--out -` for YAML alone on stdout. Reject `--json`
+on the same stream.
+
+**Import.** In an interactive terminal, the file argument alone opens the
+two-pane Catalog browser with nothing checked. Local Inventory supplies
+eligibility and reasons. Space toggles eligible descendants, Ctrl+A checks
+all eligible assignments across the Catalog, and Ctrl+U clears them.
+Enter reviews only checked work. A return from review preserves the checks.
+Opening a file again starts a new selection.
+
+For automation, use `--all` or repeat `--select` with exact item IDs from
+the preview. A shell must pass each ID as one literal argument. Optional
+`--target` values and `--scope` restrict the selection. Omission keeps all
+requested assignments for those items. The scope filter defaults to `both` and never changes the original scope.
+
+An interactive review shows the current directory as the default project
+workspace. For unattended requests with project targets, supply
+`--workspace <directory>` on the relevant machine. Missing selectors or
+a missing workspace in this mode are usage errors. An explicit empty
+selection never implies All. A user can adjust assignments in a review
+and request a fresh plan. The input file stays unchanged.
+
+### Installation authority
+
+Apply the [installation boundary](./spec.md#catalog-installation-boundary)
+and [network rules](./spec.md#14-privacy-and-network-behavior). A dry run
+uses only local evidence. Only explicit confirmation or `--yes` permits
+ordinary changes. The [existing Adapter and package trust rules](./cli.md)
+remain separate. Use `--trust-package` and `--trust-adapter` for those grants.
+A Catalog supplies no executable, approval or environment variable.
+
+For unattended changes, return the plan if ordinary confirmation is
+absent. Run no actions in that case. For an exceptional decision, the plan
+returns an approval ID. Repeat `--approve <id>` for each approved network
+lookup, replacement or upgrade. Bind each ID to the exact operation,
+item and plan evidence. Reject stale approvals. If an exceptional grant
+is absent, skip the affected work and continue with independent approved
+actions. Resolution that changes the effects needs a fresh review.
+
+| Route | Initial behavior |
+| --- | --- |
+| Standalone Skill | Use Vercel’s `skills` CLI for the exact source and targets. Offer a trusted, pinned temporary `npx` invocation if necessary. Reuse a compatible Installation where possible. |
+| Claude Code Plugin | Use the native marketplace operation in a supported scope. Disclose any separate registration or dependency effects. |
+| Codex Plugin | Verify the user marketplace entry first. A repeated native add can discard edits and enable a disabled copy. |
+| Antigravity Plugin | Verify the original source and user installation. Retain any marketplace association and account for shared App and CLI readers. |
+
+An invalid field such as a URL in `source.repository` invalidates the
+entire document. A valid item can lack a supported route. For example,
+a direct GitHub Plugin source is valid, but this release needs
+`source.marketplace` for Claude Code and Codex. Skip those assignments
+when it is absent. Report the reason for each absent agent, unsupported
+scope or unverifiable pin. Never promote project
+scope to user scope or substitute latest for a pin. Exclude unsupported assignments
+from export.
+
+Recreate missing marketplace definitions from selected
+sources only. Preserve unrelated content. A conflicting source blocks the
+item. A missing assignment that needs an upgrade requires separate approval
+before any change to that item. On refusal, skip the item and continue with
+independent work.
+
+Existing copies stay untouched by default. An enabled or disabled copy
+qualifies equally. Use native defaults for new installations. If the user
+cancels before execution, write nothing. After execution starts, stop before
+the next action and verify actual effects. A failure stops dependent actions.
+Report partial progress and rescan on retry.
+
+## JSON automation contract
+
+With `--json`, write one object to stdout, even on a nonzero exit. Keep
+diagnostics off that stream. Existing commands retain their current formats.
+
+| Field | Meaning |
+| --- | --- |
+| `schemaVersion` | Envelope version `1`, independent of the YAML version. |
+| `kind` | `catalog-export-plan`, `catalog-import-plan`, `catalog-export-report` or `catalog-import-report`. Invalid input uses the CLI error envelope. |
+| `planId` | Stable identity of the reviewed input, choices, destination evidence and effects. |
+| `results` | Ordered records per assignment with `itemId`, `scope`, `target`, `status` and a reason code for exclusions, skips, blocks and failures. An export exclusion without an item identity uses its Inventory selector. |
+| `actions` | Ordered operations with affected assignments, prerequisites, network disclosure and approval requirements. Reports also include verification outcomes. |
+
+Preview statuses are `eligible`, `unchanged`, `excluded`, `skipped` and
+`blocked`. Reports retain non-action outcomes and distinguish `completed`,
+`failed` and `unresolved` changes. Mark cancellation in the report with
+`cancelled: true` and identify every incomplete assignment.
+
+Use exit status `2` for invalid usage or documents. For valid requests,
+`1` means execution or verification failure, including partial failure.
+Otherwise `3` means blocked or stale work, cancellation, missing approval,
+an empty selection or skipped import work. A dry run may list future
+approvals. For success, including an unchanged import or an approved export
+with disclosed exclusions, use `0`.
