@@ -42,7 +42,7 @@ export function createBrowseModel(
     sectionScroll: 0,
     entryScroll: 0,
     detailScroll: 0,
-    leftPercent: 32,
+    leftPercent: sections.some((section) => section.updateTarget) ? 25 : 32,
     detailRows: 6,
     query: "",
     selected: new Set(),
@@ -143,14 +143,25 @@ export function visibleSections(model: TuiBrowseModel): readonly TuiSection[] {
     const matching = searching
       ? section.entries.filter((entry) => matches(entry, section, model.query))
       : [];
-    const parents = new Set(matching.map((entry) => entry.parentKey));
+    const visible = new Set(matching.map((row) => row.key));
+    if (searching) {
+      for (const entry of [...section.entries].reverse())
+        if (entry.parentKey && visible.has(entry.key))
+          visible.add(entry.parentKey);
+    }
     return {
       ...section,
-      entries: section.entries.filter((entry) =>
-        searching
-          ? matching.includes(entry) || parents.has(entry.key)
-          : !entry.parentKey || model.expandedPluginRows?.has(entry.parentKey),
-      ),
+      entries: section.entries.filter((entry) => {
+        if (searching) return visible.has(entry.key);
+        if (
+          entry.parentKey &&
+          (!visible.has(entry.parentKey) ||
+            !model.expandedPluginRows?.has(entry.parentKey))
+        )
+          return false;
+        visible.add(entry.key);
+        return true;
+      }),
     };
   });
 }
@@ -190,12 +201,16 @@ export function detailLines(model: TuiBrowseModel): readonly TuiDetailLine[] {
   if (entry === null) return [];
   const heading = `${entry.detailName ?? entry.name}   ${entry.owner}${entry.note === null ? "" : ` · ${entry.note}`}`;
   const hasAntigravity = antigravityDetail(entry.exposedTo) !== null;
-  const lines: TuiDetailLine[] = (
-    hasAntigravity
-      ? wrapTerminalLine(heading, layout(model).usable - 1, "words")
-      : [heading]
+  const lines: TuiDetailLine[] = wrapTerminalLine(
+    heading,
+    layout(model).usable - 1,
+    "words",
   ).map((text) => ({ kind: "heading", text }));
-  if (hasAntigravity && !entry.detailName) {
+  if (
+    !entry.detailName &&
+    entry.exposedTo.length &&
+    (hasAntigravity || entry.rowKind !== "plugin")
+  ) {
     const agents = inventoryAgentLabels(entry.exposedTo, "detail").join(", ");
     for (const text of wrapTerminalLine(
       "  " + agents,
@@ -299,6 +314,7 @@ export type TuiBrowseCommand =
       readonly delta: number;
     }
   | { readonly kind: "page"; readonly delta: number }
+  | { readonly kind: "tree"; readonly direction: "left" | "right" }
   | { readonly kind: "point-section"; readonly index: number }
   | { readonly kind: "point-entry"; readonly index: number }
   | {
@@ -345,6 +361,20 @@ export function reduceBrowse(
                 : layout(next).detailRows),
         ),
       );
+    case "tree": {
+      const row = currentEntry(next);
+      if (next.focus !== "entries" || !row) return next;
+      const right = command.direction === "right";
+      const expanded = next.expandedPluginRows?.has(row.key) ?? false;
+      if (row.expandable && expanded !== right) return togglePluginRow(next);
+      if (!right && !row.parentKey) return { ...next, focus: "sections" };
+      const index = currentEntries(next).findIndex((item) =>
+        right ? item.parentKey === row.key : item.key === row.parentKey,
+      );
+      return index < 0
+        ? next
+        : settle({ ...next, entryIndex: index, detailScroll: 0 });
+    }
     case "point-section":
       return settle({
         ...next,
@@ -379,7 +409,7 @@ export function reduceBrowse(
               detailScroll: 0,
             },
       );
-      return command.pane === "entries" && currentEntry(pointed)?.expandable
+      return command.pane === "entries" && currentEntry(pointed)?.copyKeys
         ? togglePluginRow(pointed)
         : toggleSelect(pointed);
     }
@@ -427,7 +457,12 @@ export function reduceBrowse(
     case "toggle-select":
       return toggleSelect(next);
     case "clear-selection":
-      return { ...next, selected: new Set() };
+      return {
+        ...next,
+        selected: new Set(),
+        updateOnlyCopies: new Set(),
+        selectedMarketplaces: new Set(),
+      };
   }
 }
 
@@ -456,38 +491,73 @@ function move(model: TuiBrowseModel, delta: number): TuiBrowseModel {
   };
 }
 
+/** A visual check can come from an Update selection or explicit copy targets. */
+export function checkState(row: TuiEntry, selected: ReadonlySet<string>) {
+  if (selected.has(row.key)) return "all";
+  if (
+    row.rowKind === "plugin" &&
+    row.parentKey &&
+    row.target &&
+    selected.has(row.parentKey)
+  )
+    return "all";
+  const keys = row.copyKeys ?? [];
+  const taken = keys.filter((key) => selected.has(key)).length;
+  return !taken ? "none" : taken === keys.length ? "all" : "some";
+}
+
+export function selectableRows(section: TuiSection) {
+  return section.entries.filter(
+    (entry) => !entry.parentKey && (entry.selectable ?? entry.target !== null),
+  );
+}
 function toggleSelect(model: TuiBrowseModel): TuiBrowseModel {
   if (model.focus === "detail") return model;
   const section = currentSection(model);
-  if (section === null) return model;
+  if (!section) return model;
   if (!section.selectable)
-    return { ...model, notice: `${section.label} cannot be removed here.` };
-
-  // Space on a section row takes the whole section. Refusing the obvious
-  // gesture and naming another key made bulk selection undiscoverable, and a
-  // 22-skill bundle is where pressing space once per row hurts most.
-  const keys =
+    return { ...model, notice: section.label + " cannot be removed here." };
+  const row = currentEntry(model);
+  const rows =
     model.focus === "sections"
-      ? section.entries
-          .filter((entry) => !section.updateTarget || entry.expandable)
-          .filter((entry) => entry.selectable ?? entry.target !== null)
-          .map((entry) => entry.key)
-      : [currentEntry(model)]
-          .filter(
-            (entry): entry is TuiEntry =>
-              entry !== null && (entry.selectable ?? entry.target !== null),
-          )
-          .map((entry) => entry.key);
-  if (keys.length === 0) return model;
-
+      ? selectableRows(section)
+      : row && (row.selectable ?? row.target !== null)
+        ? [row]
+        : [];
+  if (!rows.length) return model;
   const selected = new Set(model.selected);
-  const everyTaken = keys.every((key) => selected.has(key));
-  for (const key of keys) {
-    if (everyTaken) selected.delete(key);
-    else selected.add(key);
+  const updateOnlyCopies = new Set(model.updateOnlyCopies);
+  const clear = rows.every((item) => checkState(item, selected) === "all");
+  const selectedMarketplaces = new Set(model.selectedMarketplaces);
+  if (section.updateTarget) {
+    if (model.focus === "sections" && !clear)
+      selectedMarketplaces.add(section.key);
+    else selectedMarketplaces.delete(section.key);
   }
-  // No notice: the checkboxes and the header status already show the result.
-  return { ...model, selected, notice: null };
+  for (const item of rows) {
+    // Split a checked Update scope without granting removal or disable authority.
+    if (item.parentKey && selected.delete(item.parentKey)) {
+      const parent = section.entries.find((e) => e.key === item.parentKey);
+      for (const key of parent?.copyKeys ?? []) {
+        selected.add(key);
+        updateOnlyCopies.add(key);
+      }
+    }
+    for (const key of item.copyKeys ?? []) {
+      selected.delete(key);
+      updateOnlyCopies.delete(key);
+    }
+    updateOnlyCopies.delete(item.key);
+    if (clear) selected.delete(item.key);
+    else selected.add(item.key);
+  }
+  return {
+    ...model,
+    selected,
+    updateOnlyCopies,
+    selectedMarketplaces,
+    notice: null,
+  };
 }
 
 /** Clamps indices to current contents, then brings both viewports into range. */

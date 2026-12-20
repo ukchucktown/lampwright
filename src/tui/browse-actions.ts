@@ -38,18 +38,23 @@ function updateReview(
       staged.some((item) => item.key.startsWith("disabled-entry:"))
     )
       return suspended;
-    if (staged.some((item) => item.expandable)) {
+    if (staged.some((item) => item.copyKeys)) {
       const marketplace = state.model.sections.find(
         (candidate) =>
           candidate.updateTarget &&
-          candidate.entries.filter((item) => item.expandable).length ===
+          state.model.selectedMarketplaces?.has(candidate.key) &&
+          candidate.entries.filter((item) => item.copyKeys).length ===
             staged.length &&
           staged.every(
-            (item) => item.expandable && candidate.entries.includes(item),
+            (item) => item.copyKeys && candidate.entries.includes(item),
           ),
       );
       if (marketplace?.updateTarget)
         return { target: marketplace.updateTarget, hint: true };
+      const target = staged.length === 1 ? staged[0]?.updateTarget : null;
+      return target ? { target, hint: true } : multiple;
+    }
+    if (staged.some((item) => state.model.updateOnlyCopies?.has(item.key))) {
       const target = staged.length === 1 ? staged[0]?.updateTarget : null;
       return target ? { target, hint: true } : multiple;
     }
@@ -103,7 +108,14 @@ export function browseActions(state: TuiBrowseState) {
   const removal: readonly RemovalTarget[] = disabled
     ? []
     : selected
-      ? selectionTargets(model.sections, model.selected)
+      ? selectionTargets(
+          model.sections,
+          new Set(
+            [...model.selected].filter(
+              (key) => !model.updateOnlyCopies?.has(key),
+            ),
+          ),
+        )
       : entry
         ? entryTargets(entry)
         : [];
@@ -112,10 +124,7 @@ export function browseActions(state: TuiBrowseState) {
       ? disabledSelectionTargets(model.sections, model.selected)
       : (entry?.availabilityTargets ?? [])
     : removal;
-  const expand =
-    !disabled &&
-    entry?.expandable &&
-    (!selected || model.selected.has(entry.key));
+  const expand = !disabled && entry?.copyKeys;
   const enter = expand
     ? model.expandedPluginRows?.has(entry.key)
       ? "collapse"

@@ -36,7 +36,7 @@ function render(inventory: Inventory, expanded = false, columns = 180) {
   const rows = frame
     .slice(0, divider)
     .map((line) => line.split("│").at(-1)!.trim())
-    .filter((line) => line.startsWith("[ ] "));
+    .filter((line) => line.includes("[ ] "));
   const detail = frame
     .slice(divider + 1)
     .join(" ")
@@ -97,7 +97,8 @@ describe.each(variants)("$label in Inventory", ({ agents, label }) => {
     const { rows, detail, sections } = render(inventory, true);
     expect(rows).toHaveLength(2);
     for (const row of rows) expectRow(row);
-    expect(rows[1]).toContain("agy, claude, codex · 1.0.0 · user · enabled");
+    expect(rows[1]).toContain("agy, claude, codex  version 1.0.0");
+    expect(detail).toContain("version 1.0.0 · user · enabled");
     expect(detail).toContain(label + ", claude, codex");
     expect(sections[0]!.entries[1]).toMatchObject({
       name: expect.stringContaining(agents.join(", ")),
@@ -122,7 +123,7 @@ it("wraps mixed availability details without repeating agy on the row", () => {
     ],
   });
   const { rows } = render(inventory);
-  expect(rows[0]).toContain("agy codex · mixed availability");
+  expect(rows[0]).toContain("agy, codex  mixed availability");
   expect(rows[0]).not.toContain("antigravity");
   const { detail } = render(inventory, false, 36);
   expect(detail).toContain("disabled in Antigravity App");

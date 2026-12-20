@@ -52,6 +52,9 @@ import type {
 } from "../update/types.js";
 import {
   currentSection,
+  currentEntry,
+  checkState,
+  selectableRows,
   detailPane,
   type PaneGrid,
   layout,
@@ -2509,6 +2512,16 @@ export function renderBrowseLines(
   );
   out.push(browseHints(state, view.entries.total, usable, style));
   const detail = detailPane(model);
+  const inventory =
+    !isTrash && !isDisabled
+      ? inventoryRows(
+          model,
+          view.entries,
+          rightWidth,
+          style,
+          theme.mode === "none",
+        )
+      : null;
   out.push(
     ...renderPaneRows(
       grid,
@@ -2518,16 +2531,17 @@ export function renderBrowseLines(
       detail,
       (row) =>
         sectionCell(model, view.sections, row, leftWidth, style, isTrash),
-      (row) =>
-        entryCell(
-          model,
-          view.entries,
-          section,
-          row,
-          rightWidth,
-          style,
-          isTrash,
-        ),
+      inventory ??
+        ((row) =>
+          entryCell(
+            model,
+            view.entries,
+            section,
+            row,
+            rightWidth,
+            style,
+            isTrash,
+          )),
       (row) => {
         const line = detail.items[row];
         const paint =
@@ -2541,7 +2555,18 @@ export function renderBrowseLines(
     ),
   );
   out.push(
-    model.notice === null ? "" : style.info(fit(`! ${model.notice}`, usable)),
+    model.notice === null
+      ? model.updateOnlyCopies?.size
+        ? style.info(
+            fit(
+              String(model.updateOnlyCopies.size) +
+                (model.updateOnlyCopies.size === 1 ? " copy" : " copies") +
+                " checked for Update only. Ctrl+U clears all checks.",
+              usable,
+            ),
+          )
+        : ""
+      : style.info(fit(`! ${model.notice}`, usable)),
   );
 
   return out.map((line) => fit(line, usable));
@@ -2610,6 +2635,14 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
     ];
   const actions = browseActions(state);
   const hints: KeyHint[] = [];
+  const row = currentEntry(model);
+  if (model.focus === "entries" && !row?.copyKeys && row?.expandable) {
+    const open = model.expandedPluginRows?.has(row.key);
+    hints.push(
+      open ? { key: "←", label: "collapse" } : { key: "→", label: "skills" },
+    );
+  }
+
   if (actions.selectable) hints.push({ key: "space", label: "select" });
   if (state.view === "disabled") {
     if (actions.availability.length) hints.push({ key: "e", label: "enable" });
@@ -2699,34 +2732,164 @@ function sectionCell(
   const index = view.offset + row;
   const focused = index === model.sectionIndex;
   const counted = item.entries.filter(
-    (entry) =>
-      entry.rowKind !== "plugin-skill" &&
-      (!item.updateTarget || entry.expandable),
+    (entry) => entry.rowKind !== "plugin-skill" && !entry.parentKey,
   );
-  const selectable = counted.filter(
-    (entry) => entry.selectable ?? entry.target !== null,
-  );
-  const taken = selectable.filter((entry) =>
-    model.selected.has(entry.key),
-  ).length;
+  const selectable = selectableRows(item);
+  const checks = selectable.map((entry) => checkState(entry, model.selected));
+  const taken = checks.filter((value) => value !== "none").length;
   const marker = isTrash
     ? " • "
     : !item.selectable
       ? " - "
       : taken === 0
         ? "[ ]"
-        : taken === selectable.length
+        : checks.every((value) => value === "all")
           ? "[x]"
-          : "[~]";
+          : "[-]";
   const count =
-    taken > 0
+    taken > 0 && !item.updateTarget
       ? `${String(taken)}/${String(selectable.length)}`
       : String(counted.length);
-  const text = `${marker} ${fit(item.label, width - 12)} ${fit(count, 6)} `;
+  const text =
+    marker +
+    " " +
+    fit(item.label, width - count.length - 6) +
+    " " +
+    count +
+    " ";
   if (focused && model.focus === "sections")
     return style.focus(fit(text, width));
-  if (focused) return style.active(fit(text, width));
+  if (focused && !taken) return style.active(fit(text, width));
   return taken > 0 ? style.selected(fit(text, width)) : fit(text, width);
+}
+
+function inventoryRows(
+  model: TuiBrowseState["model"],
+  view: TuiPaneView<TuiEntry>,
+  width: number,
+  style: TuiPaint,
+  plainFocus: boolean,
+) {
+  const section = model.sections[model.sectionIndex];
+  if (!section) return () => " ".repeat(width);
+  const roots = section.entries.filter(
+    (row) => !row.parentKey && row.rowKind !== "plugin-skill",
+  );
+  const plugins = roots.filter((row) => row.rowKind === "plugin");
+  const skills = roots.reduce((sum, row) => sum + (row.skillCount ?? 1), 0);
+  const summary = [
+    plugins.length ? countLabel(plugins.length, "plugin") : null,
+    countLabel(skills, "skill"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const title = section.label + " · " + summary;
+  const header = style.title(
+    fit(title.length > width ? summary : title, width),
+  );
+  const exposure = (row: TuiEntry) =>
+    inventoryAgentLabels(row.rowAgentLabels ?? row.exposedTo, "compact").join(
+      ", ",
+    );
+  const label = (row: TuiEntry) => row.rowName ?? row.name;
+  const gutter = 1;
+  const room = width - gutter;
+  const longest = (values: readonly string[]) =>
+    values.reduce((max, v) => Math.max(max, visibleLength(v)), 0);
+  const countWidth = longest(
+    plugins.map((p) => countLabel(p.skillCount ?? 0, "skill")),
+  );
+  const agentWidth = longest(roots.map(exposure));
+  const available = room - 2 - (countWidth ? countWidth + 2 : 0);
+  const first = Math.min(
+    longest(roots.map(label)) + 4,
+    Math.max(12, available - Math.min(agentWidth, 10)),
+  );
+  const second = Math.max(0, Math.min(agentWidth, available - first));
+  // Measure the complete sibling set, including copies hidden by collapse or scrolling.
+  const copyWidths = new Map<string, { agent: number; version: number }>();
+  for (const row of section.entries) {
+    if (!row.copyVersion || !row.parentKey) continue;
+    const widths = copyWidths.get(row.parentKey) ?? { agent: 0, version: 0 };
+    widths.agent = Math.max(widths.agent, visibleLength(label(row)) + 8);
+    widths.version = Math.max(widths.version, visibleLength(row.copyVersion));
+    copyWidths.set(row.parentKey, widths);
+  }
+  function text(row: TuiEntry, check: ReturnType<typeof checkState>) {
+    const marker = !(row.selectable ?? row.target !== null)
+      ? " - "
+      : check === "all"
+        ? "[x]"
+        : check === "some"
+          ? "[-]"
+          : "[ ]";
+    const branch = row.treeBranch === "last" ? "└─ " : "├─ ";
+    if (row.rowKind === "plugin-skill") {
+      const stem =
+        row.parentBranch === "middle"
+          ? " │   "
+          : row.parentBranch
+            ? "     "
+            : " ";
+      return stem + branch + row.name;
+    }
+    if (row.copyVersion && row.parentKey) {
+      const head = " " + branch + marker + " " + label(row);
+      const widths = copyWidths.get(row.parentKey)!;
+      const size = Math.min(
+        widths.agent,
+        Math.max(12, room - widths.version - 2),
+      );
+      const status =
+        row.copyStatus && row.copyStatus !== "enabled"
+          ? " · " + row.copyStatus
+          : "";
+      return (
+        fit(head, size) +
+        "  " +
+        row.copyVersion +
+        status +
+        (row.copyScope && row.copyScope !== "user" ? " · " + row.copyScope : "")
+      );
+    }
+    const head = marker + " " + label(row);
+    const info =
+      row.skillCount !== undefined
+        ? countLabel(row.skillCount, "skill")
+        : row.showNoteInRow === false
+          ? null
+          : (row.rowNote ?? row.note);
+    if (!second && info && row.skillCount === undefined)
+      return fit(head, first) + "  " + info;
+    if (
+      (!second || (second < 3 && agentWidth > second)) &&
+      row.skillCount !== undefined
+    )
+      return info && room > countWidth + 8
+        ? fit(head, room - countWidth - 2) + "  " + info
+        : head;
+    const agent = exposure(row);
+    if (!info && !agent) return head;
+    return (
+      fit(head, first) + "  " + fit(agent, second) + (info ? "  " + info : "")
+    );
+  }
+  return (index: number) => {
+    if (index === 0) return header;
+    const row = view.items[index - 1];
+    if (!row) return " ".repeat(width);
+    const focus =
+      model.focus === "entries" && view.offset + index - 1 === model.entryIndex;
+    const check = checkState(row, model.selected);
+    const paint = focus
+      ? style.focus
+      : check === "none"
+        ? plain
+        : style.selected;
+    return paint(
+      fit((plainFocus && focus ? ">" : " ") + text(row, check), width),
+    );
+  };
 }
 
 function entryCell(

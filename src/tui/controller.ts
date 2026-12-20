@@ -1675,6 +1675,8 @@ function browseCommand(action: TuiAction): TuiBrowseCommand | null {
       return { kind: "page", delta: action.delta };
     case "focus":
       return { kind: "focus", pane: action.pane };
+    case "tree":
+      return action;
     case "point-section":
       return { kind: "point-section", index: action.index };
     case "point-entry":
