@@ -261,6 +261,11 @@ const fit = (text, width) => {
     ? chars.slice(0, width - 1).join("") + "…"
     : text + " ".repeat(width - chars.length);
 };
+function rowRole(row, focused, currentSection = false) {
+  if (focused) return "focus";
+  if (currentSection) return "active";
+  return row?.keys.some((key) => checked.has(key)) ? "selected" : null;
+}
 function cell(text, width, role) {
   text = (role === "focus" && theme.mode === "none" ? ">" : " ") + text;
   const value = fit(terminalText(text), width);
@@ -306,7 +311,7 @@ function drawLists(lines) {
             size
         : "",
       leftWidth,
-      active ? (model.focus === "sections" ? "focus" : "active") : null,
+      rowRole(section, active && model.focus === "sections", active),
     );
     const row = view.entries.items[i - 1];
     const focused =
@@ -321,7 +326,7 @@ function drawLists(lines) {
         : cell(
             row ? entryText(row, rightWidth) : "",
             rightWidth,
-            focused ? "focus" : row?.expandable ? "active" : null,
+            rowRole(row, focused),
           );
     const scroll =
       total > height && i >= start && i < end ? paint("path", "│") : " ";
