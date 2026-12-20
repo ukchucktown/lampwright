@@ -312,9 +312,9 @@ or platform-specific executable is required.
 Up and down move the highlighted row in a navigation pane or scroll a focused
 detail pane. Page Up and Page Down step exactly one active viewport. Tab and
 Shift-Tab cycle through sections, entries, and detail. Press Right to enter
-the list from a section. On a Plugin or a copy with Skills, press Right to
-open the branch. Press Right again to move to its first child. Press Left
-to close an open branch. From a closed branch or a Skill, press Left to
+the list from a section. On a marketplace Plugin or its copy with Skills,
+press Right to open the branch. Press Right again to move to its first child. Press Left
+to close an open branch. From a closed branch or a Skill in this tree, press Left to
 return to the parent. From a top-level row with no open branch, press Left
 to return to the sections. Shift with left or right
 moves the vertical pane split, and Shift with up or down changes the detail
@@ -415,9 +415,11 @@ Sections come from declared evidence, never from a name or a path:
   staged, press `u` on the section to review Update for the marketplace. Each
   Plugin row lists the agents that have it. Press `u` on that row to review
   Update across those agents. Enter opens or closes the list of installed
-  copies. Each copy shows its version. The detail pane shows its Scope and
-  availability. Each copy has an independent branch for its Skills. If a Codex upgrade can affect
-  other Plugins, the review names them before confirmation. Press `d` to
+  copies. Each copy shows its version. The detail pane shows the Scope,
+  availability, Skill count and resource count. For Antigravity, it also shows
+  the source and checkout path. Each copy has its own branch for Skills.
+  If a Codex upgrade can affect other Plugins, the review names them before
+  confirmation. Press `d` to
   inspect the Owner record hash and the verification checks for each copy.
 - `Plugins` lists visible custom Plugin boundaries without an identified
   marketplace. An installed copy shows its owned Skills and resources. On an
@@ -443,7 +445,7 @@ selection leave the totals intact.
 
 A comma and a space separate the agents on each Skill or Plugin row.
 The agent column starts two spaces after the longest name in the section.
-Each Plugin has its own version column, two spaces after its longest
+Each marketplace Plugin has its own version column, two spaces after its longest
 agent label. Narrow panes can shorten labels. Focus a row to see its
 full details and paths.
 
@@ -490,7 +492,8 @@ Skills from several bundles can be reviewed together.
 
 A check on a marketplace section or Plugin selects that scope for Update
 only. The checks on its eligible copies remain visible when you reopen the
-branch. If you clear one copy, the other checks still apply only to Update.
+branch. The footer counts all copies that you checked for Update only.
+If you clear one copy, the other checks still apply only to Update.
 Press Ctrl+U to clear all checks. To select a copy for removal or Disable,
 press Space on the unchecked copy itself. Checks on individual copies
 never expand the action to a whole Plugin or marketplace.
@@ -681,6 +684,17 @@ ExecutionReport, and AvailabilityReport values. Optional `planUpdate` and
 `TuiTerminal` consumes
 rendered state through `render`, supplies semantic `TuiAction` values through
 `readAction`, and is always closed when the session ends.
+
+For hosts that render Inventory rows, `TuiEntry.rowKind` distinguishes
+a marketplace Plugin (`marketplace-plugin`) from its installed copies
+(`plugin-copy`). A copy has a `parentKey`, a version, a scope and a status.
+The `plugin` and `plugin-skill` values still identify ordinary Plugin
+boundaries and owned Skills. A Skill under a copy has the copy's key as
+its `parentKey`.
+
+Keep `TuiBrowseModel.selected` as a `ReadonlySet<string>` of opaque keys.
+Use the controller to change the selection. The controller distinguishes
+explicit removal and availability targets from Update-only checks.
 
 `renderTui(state, theme?)` and `renderBrowseLines(state, theme?)` accept a
 declarative `TuiTheme`. `createNodeTuiTerminal(input?, output?, options?)`

@@ -1,9 +1,16 @@
 import type { TuiEntry, TuiSection, TuiBrowseModel } from "./types.js";
 import type { UpdateTarget } from "../update/types.js";
 
-export function rootRows(section: TuiSection) {
+export function isPlugin(row: TuiEntry): boolean {
+  return (
+    row.rowKind === "plugin" ||
+    row.rowKind === "marketplace-plugin" ||
+    row.rowKind === "plugin-copy"
+  );
+}
+export function rootRows(section: TuiSection): TuiEntry[] {
   return section.entries.filter(
-    (row) => row.rowKind !== "plugin-skill" && !row.parentKey,
+    (row) => row.rowKind !== "plugin-skill" && row.rowKind !== "plugin-copy",
   );
 }
 export function selectable(row: TuiEntry) {
@@ -31,56 +38,103 @@ export function retainedSelection(
     for (const row of section.entries) {
       if (!selectable(row)) continue;
       if (selected.has(row.key)) retained.add(row.key);
-      if (row.plugin?.kind === "copy" && selected.has(inherited(row.key)))
+      if (row.rowKind === "plugin-copy" && selected.has(inherited(row.key)))
         retained.add(inherited(row.key));
     }
   }
   return retained;
 }
 
-/** Expand checks for display only. Keep the original scopes for Update. */
-export function selection({
+// The public set stores opaque keys. Decode them once into action scopes.
+// Only an explicit entry may participate in a removal or availability plan.
+type SelectionIntent =
+  | { kind: "explicit"; entry: TuiEntry }
+  | {
+      kind: "update";
+      target: UpdateTarget;
+      copies: readonly string[];
+      emptyParents?: readonly string[];
+    };
+
+function* intents({
   sections,
   selected,
-}: Pick<TuiBrowseModel, "sections" | "selected">) {
-  const checked = new Set<string>();
+}: Pick<TuiBrowseModel, "sections" | "selected">): Generator<SelectionIntent> {
+  if (!selected.size) return;
+  for (const section of sections) {
+    if (
+      section.updateTarget?.kind === "marketplace" &&
+      selected.has(section.key)
+    ) {
+      const parents = section.entries.filter(
+        (row) => row.rowKind === "marketplace-plugin",
+      );
+      yield {
+        kind: "update",
+        target: section.updateTarget,
+        copies: parents.flatMap((row) => row.copyKeys),
+        emptyParents: parents
+          .filter((row) => !row.copyKeys.length)
+          .map((row) => row.key),
+      };
+      continue;
+    }
+    for (const row of section.entries) {
+      if (row.rowKind === "marketplace-plugin") {
+        if (row.updateTarget && selected.has(row.key))
+          yield {
+            kind: "update",
+            target: row.updateTarget,
+            copies: row.copyKeys,
+            emptyParents: row.copyKeys.length ? [] : [row.key],
+          };
+      } else if (
+        row.rowKind === "plugin-copy" &&
+        row.updateTarget &&
+        selected.has(inherited(row.key))
+      ) {
+        yield { kind: "update", target: row.updateTarget, copies: [row.key] };
+      } else if (selected.has(row.key) && selectable(row))
+        yield { kind: "explicit", entry: row };
+    }
+  }
+}
+
+export function selection(
+  model: Pick<TuiBrowseModel, "sections" | "selected">,
+) {
+  const checked = new Set<string>(),
+    updateCopies = new Set<string>();
   const explicit: TuiEntry[] = [];
   const updates: UpdateTarget[] = [];
-  let inheritedCount = 0;
-  let hasCopies = false;
-  if (selected.size)
-    for (const section of sections) {
-      const whole = isMarketplace(section) && selected.has(section.key);
-      if (whole && section.updateTarget) updates.push(section.updateTarget);
-      for (const row of section.entries) {
-        const direct = selected.has(row.key);
-        if (row.plugin?.kind === "marketplace" && (whole || direct)) {
-          if (!whole && row.updateTarget) updates.push(row.updateTarget);
-          if (!row.plugin.copyKeys.length) checked.add(row.key);
-          for (const key of row.plugin.copyKeys) checked.add(key);
-          hasCopies = true;
-        } else if (
-          row.plugin?.kind === "copy" &&
-          selected.has(inherited(row.key))
-        ) {
-          if (row.updateTarget) updates.push(row.updateTarget);
-          checked.add(row.key);
-          inheritedCount++;
-          hasCopies = true;
-        } else if (direct) {
-          explicit.push(row);
-          checked.add(row.key);
-          if (row.plugin?.kind === "copy") hasCopies = true;
-        }
+  for (const intent of intents(model)) {
+    if (intent.kind === "explicit") {
+      explicit.push(intent.entry);
+      checked.add(intent.entry.key);
+    } else {
+      updates.push(intent.target);
+      for (const key of intent.emptyParents ?? []) checked.add(key);
+      for (const key of intent.copies) {
+        checked.add(key);
+        updateCopies.add(key);
       }
     }
-  return { checked, explicit, updates, inheritedCount, hasCopies };
+  }
+  const hasCopies =
+    updates.length > 0 || explicit.some((row) => row.rowKind === "plugin-copy");
+  return {
+    checked,
+    explicit,
+    updates,
+    updateOnlyCount: updateCopies.size,
+    hasCopies,
+  };
 }
 
 export function checkState(row: TuiEntry, checked: ReadonlySet<string>) {
   if (checked.has(row.key)) return "all";
-  if (row.plugin?.kind !== "marketplace") return "none";
-  const keys = row.plugin.copyKeys;
+  if (row.rowKind !== "marketplace-plugin") return "none";
+  const keys = row.copyKeys;
   const taken = keys.filter((key) => checked.has(key)).length;
   return !taken ? "none" : taken === keys.length ? "all" : "some";
 }
@@ -88,29 +142,31 @@ export function checkState(row: TuiEntry, checked: ReadonlySet<string>) {
 export function toggleRows(
   model: TuiBrowseModel,
   section: TuiSection,
-  rows: readonly TuiEntry[],
+  focused: TuiEntry | null,
 ) {
+  const wholeSection = model.focus === "sections";
+  const rows = wholeSection
+    ? rootRows(section).filter(selectable)
+    : focused && selectable(focused)
+      ? [focused]
+      : [];
   if (!rows.length) return model;
   const { checked } = selection(model);
   const selected = new Set(model.selected);
   const clear = rows.every((row) => checkState(row, checked) === "all");
-  const whole = model.focus === "sections" && isMarketplace(section);
+  const whole = wholeSection && isMarketplace(section);
   if (isMarketplace(section) && selected.delete(section.key)) {
     for (const root of rootRows(section)) selected.add(root.key);
   }
   for (const row of rows) {
-    if (
-      row.plugin?.kind === "copy" &&
-      row.parentKey &&
-      selected.delete(row.parentKey)
-    ) {
+    if (row.rowKind === "plugin-copy" && selected.delete(row.parentKey)) {
       const parent = section.entries.find((item) => item.key === row.parentKey);
-      if (parent?.plugin?.kind === "marketplace") {
-        for (const key of parent.plugin.copyKeys) selected.add(inherited(key));
+      if (parent?.rowKind === "marketplace-plugin") {
+        for (const key of parent.copyKeys) selected.add(inherited(key));
       }
     }
-    if (row.plugin?.kind === "marketplace") {
-      for (const key of row.plugin.copyKeys) {
+    if (row.rowKind === "marketplace-plugin") {
+      for (const key of row.copyKeys) {
         selected.delete(key);
         selected.delete(inherited(key));
       }

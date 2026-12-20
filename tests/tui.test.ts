@@ -2138,18 +2138,12 @@ describe("terminal section projection", () => {
     expect(selectionTargets(sections, selected.selected)).toEqual([
       { kind: "plugin", pluginBoundaryId: "fixture-plugin" },
     ]);
-    const expanded = reduceBrowse(focused, {
-      kind: "tree",
-      direction: "right",
-    });
-    const skillFocused = reduceBrowse(expanded, {
-      kind: "tree",
-      direction: "right",
-    });
+    const skillFocused = reduceBrowse(focused, { kind: "move", delta: 1 });
     const rendered = renderBrowseLines(
       { screen: "browse", inventory, model: skillFocused },
       plainTuiTheme,
     ).join("\n");
+    expect(rendered).toContain("fixture-plugin@1.0.0");
     expect(rendered).toContain("├─ alpha-skill");
     expect(rendered).toContain("└─ beta-skill");
     expect(rendered).toContain("Alpha capability");
@@ -2250,13 +2244,7 @@ describe("terminal section projection", () => {
     });
     const sections = createTuiSections(inventory);
     const model = reduceBrowse(
-      reduceBrowse(
-        reduceBrowse(createBrowseModel(sections, { rows: 18, columns: 90 }), {
-          kind: "focus",
-          pane: "entries",
-        }),
-        { kind: "tree", direction: "right" },
-      ),
+      createBrowseModel(sections, { rows: 18, columns: 90 }),
       { kind: "point-entry", index: 40 },
     );
 

@@ -1,10 +1,4 @@
-import {
-  rootRows,
-  selectable,
-  selection,
-  toggleRows,
-  isMarketplace,
-} from "./selection.js";
+import { selection, toggleRows, isPlugin } from "./selection.js";
 import { antigravityDetail, inventoryAgentLabels } from "./agent-label.js";
 import { wrapTerminalLine } from "./text.js";
 import type {
@@ -49,10 +43,7 @@ export function createBrowseModel(
     sectionScroll: 0,
     entryScroll: 0,
     detailScroll: 0,
-    // Reserve space for the three-agent list and count on narrow terminals.
-    // Choose once per view so navigation never moves the divider.
-    leftPercent:
-      viewport.columns <= 88 && sections.some(isMarketplace) ? 25 : 32,
+    leftPercent: 32,
     detailRows: 6,
     query: "",
     selected: new Set(),
@@ -219,7 +210,7 @@ export function detailLines(model: TuiBrowseModel): readonly TuiDetailLine[] {
   if (
     !entry.detailName &&
     entry.exposedTo.length &&
-    (hasAntigravity || entry.rowKind !== "plugin")
+    (hasAntigravity || !isPlugin(entry))
   ) {
     const agents = inventoryAgentLabels(entry.exposedTo, "detail").join(", ");
     for (const text of wrapTerminalLine(
@@ -424,7 +415,7 @@ export function reduceBrowse(
             },
       );
       return command.pane === "entries" &&
-        currentEntry(pointed)?.plugin?.kind === "marketplace"
+        currentEntry(pointed)?.rowKind === "marketplace-plugin"
         ? togglePluginRow(pointed)
         : toggleSelect(pointed);
     }
@@ -510,14 +501,7 @@ function toggleSelect(model: TuiBrowseModel): TuiBrowseModel {
   if (!section) return model;
   if (!section.selectable)
     return { ...model, notice: section.label + " cannot be removed here." };
-  const row = currentEntry(model);
-  const rows =
-    model.focus === "sections"
-      ? rootRows(section).filter(selectable)
-      : row && selectable(row)
-        ? [row]
-        : [];
-  return toggleRows(model, section, rows);
+  return toggleRows(model, section, currentEntry(model));
 }
 
 /** Clamps indices to current contents, then brings both viewports into range. */

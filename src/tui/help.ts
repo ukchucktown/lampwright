@@ -23,7 +23,7 @@ interface HelpSection {
 }
 
 function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
-  const { view, inventory } = browse;
+  const { view = "inventory", inventory } = browse;
   const update = {
     key: "u",
     label: "Review update",
@@ -119,7 +119,7 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
           label: "Focus a list",
           note:
             view === "inventory"
-              ? "Right enters the list or opens a Plugin or copy. Left closes it or returns to its parent."
+              ? "Right enters the list or opens a marketplace Plugin or copy. Left closes it or returns to its parent."
               : "Left focuses sections. Right focuses entries.",
         },
         ...(view === "trash"

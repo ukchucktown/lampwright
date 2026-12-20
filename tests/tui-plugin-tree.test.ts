@@ -4,6 +4,7 @@ import {
   TuiController,
   plainTuiTheme,
   renderBrowseLines,
+  renderTui,
   createNightfallTheme,
   styleTui,
   currentEntry,
@@ -23,7 +24,12 @@ import type { Installation } from "../src/index.js";
 
 async function tree(
   columns: number,
-  { singlePlugin = false, withSkill = false, skillAgent = "codex" } = {},
+  {
+    singlePlugin = false,
+    withSkill = false,
+    skillAgent = "codex",
+    disabledLast = false,
+  } = {},
 ) {
   const installations: Installation[] = [];
   function copy(id: string, plugin: string, agent: string, n: number) {
@@ -52,6 +58,14 @@ async function tree(
       ...buildPluginBoundary({
         id,
         pluginId: plugin,
+        ...(disabledLast && id === "c"
+          ? {
+              availability: {
+                status: "disabled" as const,
+                control: { kind: "unsupported" as const, reason: "fixture" },
+              },
+            }
+          : {}),
         exposedTo: [agent],
         marketplace: {
           id: "internal-market-id",
@@ -173,11 +187,49 @@ describe("Inventory Plugin tree", () => {
   );
   it("keeps a narrow marketplace split fixed as focus moves between sections", async () => {
     const { state, key, frame } = await tree(80, { withSkill: true });
-    expect(state().model.leftPercent).toBe(25);
+    expect(state().model.leftPercent).toBe(32);
     const divider = frame()[3]!.indexOf("│");
     await key("down", "right", "right");
     expect(frame()[3]!.indexOf("│")).toBe(divider);
     expect(frame()[4]).toContain("claude, codex  32 skills");
+  });
+  it("counts the checked copies under complete and partial Plugin rows", async () => {
+    const { frame, key, removal, availability } = await tree(140);
+    await key("space");
+    expect(frame()[0]).toContain("3 checked");
+    expect(frame().at(-1)).toContain("3 copies checked for Update only");
+    await key("right", "right", "right", "space");
+    expect(frame()[0]).toContain("2 checked");
+    expect(frame().at(-1)).toContain("2 copies checked for Update only");
+    await key("return", "d");
+    expect(removal).not.toHaveBeenCalled();
+    expect(availability).not.toHaveBeenCalled();
+  });
+  it("checks and clears a Plugin without eligible copies from the marketplace", async () => {
+    const { frame, key } = await tree(140, { disabledLast: true });
+    await key("space");
+    expect(frame()[3]).toContain("[x] design");
+    expect(frame()[5]).toContain("[x] longer-plugin");
+    expect(frame().at(-1)).toContain("2 copies checked for Update only");
+    await key("space");
+    expect(frame()[5]).toContain("[ ] longer-plugin");
+    expect(frame().at(-1)).not.toContain("Update only");
+  });
+  it("uses Inventory navigation help when the view is implicit", async () => {
+    const { state } = await tree(140);
+    const { inventory, model } = state();
+    expect(
+      renderTui(
+        {
+          screen: "help",
+          browse: { inventory, model },
+          sectionIndex: 1,
+          entryIndex: 3,
+          focus: "entries",
+        },
+        plainTuiTheme,
+      ),
+    ).toContain("opens a marketplace Plugin or copy");
   });
   it("measures complete sibling sets independently", async () => {
     const { frame, key } = await tree(140);
@@ -205,6 +257,7 @@ describe("Inventory Plugin tree", () => {
     });
     await controller.dispatch({ kind: "cancel" });
     await key("return");
+    expect(frame().at(-1)).toContain("2 copies checked for Update only");
     expect(frame()[0]).toContain("2 checked");
     expect(frame()[5]).toContain("[x] codex");
     await key("down", "space");

@@ -107,6 +107,43 @@ describe.each(variants)("$label in Inventory", ({ agents, label }) => {
     });
   });
 });
+it.each(["acme/design", null])(
+  "retains resource counts, source %s and checkout in marketplace copy details",
+  (source) => {
+    const plugin = buildPluginBoundary({
+      exposedTo: ["antigravity", "antigravity-cli"],
+      marketplace: {
+        name: "design",
+        id: "source",
+        pluginKey: "entry",
+        scope: { kind: "user" },
+      },
+      antigravity: {
+        root: "/fixtures/checkout",
+        source,
+        scope: { kind: "user" },
+        treeHash: null,
+        importHash: null,
+      },
+      resources: [
+        {
+          kind: "agent",
+          id: "guide",
+          location: null,
+          protection: null,
+          cleanupId: null,
+        },
+      ],
+    });
+    const { detail } = render(
+      buildInventory({ installations: [], plugins: [plugin] }),
+      true,
+    );
+    expect(detail).toContain("0 owned Skills and 1 other known resource");
+    expect(detail).toContain(source ?? "unknown source");
+    expect(detail).toContain("/fixtures/checkout");
+  },
+);
 it("wraps mixed availability details without repeating agy on the row", () => {
   const exposedTo = ["antigravity", "antigravity-cli", "codex"];
   const inventory = buildInventory({

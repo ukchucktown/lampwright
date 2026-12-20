@@ -86,23 +86,24 @@ export function browseActions(state: TuiBrowseState) {
   const selected = model.selected.size > 0;
   const projection = selection(model);
   const { explicit: staged, updates } = projection;
+  const explicitKeys = new Set(staged.map((row) => row.key));
   const disabled = state.view === "disabled";
   const removal: readonly RemovalTarget[] = disabled
     ? []
     : selected
-      ? selectionTargets(model.sections, model.selected)
+      ? selectionTargets(model.sections, explicitKeys)
       : entry
         ? entryTargets(entry)
         : [];
   const availability = disabled
     ? selected
-      ? disabledSelectionTargets(model.sections, model.selected)
+      ? disabledSelectionTargets(model.sections, explicitKeys)
       : (entry?.availabilityTargets ?? [])
     : removal;
   const expand =
     !disabled &&
     model.focus === "entries" &&
-    entry?.plugin?.kind === "marketplace";
+    entry?.rowKind === "marketplace-plugin";
   const enter = expand
     ? model.expandedPluginRows?.has(entry.key)
       ? "collapse"

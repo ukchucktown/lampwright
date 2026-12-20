@@ -221,17 +221,15 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
         const displayName = anchor.pluginId.split("@")[0] || anchor.pluginId;
         const parent: TuiEntry = {
           key,
-          rowKind: "plugin",
+          rowKind: "marketplace-plugin",
           name: anchor.pluginId,
           rowName: displayName,
           detailName: displayName,
-          plugin: {
-            kind: "marketplace",
-            skillCount: allNames.size,
-            copyKeys: projected
-              .filter((item) => item.copy.availability.status !== "disabled")
-              .map((item) => item.boundary.key),
-          },
+
+          skillCount: allNames.size,
+          copyKeys: projected
+            .filter((item) => item.copy.availability.status !== "disabled")
+            .map((item) => item.boundary.key),
           description: [
             inventoryAgentLabels(agents, "detail").join(", "),
             ...differences,
@@ -281,13 +279,22 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
                   ", ",
                 ),
                 note: null,
-                plugin: {
-                  kind: "copy" as const,
-                  version: copyVersion,
-                  scope: scopeLabel,
-                  status: copy.availability.status,
-                },
-                description: displayName + " · " + suffix,
+                rowKind: "plugin-copy" as const,
+                version: copyVersion,
+                scope: scopeLabel,
+                status: copy.availability.status,
+
+                description: [
+                  displayName + " · " + suffix,
+                  pluginContents(skills.length, copy.resources.length),
+                  copy.antigravity
+                    ? (copy.antigravity.source ?? "unknown source")
+                    : null,
+                  copy.antigravity?.root,
+                ]
+                  .filter((s): s is string => Boolean(s))
+                  .map(terminalText)
+                  .join(" · "),
                 target: enabled ? boundary.target : null,
                 availabilityTargets: enabled
                   ? (boundary.availabilityTargets ?? [])
@@ -300,7 +307,8 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
               ...skills.map((skill) => ({
                 ...skill,
                 parentKey: boundary.key,
-                plugin: { kind: "owned" as const, parentBranch: treeBranch },
+                rowKind: "plugin-skill" as const,
+                parentBranch: treeBranch,
               })),
             ];
           },
@@ -340,7 +348,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
         .sort((left, right) =>
           compare(pluginDisplayName(left), pluginDisplayName(right)),
         )
-        .flatMap((plugin) => pluginTree(pluginEntries(plugin, installations))),
+        .flatMap((plugin) => pluginEntries(plugin, installations)),
     });
 
   const system = inventory.otherFindings.filter(
@@ -369,29 +377,8 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
     });
 
   const systemPlugins = systemPluginSection(inventory.plugins, installations);
-  if (systemPlugins !== null)
-    sections.push({
-      ...systemPlugins,
-      entries: pluginTree(systemPlugins.entries),
-    });
-
+  if (systemPlugins !== null) sections.push(systemPlugins);
   return sections;
-}
-
-/** Inventory folds ordinary Plugin boundaries too. Disabled keeps its flat list. */
-function pluginTree(entries: readonly TuiEntry[]): TuiEntry[] {
-  let parentKey: string | undefined;
-  return entries.map((entry) => {
-    if (entry.rowKind === "plugin") {
-      parentKey = entry.key;
-      return {
-        ...entry,
-        expandable:
-          entry.plugin?.kind === "boundary" && entry.plugin.skillCount > 0,
-      };
-    }
-    return parentKey ? { ...entry, parentKey } : entry;
-  });
 }
 export function systemPluginSection(
   plugins: readonly PluginBoundary[],
@@ -521,6 +508,15 @@ function evidenceLabel(group: InstallationGroup): string {
     : group.evidence.remoteUrl;
 }
 
+function pluginContents(skills: number, resources: number) {
+  return (
+    String(skills) +
+    (skills === 1 ? " owned Skill" : " owned Skills") +
+    " and " +
+    String(resources) +
+    (resources === 1 ? " other known resource" : " other known resources")
+  );
+}
 export function pluginEntries(
   plugin: PluginBoundary,
   installations: ReadonlyMap<Installation["id"], Installation>,
@@ -537,12 +533,7 @@ export function pluginEntries(
     key: `plugin:${plugin.id}`,
     rowKind: "plugin",
     name: pluginDisplayName(plugin),
-    plugin: { kind: "boundary", skillCount: ownedSkills.length },
-    rowName: terminalText(
-      plugin.version
-        ? plugin.pluginId + " · version " + plugin.version
-        : plugin.pluginId,
-    ),
+    skillCount: ownedSkills.length,
     description: plugin.antigravity
       ? [
           plugin.antigravity.scope.kind,
@@ -551,12 +542,12 @@ export function pluginEntries(
           plugin.antigravity.root,
         ].join(" · ")
       : plugin.runtimeDefault
-        ? `Agent-supplied Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. ${
+        ? `Agent-supplied Plugin with ${pluginContents(ownedSkills.length, plugin.resources.length)}. ${
             marketplace
               ? `Marketplace ${marketplace.name} · ${marketplaceScopeLabel(marketplace)} · ${plugin.availability.status}.`
               : `Availability is ${plugin.availability.status}.`
           }`
-        : `Custom Plugin with ${String(ownedSkills.length)} owned Skills and ${String(plugin.resources.length)} other known resources. Enter reviews complete removal. Press d for whole-Plugin disable or u for complete Update.`,
+        : `Custom Plugin with ${pluginContents(ownedSkills.length, plugin.resources.length)}. Enter reviews complete removal. Press d for whole-Plugin disable or u for complete Update.`,
     exposedTo: [...plugin.exposedTo].sort(compare),
     paths: [...new Set(resources)],
     owner: plugin.adapterId ?? "plugin",

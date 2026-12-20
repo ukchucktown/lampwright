@@ -11,6 +11,7 @@ import {
   rootRows,
   selectable as canSelect,
   isMarketplace,
+  isPlugin,
 } from "./selection.js";
 import { browseActions } from "./browse-actions.js";
 import { terminalText } from "../terminal-text.js";
@@ -2496,7 +2497,7 @@ export function renderBrowseLines(
   const isTrash = state.view === "trash";
   const isDisabled = state.view === "disabled";
 
-  const { checked, hasCopies, inheritedCount } = selection(model);
+  const { checked, hasCopies, updateOnlyCount } = selection(model);
   const selected = checked.size;
   const trashCount = state.operations?.size ?? 0;
   const views = `${style.title("Lampwright")} ${state.view === "inventory" || state.view === undefined ? style.selected("Inventory") : style.muted("Inventory")} ${style.muted("|")} ${isDisabled ? style.selected(`Disabled (${String(disabledCount(state))})`) : style.muted(`Disabled (${String(disabledCount(state))})`)} ${style.muted("|")} ${state.view === "trash" ? style.selected(`Trash (${String(trashCount)})`) : style.muted(`Trash (${String(trashCount)})`)}`;
@@ -2574,11 +2575,11 @@ export function renderBrowseLines(
   );
   out.push(
     model.notice === null
-      ? inheritedCount
+      ? updateOnlyCount
         ? style.info(
             fit(
-              String(inheritedCount) +
-                (inheritedCount === 1 ? " copy" : " copies") +
+              String(updateOnlyCount) +
+                (updateOnlyCount === 1 ? " copy" : " copies") +
                 " checked for Update only. Ctrl+U clears all checks.",
               usable,
             ),
@@ -2656,7 +2657,7 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
   const row = currentEntry(model);
   if (
     model.focus === "entries" &&
-    row?.plugin?.kind !== "marketplace" &&
+    row?.rowKind === "plugin-copy" &&
     row?.expandable
   ) {
     const open = model.expandedPluginRows?.has(row.key);
@@ -2806,10 +2807,10 @@ function inventoryRows(
   const section = model.sections[model.sectionIndex];
   if (!section) return () => " ".repeat(width);
   const roots = rootRows(section);
-  const plugins = roots.filter((row) => row.rowKind === "plugin");
+  const plugins = roots.filter(isPlugin);
   const skillCount = (row: TuiEntry) =>
-    row.plugin?.kind === "boundary" || row.plugin?.kind === "marketplace"
-      ? row.plugin.skillCount
+    row.rowKind === "plugin" || row.rowKind === "marketplace-plugin"
+      ? (row.skillCount ?? 0)
       : 1;
   const skills = roots.reduce((sum, row) => sum + skillCount(row), 0);
   const summary = [
@@ -2849,49 +2850,44 @@ function inventoryRows(
   // Measure the complete sibling set, including copies hidden by collapse or scrolling.
   const copyWidths = new Map<string, { agent: number; version: number }>();
   for (const row of section.entries) {
-    if (row.plugin?.kind !== "copy" || !row.parentKey) continue;
+    if (row.rowKind !== "plugin-copy") continue;
     const widths = copyWidths.get(row.parentKey) ?? { agent: 0, version: 0 };
     widths.agent = Math.max(
       widths.agent,
       visibleLength(label(row)) + copyPrefixWidth,
     );
-    widths.version = Math.max(
-      widths.version,
-      visibleLength(row.plugin.version),
-    );
+    widths.version = Math.max(widths.version, visibleLength(row.version));
     copyWidths.set(row.parentKey, widths);
   }
   function rowText(row: TuiEntry, check: ReturnType<typeof checkState>) {
     const marker = checkbox(canSelect(row), check);
     const branch = row.treeBranch === "last" ? "└─ " : "├─ ";
     if (row.rowKind === "plugin-skill") {
-      const stem =
-        row.plugin?.kind !== "owned"
-          ? " "
-          : row.plugin.parentBranch === "middle"
-            ? " │   "
-            : "     ";
+      const stem = !row.parentBranch
+        ? " "
+        : row.parentBranch === "middle"
+          ? " │   "
+          : "     ";
       return stem + branch + row.name;
     }
-    if (row.plugin?.kind === "copy" && row.parentKey) {
+    if (row.rowKind === "plugin-copy") {
       const copyLabel = " " + branch + marker + " " + label(row);
       const widths = copyWidths.get(row.parentKey)!;
       const copyLabelWidth = Math.min(
         widths.agent,
         Math.max(12, rowWidth - widths.version - 2),
       );
-      const status =
-        row.plugin.status !== "enabled" ? " · " + row.plugin.status : "";
+      const status = row.status !== "enabled" ? " · " + row.status : "";
       return (
         fit(copyLabel, copyLabelWidth) +
         "  " +
-        row.plugin.version +
+        row.version +
         status +
-        (row.plugin.scope !== "user" ? " · " + row.plugin.scope : "")
+        (row.scope !== "user" ? " · " + row.scope : "")
       );
     }
     const nameWithCheck = marker + " " + label(row);
-    const plugin = row.rowKind === "plugin";
+    const plugin = isPlugin(row);
     const annotation = plugin
       ? countLabel(skillCount(row), "skill")
       : row.showNoteInRow === false
@@ -3005,24 +3001,14 @@ function entryCell(
   const rowNote =
     entry.showNoteInRow === false ? null : (entry.rowNote ?? entry.note);
   const hasAntigravity = antigravityDetail(entry.exposedTo) !== null;
-  const note =
-    entry.rowKind === "plugin"
-      ? [hasAntigravity ? exposureNote : null, rowNote]
-          .filter(Boolean)
-          .join(" · ")
-      : hasAntigravity
-        ? [entry.rowName ? null : exposureNote, rowNote]
-            .filter(Boolean)
-            .join(" · ")
-        : entry.showNoteInRow === false
-          ? ""
-          : [rowNote, rowNote?.includes(exposureNote) ? null : exposureNote]
-              .filter(Boolean)
-              .join(" · ");
-  const nameWidth =
-    entry.rowName && entry.rowKind !== "plugin"
-      ? width - 5
-      : Math.max(6, Math.min(44, width - 22));
+  const exposure =
+    entry.showNoteInRow === false || rowNote?.includes(exposureNote)
+      ? null
+      : exposureNote;
+  const note = (hasAntigravity ? [exposure, rowNote] : [rowNote, exposure])
+    .filter(Boolean)
+    .join(" · ");
+  const nameWidth = note ? Math.max(6, Math.min(44, width - 22)) : width - 5;
   const head = `${marker} ${fit(displayName, nameWidth)} `;
   const tail = fit(note, Math.max(0, width - nameWidth - 5));
   if (focused) return style.focus(fit(head + tail, width));

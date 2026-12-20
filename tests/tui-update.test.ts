@@ -764,13 +764,8 @@ describe("Update TUI", () => {
     expect(rendered).toMatch(
       /Marketplace\s+openai-primary-runtime · user · enabled\./u,
     );
-    expect(rendered).not.toContain("└─ runtime-owned-skill");
-    await controller.dispatch(
-      parseRawTuiAction(controller.state, "", { name: "right" }),
-    );
-    expect(renderTui(controller.state, plainTuiTheme)).toContain(
-      "└─ runtime-owned-skill",
-    );
+    expect(rendered).toContain("└─ runtime-owned-skill");
+    expect(rendered).toContain("fixture-plugin@1.0.0");
     expect(rendered).not.toContain("u update");
     expect(fixture.planner).not.toHaveBeenCalled();
   });
@@ -1194,8 +1189,7 @@ describe("Update TUI", () => {
     await pluginController.dispatch({ kind: "cancel" });
     pluginFixture.planner.mockClear();
     await pluginController.dispatch({ kind: "focus", pane: "entries" });
-    await pluginController.dispatch({ kind: "tree", direction: "right" });
-    await pluginController.dispatch({ kind: "tree", direction: "right" });
+    await pluginController.dispatch({ kind: "move", delta: 1 });
     await pluginController.dispatch({ kind: "update-review" });
     expect(pluginController.state).toMatchObject({
       screen: "browse",

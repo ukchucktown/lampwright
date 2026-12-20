@@ -136,28 +136,32 @@ export interface TuiPaneView<Item> {
 }
 
 /** One visible inventory row; informational rows have no Removal Target. */
-export interface TuiEntry {
-  readonly updateTarget?: UpdateTarget;
-  readonly expandable?: boolean;
-  readonly parentKey?: string;
-  readonly plugin?:
+export type TuiEntry = EntryFields &
+  (
+    | { readonly rowKind?: never }
+    | { readonly rowKind: "plugin"; readonly skillCount?: number }
     | {
-        readonly kind: "marketplace";
+        readonly rowKind: "marketplace-plugin";
         readonly skillCount: number;
         readonly copyKeys: readonly string[];
       }
-    | { readonly kind: "boundary"; readonly skillCount: number }
     | {
-        readonly kind: "copy";
+        readonly rowKind: "plugin-copy";
+        readonly parentKey: string;
         readonly version: string;
         readonly scope: string;
         readonly status: PluginBoundary["availability"]["status"];
       }
-    | { readonly kind: "owned"; readonly parentBranch: "middle" | "last" };
+    | {
+        readonly rowKind: "plugin-skill";
+        readonly parentBranch?: "middle" | "last";
+      }
+  );
+interface EntryFields {
   readonly key: string;
-  /** A Plugin row or a read-only row for one of its owned Skills. */
-  readonly rowKind?: "plugin" | "plugin-skill";
-  /** Tree connector used when rendering a child beneath its Plugin. */
+  readonly updateTarget?: UpdateTarget;
+  readonly expandable?: boolean;
+  readonly parentKey?: string;
   readonly treeBranch?: "middle" | "last";
   readonly name: string;
   readonly description: string | null;
