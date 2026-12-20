@@ -12,15 +12,19 @@ import {
   type TuiBrowseState,
 } from "../src/tui/index.js";
 import { parseRawTuiAction } from "../src/tui/terminal.js";
-import { browseActions } from "../src/tui/browse-actions.js";
+import { planUpdate, planAvailability } from "../src/planning/index.js";
 import {
   buildInventory,
+  buildExecutionReport,
   buildInstallation,
   buildPluginBoundary,
 } from "../src/testing/index.js";
 import type { Installation } from "../src/index.js";
 
-async function tree(columns: number, single = false) {
+async function tree(
+  columns: number,
+  { singlePlugin = false, withSkill = false, skillAgent = "codex" } = {},
+) {
   const installations: Installation[] = [];
   function copy(id: string, plugin: string, agent: string, n: number) {
     const children = Array.from({ length: n }, (_, i) =>
@@ -69,12 +73,29 @@ async function tree(columns: number, single = false) {
     copy("a", "alpha", "codex", 32),
     copy("b", "alpha", "claude-code", 31),
   ];
-  if (!single) plugins.push(copy("c", "longer-plugin", "long-agent", 1));
+  if (!singlePlugin) plugins.push(copy("c", "longer-plugin", "long-agent", 1));
+  if (withSkill)
+    installations.push(
+      buildInstallation({
+        id: "toy",
+        skill: { name: "toy", description: null },
+        exposedTo: [skillAgent],
+      }),
+    );
+  const update = vi.fn(planUpdate),
+    availability = vi.fn(planAvailability);
   const inventory = buildInventory({ installations, plugins });
   const removal = vi.fn(plan);
-  const execute = vi.fn();
+  const execute = vi.fn(async () => buildExecutionReport());
+  const scan = vi.fn(async () => inventory);
   const controller = new TuiController(
-    { scan: async () => inventory, plan: removal, execute },
+    {
+      scan,
+      plan: removal,
+      planUpdate: update,
+      planAvailability: availability,
+      execute,
+    },
     { columns, rows: 22 },
   );
   await controller.start();
@@ -85,11 +106,23 @@ async function tree(columns: number, single = false) {
   }
   async function key(...keys: string[]) {
     for (const name of keys)
-      await controller.dispatch(parseRawTuiAction(state(), "", { name }));
+      await controller.dispatch(
+        parseRawTuiAction(state(), name.length === 1 ? name : "", { name }),
+      );
   }
   const frame = () => renderBrowseLines(state(), plainTuiTheme);
-  const actions = () => browseActions(state());
-  return { state, key, frame, actions, removal, execute, controller };
+
+  return {
+    state,
+    scan,
+    key,
+    frame,
+    update,
+    availability,
+    removal,
+    execute,
+    controller,
+  };
 }
 
 describe("Inventory Plugin tree", () => {
@@ -138,6 +171,14 @@ describe("Inventory Plugin tree", () => {
       expect(removal).not.toHaveBeenCalled();
     },
   );
+  it("keeps a narrow marketplace split fixed as focus moves between sections", async () => {
+    const { state, key, frame } = await tree(80, { withSkill: true });
+    expect(state().model.leftPercent).toBe(25);
+    const divider = frame()[3]!.indexOf("│");
+    await key("down", "right", "right");
+    expect(frame()[3]!.indexOf("│")).toBe(divider);
+    expect(frame()[4]).toContain("claude, codex  32 skills");
+  });
   it("measures complete sibling sets independently", async () => {
     const { frame, key } = await tree(140);
     expect(frame()[4]).toContain("[ ] alpha          claude, codex  32 skills");
@@ -149,47 +190,156 @@ describe("Inventory Plugin tree", () => {
     expect(frame()[4]).toContain("[ ] alpha          claude, codex  32 skills");
   });
   it("retains Update-only authority for inherited checks in a one-Plugin marketplace", async () => {
-    const { actions, key, frame } = await tree(120, true);
-    await key("space");
-    expect(actions().update.target).toEqual({
-      kind: "marketplace",
-      marketplaceId: "internal-market-id",
+    const { key, frame, controller, update, removal, availability } =
+      await tree(120, { singlePlugin: true });
+    await key("space", "u");
+    expect(update).toHaveBeenLastCalledWith(expect.anything(), {
+      target: { kind: "marketplace", marketplaceId: "internal-market-id" },
+      force: false,
     });
-    await key("space", "right", "space");
-    expect(actions().update.target).toEqual({
-      kind: "marketplace-plugin",
-      pluginBoundaryId: "a",
+    await controller.dispatch({ kind: "cancel" });
+    await key("space", "right", "space", "u");
+    expect(update).toHaveBeenLastCalledWith(expect.anything(), {
+      target: { kind: "marketplace-plugin", pluginBoundaryId: "a" },
+      force: false,
     });
+    await controller.dispatch({ kind: "cancel" });
     await key("return");
+    expect(frame()[0]).toContain("2 checked");
     expect(frame()[5]).toContain("[x] codex");
     await key("down", "space");
+    expect(frame()[0]).toContain("1 checked");
     expect(frame()[3]).toContain("[-] design");
     expect(frame()[4]).toContain("[-] alpha");
     expect(frame()[6]).toContain("[x] claude");
-    expect(actions().removal).toEqual([]);
-    expect(actions().availability).toEqual([]);
-    expect(actions().update.target).toEqual({
-      kind: "plugin",
-      pluginBoundaryId: "b",
-    });
     expect(frame().at(-1)).toContain("Update only");
+    await key("return", "d", "u");
+    expect(removal).not.toHaveBeenCalled();
+    expect(availability).not.toHaveBeenCalled();
+    expect(update).toHaveBeenLastCalledWith(expect.anything(), {
+      target: { kind: "plugin", pluginBoundaryId: "b" },
+      force: false,
+    });
   });
-  it("reviews only explicit copies, even when all sibling boxes show a check", async () => {
-    const { actions, key, frame, removal } = await tree(120, true);
-    await key("right", "right", "right", "space", "down", "space");
+  it("reviews only explicit copies even when all sibling boxes show a check", async () => {
+    const { key, controller, update, frame, removal } = await tree(120, {
+      singlePlugin: true,
+    });
+    await key("right", "right", "right", "space", "down", "space", "u");
     expect(frame()[4]).toContain("[x] alpha");
-    expect(actions().update.target).toBeNull();
-    expect(actions().removal).toEqual([
-      { kind: "plugin", pluginBoundaryId: "a" },
-      { kind: "plugin", pluginBoundaryId: "b" },
-    ]);
+    expect(update).not.toHaveBeenCalled();
+    await key("return");
+    expect(removal).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        targets: [
+          { kind: "plugin", pluginBoundaryId: "a" },
+          { kind: "plugin", pluginBoundaryId: "b" },
+        ],
+      }),
+    );
+    await controller.dispatch({ kind: "cancel" });
     await key("space", "return");
-    expect(removal).toHaveBeenCalledWith(
+    expect(removal).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({
         targets: [{ kind: "plugin", pluginBoundaryId: "a" }],
       }),
     );
+  });
+  it.each(["sections", "detail"] as const)(
+    "reviews only the removable Skill from %s with a marketplace check",
+    async (pane) => {
+      const { key, frame, controller, removal, availability } = await tree(
+        120,
+        { singlePlugin: true, withSkill: true },
+      );
+      await key("space", "down", "space");
+      if (pane === "sections") expect(frame()[1]).toContain("enter remove");
+      else await controller.dispatch({ kind: "focus", pane: "detail" });
+      const intent = expect.objectContaining({
+        targets: [{ kind: "installation", installationId: "toy" }],
+      });
+      await key("return");
+      expect(removal).toHaveBeenCalledWith(expect.anything(), intent);
+      expect(controller.state).toMatchObject({ screen: "plan", label: "toy" });
+      await controller.dispatch({ kind: "cancel" });
+      await key("d");
+      expect(availability).toHaveBeenCalledWith(expect.anything(), [], intent);
+      expect(controller.state).toMatchObject({
+        screen: "availability-plan",
+        label: "toy",
+      });
+    },
+  );
+  it("keeps full values in details when columns truncate", async () => {
+    const { key, frame, controller } = await tree(140);
+    await controller.dispatch({ kind: "set-left-percent", percent: 55 });
+    await controller.dispatch({
+      kind: "viewport",
+      viewport: { rows: 36, columns: 42 },
+    });
+    await key("right", "down");
+    expect(frame()[3]).not.toContain("│design");
+    expect(frame()[5]).toContain("…");
+    const detail = () =>
+      frame()
+        .slice(frame().findIndex((l) => l.includes("┴")) + 1)
+        .join(" ")
+        .replace(/\s+/gu, " ");
+    expect(detail()).toContain("longer-plugin");
+    expect(detail()).toContain("long-agent");
+    await key("right", "right");
+    expect(frame()[6]).toContain("…");
+    expect(detail()).toContain("long-agent");
+    expect(detail()).toContain("version 1.0.0 · user · enabled");
+  });
+  it("does not append an ellipsis for an absent metadata column", async () => {
+    const { frame, controller } = await tree(120, {
+      singlePlugin: true,
+      withSkill: true,
+    });
+    await controller.dispatch({ kind: "set-left-percent", percent: 50 });
+    for (const columns of [26, 28]) {
+      await controller.dispatch({
+        kind: "viewport",
+        viewport: { rows: 24, columns },
+      });
+      expect(frame()[4]?.split("│")[1]?.trim()).toBe("[ ] toy");
+    }
+  });
+  it("keeps a complete one-letter agent and uses the regular split on wide screens", async () => {
+    const { frame, controller, state } = await tree(120, {
+      withSkill: true,
+      skillAgent: "x",
+    });
+    expect(state().model.leftPercent).toBe(32);
+    await controller.dispatch({ kind: "set-left-percent", percent: 50 });
+    await controller.dispatch({
+      kind: "viewport",
+      viewport: { columns: 28, rows: 22 },
+    });
+    expect(frame()[4]).toContain("[ ] toy  x");
+  });
+  it("drops inherited checks and their footer when an execution refresh removes the copies", async () => {
+    const { scan, controller, state, key, frame, execute } = await tree(120, {
+      singlePlugin: true,
+      withSkill: true,
+    });
+    await key("space", "down", "right", "space", "right", "right", "space");
+    expect(frame().at(-1)).toContain("1 copy checked for Update only");
+    scan.mockResolvedValueOnce(
+      buildInventory({ installations: [], plugins: [] }),
+    );
+    await key("return");
+    await controller.dispatch({ kind: "confirm" });
+    await controller.waitForExecution();
+    expect(execute).toHaveBeenCalledOnce();
+    await controller.dispatch({ kind: "cancel" });
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(state().model.selected.size).toBe(0);
+    expect(frame().at(-1)).not.toContain("Update only");
+    expect(frame()[0]).toContain("nothing selected");
   });
   it("gives focus priority and never checks an owned Skill", async () => {
     const { state, key } = await tree(120);

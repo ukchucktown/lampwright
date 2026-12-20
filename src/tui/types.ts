@@ -140,13 +140,20 @@ export interface TuiEntry {
   readonly updateTarget?: UpdateTarget;
   readonly expandable?: boolean;
   readonly parentKey?: string;
-  /** Selectable copies represented by this marketplace Update row. */
-  readonly copyKeys?: readonly string[];
-  readonly skillCount?: number;
-  readonly copyVersion?: string;
-  readonly copyScope?: string;
-  readonly copyStatus?: string;
-  readonly parentBranch?: "middle" | "last";
+  readonly plugin?:
+    | {
+        readonly kind: "marketplace";
+        readonly skillCount: number;
+        readonly copyKeys: readonly string[];
+      }
+    | { readonly kind: "boundary"; readonly skillCount: number }
+    | {
+        readonly kind: "copy";
+        readonly version: string;
+        readonly scope: string;
+        readonly status: PluginBoundary["availability"]["status"];
+      }
+    | { readonly kind: "owned"; readonly parentBranch: "middle" | "last" };
   readonly key: string;
   /** A Plugin row or a read-only row for one of its owned Skills. */
   readonly rowKind?: "plugin" | "plugin-skill";
@@ -193,10 +200,6 @@ export interface TuiSection {
 }
 
 export interface TuiBrowseModel {
-  /** Explicit section checks alone authorize a marketplace Update. */
-  readonly selectedMarketplaces?: ReadonlySet<string>;
-  /** Copies still checked for Update after a sibling was unchecked. */
-  readonly updateOnlyCopies?: ReadonlySet<string>;
   readonly expandedPluginRows?: ReadonlySet<string>;
   readonly sections: readonly TuiSection[];
   readonly viewport: TuiViewport;

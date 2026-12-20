@@ -225,10 +225,13 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
           name: anchor.pluginId,
           rowName: displayName,
           detailName: displayName,
-          skillCount: allNames.size,
-          copyKeys: projected
-            .filter((item) => item.copy.availability.status !== "disabled")
-            .map((item) => item.boundary.key),
+          plugin: {
+            kind: "marketplace",
+            skillCount: allNames.size,
+            copyKeys: projected
+              .filter((item) => item.copy.availability.status !== "disabled")
+              .map((item) => item.boundary.key),
+          },
           description: [
             inventoryAgentLabels(agents, "detail").join(", "),
             ...differences,
@@ -278,9 +281,12 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
                   ", ",
                 ),
                 note: null,
-                copyVersion,
-                copyScope: scopeLabel,
-                copyStatus: copy.availability.status,
+                plugin: {
+                  kind: "copy" as const,
+                  version: copyVersion,
+                  scope: scopeLabel,
+                  status: copy.availability.status,
+                },
                 description: displayName + " · " + suffix,
                 target: enabled ? boundary.target : null,
                 availabilityTargets: enabled
@@ -294,7 +300,7 @@ export function createTuiSections(inventory: Inventory): readonly TuiSection[] {
               ...skills.map((skill) => ({
                 ...skill,
                 parentKey: boundary.key,
-                parentBranch: treeBranch,
+                plugin: { kind: "owned" as const, parentBranch: treeBranch },
               })),
             ];
           },
@@ -378,7 +384,11 @@ function pluginTree(entries: readonly TuiEntry[]): TuiEntry[] {
   return entries.map((entry) => {
     if (entry.rowKind === "plugin") {
       parentKey = entry.key;
-      return { ...entry, expandable: Boolean(entry.skillCount) };
+      return {
+        ...entry,
+        expandable:
+          entry.plugin?.kind === "boundary" && entry.plugin.skillCount > 0,
+      };
     }
     return parentKey ? { ...entry, parentKey } : entry;
   });
@@ -527,7 +537,7 @@ export function pluginEntries(
     key: `plugin:${plugin.id}`,
     rowKind: "plugin",
     name: pluginDisplayName(plugin),
-    skillCount: ownedSkills.length,
+    plugin: { kind: "boundary", skillCount: ownedSkills.length },
     rowName: terminalText(
       plugin.version
         ? plugin.pluginId + " · version " + plugin.version
@@ -559,10 +569,15 @@ export function pluginEntries(
         : plugin.runtimeDefault
           ? "agent default · protected"
           : "custom Plugin",
+      !plugin.antigravity && plugin.availability.status === "disabled"
+        ? plugin.availability.status
+        : null,
     ]
       .filter((value): value is string => value !== null && value !== "")
       .join(" · "),
-    showNoteInRow: plugin.antigravity !== undefined,
+    showNoteInRow:
+      plugin.antigravity !== undefined ||
+      plugin.availability.status === "disabled",
     ...(plugin.runtimeDefault ? { selectable: false } : {}),
     target: plugin.runtimeDefault
       ? null

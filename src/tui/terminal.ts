@@ -5,7 +5,6 @@ import type { Interface as ReadlineInterface, Key } from "node:readline";
 import { createInterface } from "node:readline/promises";
 
 import {
-  currentEntry,
   layout,
   panes,
   nextPane,
@@ -389,18 +388,6 @@ export function createNodeTuiTerminal(
     : new LineTuiTerminal(input, output);
 }
 
-function horizontal(
-  state: Extract<TuiState, { screen: "browse" }>,
-  direction: "left" | "right",
-): TuiAction {
-  const row = currentEntry(state.model);
-  if (state.model.focus === "entries" && (row?.expandable || row?.parentKey))
-    return { kind: "tree", direction };
-  return {
-    kind: "focus",
-    pane: direction === "right" ? "entries" : "sections",
-  };
-}
 export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
   const value = line.trim();
   if (resizeOnlyViewport(state)) {
@@ -416,9 +403,9 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     if (value === "up" || value === "k") return { kind: "move", delta: -1 };
     if (value === "down" || value === "j") return { kind: "move", delta: 1 };
     if (value === "in" || value === "l" || value === "right")
-      return horizontal(state, "right");
+      return { kind: "tree", direction: "right" };
     if (value === "out" || value === "h" || value === "left")
-      return horizontal(state, "left");
+      return { kind: "tree", direction: "left" };
     if (value === "detail") return { kind: "focus", pane: "detail" };
     if (value === "pageup") return { kind: "page", delta: -1 };
     if (value === "pagedown") return { kind: "page", delta: 1 };
@@ -890,7 +877,7 @@ export function parseRawTuiAction(
     if (key.name === "tab")
       return { kind: "focus", pane: nextPane(state.model.focus, key.shift) };
     if (key.name === "right" || key.name === "left")
-      return horizontal(state, key.name);
+      return { kind: "tree", direction: key.name };
     if (key.name === "pageup") return { kind: "page", delta: -1 };
     if (key.name === "pagedown") return { kind: "page", delta: 1 };
     if (key.name === "space" || text === " ")

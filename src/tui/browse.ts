@@ -1,3 +1,10 @@
+import {
+  rootRows,
+  selectable,
+  selection,
+  toggleRows,
+  isMarketplace,
+} from "./selection.js";
 import { antigravityDetail, inventoryAgentLabels } from "./agent-label.js";
 import { wrapTerminalLine } from "./text.js";
 import type {
@@ -42,7 +49,10 @@ export function createBrowseModel(
     sectionScroll: 0,
     entryScroll: 0,
     detailScroll: 0,
-    leftPercent: sections.some((section) => section.updateTarget) ? 25 : 32,
+    // Reserve space for the three-agent list and count on narrow terminals.
+    // Choose once per view so navigation never moves the divider.
+    leftPercent:
+      viewport.columns <= 88 && sections.some(isMarketplace) ? 25 : 32,
     detailRows: 6,
     query: "",
     selected: new Set(),
@@ -292,11 +302,11 @@ export function sharedPathCount(section: TuiSection): number | null {
 export function selectionSummary(
   model: TuiBrowseModel,
 ): readonly { readonly label: string; readonly count: number }[] {
+  const { checked } = selection(model);
   return model.sections
     .map((section) => ({
       label: section.label,
-      count: section.entries.filter((entry) => model.selected.has(entry.key))
-        .length,
+      count: section.entries.filter((entry) => checked.has(entry.key)).length,
     }))
     .filter((entry) => entry.count > 0);
 }
@@ -363,7 +373,11 @@ export function reduceBrowse(
       );
     case "tree": {
       const row = currentEntry(next);
-      if (next.focus !== "entries" || !row) return next;
+      if (next.focus !== "entries" || !row)
+        return reduceBrowse(next, {
+          kind: "focus",
+          pane: command.direction === "right" ? "entries" : "sections",
+        });
       const right = command.direction === "right";
       const expanded = next.expandedPluginRows?.has(row.key) ?? false;
       if (row.expandable && expanded !== right) return togglePluginRow(next);
@@ -409,7 +423,8 @@ export function reduceBrowse(
               detailScroll: 0,
             },
       );
-      return command.pane === "entries" && currentEntry(pointed)?.copyKeys
+      return command.pane === "entries" &&
+        currentEntry(pointed)?.plugin?.kind === "marketplace"
         ? togglePluginRow(pointed)
         : toggleSelect(pointed);
     }
@@ -460,8 +475,6 @@ export function reduceBrowse(
       return {
         ...next,
         selected: new Set(),
-        updateOnlyCopies: new Set(),
-        selectedMarketplaces: new Set(),
       };
   }
 }
@@ -491,26 +504,6 @@ function move(model: TuiBrowseModel, delta: number): TuiBrowseModel {
   };
 }
 
-/** A visual check can come from an Update selection or explicit copy targets. */
-export function checkState(row: TuiEntry, selected: ReadonlySet<string>) {
-  if (selected.has(row.key)) return "all";
-  if (
-    row.rowKind === "plugin" &&
-    row.parentKey &&
-    row.target &&
-    selected.has(row.parentKey)
-  )
-    return "all";
-  const keys = row.copyKeys ?? [];
-  const taken = keys.filter((key) => selected.has(key)).length;
-  return !taken ? "none" : taken === keys.length ? "all" : "some";
-}
-
-export function selectableRows(section: TuiSection) {
-  return section.entries.filter(
-    (entry) => !entry.parentKey && (entry.selectable ?? entry.target !== null),
-  );
-}
 function toggleSelect(model: TuiBrowseModel): TuiBrowseModel {
   if (model.focus === "detail") return model;
   const section = currentSection(model);
@@ -520,44 +513,11 @@ function toggleSelect(model: TuiBrowseModel): TuiBrowseModel {
   const row = currentEntry(model);
   const rows =
     model.focus === "sections"
-      ? selectableRows(section)
-      : row && (row.selectable ?? row.target !== null)
+      ? rootRows(section).filter(selectable)
+      : row && selectable(row)
         ? [row]
         : [];
-  if (!rows.length) return model;
-  const selected = new Set(model.selected);
-  const updateOnlyCopies = new Set(model.updateOnlyCopies);
-  const clear = rows.every((item) => checkState(item, selected) === "all");
-  const selectedMarketplaces = new Set(model.selectedMarketplaces);
-  if (section.updateTarget) {
-    if (model.focus === "sections" && !clear)
-      selectedMarketplaces.add(section.key);
-    else selectedMarketplaces.delete(section.key);
-  }
-  for (const item of rows) {
-    // Split a checked Update scope without granting removal or disable authority.
-    if (item.parentKey && selected.delete(item.parentKey)) {
-      const parent = section.entries.find((e) => e.key === item.parentKey);
-      for (const key of parent?.copyKeys ?? []) {
-        selected.add(key);
-        updateOnlyCopies.add(key);
-      }
-    }
-    for (const key of item.copyKeys ?? []) {
-      selected.delete(key);
-      updateOnlyCopies.delete(key);
-    }
-    updateOnlyCopies.delete(item.key);
-    if (clear) selected.delete(item.key);
-    else selected.add(item.key);
-  }
-  return {
-    ...model,
-    selected,
-    updateOnlyCopies,
-    selectedMarketplaces,
-    notice: null,
-  };
+  return toggleRows(model, section, rows);
 }
 
 /** Clamps indices to current contents, then brings both viewports into range. */

@@ -240,7 +240,7 @@ and the selection decide the hints:
 - A focused detail pane: `↑↓ scroll`, `PgUp PgDn page`, and `tab pane`.
 - A focused row that no plan can contain: `/ search` and `tab pane`.
 
-The header status shows the number of selected rows. Inventory shows the Add
+The header counts each checked marketplace copy, even when its branch is closed. A review counts only the rows that apply to the action. Inventory shows the Add
 agent hint when the focused or selected row offers Add agent. `u update` stays in the row
 when two or more rows are selected. Update accepts one target, and the terminal
 UI shows a notice when the user presses `u` with more.

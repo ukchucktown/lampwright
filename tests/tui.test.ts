@@ -4075,8 +4075,8 @@ describe("terminal removal interactions", () => {
       kind: "toggle-select",
     });
     expect(parseLineTuiAction(browse, "in")).toEqual({
-      kind: "focus",
-      pane: "entries",
+      kind: "tree",
+      direction: "right",
     });
     expect(parseLineTuiAction(browse, "detail")).toEqual({
       kind: "focus",

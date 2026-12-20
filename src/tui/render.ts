@@ -5,6 +5,13 @@ import {
   describeRevision as describeUpdateRevision,
   updateCounts,
 } from "../display.js";
+import {
+  selection,
+  checkState,
+  rootRows,
+  selectable as canSelect,
+  isMarketplace,
+} from "./selection.js";
 import { browseActions } from "./browse-actions.js";
 import { terminalText } from "../terminal-text.js";
 import {
@@ -53,8 +60,6 @@ import type {
 import {
   currentSection,
   currentEntry,
-  checkState,
-  selectableRows,
   detailPane,
   type PaneGrid,
   layout,
@@ -2491,7 +2496,8 @@ export function renderBrowseLines(
   const isTrash = state.view === "trash";
   const isDisabled = state.view === "disabled";
 
-  const selected = model.selected.size;
+  const { checked, hasCopies, inheritedCount } = selection(model);
+  const selected = checked.size;
   const trashCount = state.operations?.size ?? 0;
   const views = `${style.title("Lampwright")} ${state.view === "inventory" || state.view === undefined ? style.selected("Inventory") : style.muted("Inventory")} ${style.muted("|")} ${isDisabled ? style.selected(`Disabled (${String(disabledCount(state))})`) : style.muted(`Disabled (${String(disabledCount(state))})`)} ${style.muted("|")} ${state.view === "trash" ? style.selected(`Trash (${String(trashCount)})`) : style.muted(`Trash (${String(trashCount)})`)}`;
   // The status sits at the right edge so the views keep their click targets.
@@ -2501,7 +2507,10 @@ export function renderBrowseLines(
     (isTrash
       ? ["read-only recovery", "read-only"]
       : selected > 0
-        ? [`${String(selected)} selected`, `${String(selected)} sel`]
+        ? [
+            `${String(selected)} ${hasCopies ? "checked" : "selected"}`,
+            `${String(selected)} sel`,
+          ]
         : ["nothing selected"]
     ).find((text) => text.length <= statusRoom) ?? "";
   const status = (selected > 0 && !isTrash ? style.selected : style.muted)(
@@ -2520,6 +2529,7 @@ export function renderBrowseLines(
           rightWidth,
           style,
           theme.mode === "none",
+          checked,
         )
       : null;
   out.push(
@@ -2530,7 +2540,15 @@ export function renderBrowseLines(
       view.entries,
       detail,
       (row) =>
-        sectionCell(model, view.sections, row, leftWidth, style, isTrash),
+        sectionCell(
+          model,
+          view.sections,
+          row,
+          leftWidth,
+          style,
+          checked,
+          isTrash,
+        ),
       inventory ??
         ((row) =>
           entryCell(
@@ -2556,11 +2574,11 @@ export function renderBrowseLines(
   );
   out.push(
     model.notice === null
-      ? model.updateOnlyCopies?.size
+      ? inheritedCount
         ? style.info(
             fit(
-              String(model.updateOnlyCopies.size) +
-                (model.updateOnlyCopies.size === 1 ? " copy" : " copies") +
+              String(inheritedCount) +
+                (inheritedCount === 1 ? " copy" : " copies") +
                 " checked for Update only. Ctrl+U clears all checks.",
               usable,
             ),
@@ -2636,7 +2654,11 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
   const actions = browseActions(state);
   const hints: KeyHint[] = [];
   const row = currentEntry(model);
-  if (model.focus === "entries" && !row?.copyKeys && row?.expandable) {
+  if (
+    model.focus === "entries" &&
+    row?.plugin?.kind !== "marketplace" &&
+    row?.expandable
+  ) {
     const open = model.expandedPluginRows?.has(row.key);
     hints.push(
       open ? { key: "←", label: "collapse" } : { key: "→", label: "skills" },
@@ -2719,35 +2741,45 @@ function browseHints(
   return `${leftText}${" ".repeat(Math.max(0, gap))}${paint(pinned)}`;
 }
 
+function checkbox(enabled: boolean, state: ReturnType<typeof checkState>) {
+  return !enabled
+    ? " - "
+    : state === "all"
+      ? "[x]"
+      : state === "some"
+        ? "[-]"
+        : "[ ]";
+}
+
 function sectionCell(
   model: TuiBrowseState["model"],
   view: TuiPaneView<TuiSection>,
   row: number,
   width: number,
   style: TuiPaint,
+  checked: ReadonlySet<string>,
   isTrash = false,
 ): string {
   const item = view.items[row];
   if (item === undefined) return " ".repeat(width);
   const index = view.offset + row;
   const focused = index === model.sectionIndex;
-  const counted = item.entries.filter(
-    (entry) => entry.rowKind !== "plugin-skill" && !entry.parentKey,
-  );
-  const selectable = selectableRows(item);
-  const checks = selectable.map((entry) => checkState(entry, model.selected));
+  const counted = rootRows(item);
+  const selectable = counted.filter(canSelect);
+  const checks = selectable.map((entry) => checkState(entry, checked));
   const taken = checks.filter((value) => value !== "none").length;
   const marker = isTrash
     ? " • "
-    : !item.selectable
-      ? " - "
-      : taken === 0
-        ? "[ ]"
-        : checks.every((value) => value === "all")
-          ? "[x]"
-          : "[-]";
+    : checkbox(
+        item.selectable,
+        !taken
+          ? "none"
+          : checks.every((value) => value === "all")
+            ? "all"
+            : "some",
+      );
   const count =
-    taken > 0 && !item.updateTarget
+    taken > 0 && !isMarketplace(item)
       ? `${String(taken)}/${String(selectable.length)}`
       : String(counted.length);
   const text =
@@ -2769,14 +2801,17 @@ function inventoryRows(
   width: number,
   style: TuiPaint,
   plainFocus: boolean,
+  checked: ReadonlySet<string>,
 ) {
   const section = model.sections[model.sectionIndex];
   if (!section) return () => " ".repeat(width);
-  const roots = section.entries.filter(
-    (row) => !row.parentKey && row.rowKind !== "plugin-skill",
-  );
+  const roots = rootRows(section);
   const plugins = roots.filter((row) => row.rowKind === "plugin");
-  const skills = roots.reduce((sum, row) => sum + (row.skillCount ?? 1), 0);
+  const skillCount = (row: TuiEntry) =>
+    row.plugin?.kind === "boundary" || row.plugin?.kind === "marketplace"
+      ? row.plugin.skillCount
+      : 1;
+  const skills = roots.reduce((sum, row) => sum + skillCount(row), 0);
   const summary = [
     plugins.length ? countLabel(plugins.length, "plugin") : null,
     countLabel(skills, "skill"),
@@ -2793,85 +2828,99 @@ function inventoryRows(
     );
   const label = (row: TuiEntry) => row.rowName ?? row.name;
   const gutter = 1;
-  const room = width - gutter;
+  const checkboxWidth = "[ ] ".length;
+  const copyPrefixWidth = " ├─ [ ] ".length;
+  const rowWidth = width - gutter;
   const longest = (values: readonly string[]) =>
     values.reduce((max, v) => Math.max(max, visibleLength(v)), 0);
   const countWidth = longest(
-    plugins.map((p) => countLabel(p.skillCount ?? 0, "skill")),
+    plugins.map((p) => countLabel(skillCount(p), "skill")),
   );
   const agentWidth = longest(roots.map(exposure));
-  const available = room - 2 - (countWidth ? countWidth + 2 : 0);
-  const first = Math.min(
-    longest(roots.map(label)) + 4,
-    Math.max(12, available - Math.min(agentWidth, 10)),
+  const nameAndAgentWidth = rowWidth - 2 - (countWidth ? countWidth + 2 : 0);
+  const nameColumnWidth = Math.min(
+    longest(roots.map(label)) + checkboxWidth,
+    Math.max(12, nameAndAgentWidth - Math.min(agentWidth, 10)),
   );
-  const second = Math.max(0, Math.min(agentWidth, available - first));
+  const agentColumnWidth = Math.max(
+    0,
+    Math.min(agentWidth, nameAndAgentWidth - nameColumnWidth),
+  );
   // Measure the complete sibling set, including copies hidden by collapse or scrolling.
   const copyWidths = new Map<string, { agent: number; version: number }>();
   for (const row of section.entries) {
-    if (!row.copyVersion || !row.parentKey) continue;
+    if (row.plugin?.kind !== "copy" || !row.parentKey) continue;
     const widths = copyWidths.get(row.parentKey) ?? { agent: 0, version: 0 };
-    widths.agent = Math.max(widths.agent, visibleLength(label(row)) + 8);
-    widths.version = Math.max(widths.version, visibleLength(row.copyVersion));
+    widths.agent = Math.max(
+      widths.agent,
+      visibleLength(label(row)) + copyPrefixWidth,
+    );
+    widths.version = Math.max(
+      widths.version,
+      visibleLength(row.plugin.version),
+    );
     copyWidths.set(row.parentKey, widths);
   }
-  function text(row: TuiEntry, check: ReturnType<typeof checkState>) {
-    const marker = !(row.selectable ?? row.target !== null)
-      ? " - "
-      : check === "all"
-        ? "[x]"
-        : check === "some"
-          ? "[-]"
-          : "[ ]";
+  function rowText(row: TuiEntry, check: ReturnType<typeof checkState>) {
+    const marker = checkbox(canSelect(row), check);
     const branch = row.treeBranch === "last" ? "└─ " : "├─ ";
     if (row.rowKind === "plugin-skill") {
       const stem =
-        row.parentBranch === "middle"
-          ? " │   "
-          : row.parentBranch
-            ? "     "
-            : " ";
+        row.plugin?.kind !== "owned"
+          ? " "
+          : row.plugin.parentBranch === "middle"
+            ? " │   "
+            : "     ";
       return stem + branch + row.name;
     }
-    if (row.copyVersion && row.parentKey) {
-      const head = " " + branch + marker + " " + label(row);
+    if (row.plugin?.kind === "copy" && row.parentKey) {
+      const copyLabel = " " + branch + marker + " " + label(row);
       const widths = copyWidths.get(row.parentKey)!;
-      const size = Math.min(
+      const copyLabelWidth = Math.min(
         widths.agent,
-        Math.max(12, room - widths.version - 2),
+        Math.max(12, rowWidth - widths.version - 2),
       );
       const status =
-        row.copyStatus && row.copyStatus !== "enabled"
-          ? " · " + row.copyStatus
-          : "";
+        row.plugin.status !== "enabled" ? " · " + row.plugin.status : "";
       return (
-        fit(head, size) +
+        fit(copyLabel, copyLabelWidth) +
         "  " +
-        row.copyVersion +
+        row.plugin.version +
         status +
-        (row.copyScope && row.copyScope !== "user" ? " · " + row.copyScope : "")
+        (row.plugin.scope !== "user" ? " · " + row.plugin.scope : "")
       );
     }
-    const head = marker + " " + label(row);
-    const info =
-      row.skillCount !== undefined
-        ? countLabel(row.skillCount, "skill")
-        : row.showNoteInRow === false
-          ? null
-          : (row.rowNote ?? row.note);
-    if (!second && info && row.skillCount === undefined)
-      return fit(head, first) + "  " + info;
+    const nameWithCheck = marker + " " + label(row);
+    const plugin = row.rowKind === "plugin";
+    const annotation = plugin
+      ? countLabel(skillCount(row), "skill")
+      : row.showNoteInRow === false
+        ? null
+        : (row.rowNote ?? row.note);
     if (
-      (!second || (second < 3 && agentWidth > second)) &&
-      row.skillCount !== undefined
-    )
-      return info && room > countWidth + 8
-        ? fit(head, room - countWidth - 2) + "  " + info
-        : head;
+      !agentColumnWidth ||
+      (plugin && agentColumnWidth < 3 && agentWidth > agentColumnWidth)
+    ) {
+      if (!annotation) return nameWithCheck;
+      if (!plugin)
+        return fit(nameWithCheck, nameColumnWidth) + "  " + annotation;
+      const nameSpace = rowWidth - countWidth - 2;
+      return nameSpace > checkboxWidth + 2
+        ? fit(nameWithCheck, nameSpace) + "  " + annotation
+        : nameWithCheck;
+    }
     const agent = exposure(row);
-    if (!info && !agent) return head;
+    if (
+      !annotation &&
+      (!agent || (agentColumnWidth === 1 && visibleLength(agent) > 1))
+    )
+      return nameWithCheck;
     return (
-      fit(head, first) + "  " + fit(agent, second) + (info ? "  " + info : "")
+      fit(nameWithCheck, nameColumnWidth) +
+      "  " +
+      (annotation
+        ? fit(agent, agentColumnWidth) + "  " + annotation
+        : fit(agent, agentColumnWidth).trimEnd())
     );
   }
   return (index: number) => {
@@ -2880,14 +2929,14 @@ function inventoryRows(
     if (!row) return " ".repeat(width);
     const focus =
       model.focus === "entries" && view.offset + index - 1 === model.entryIndex;
-    const check = checkState(row, model.selected);
+    const check = checkState(row, checked);
     const paint = focus
       ? style.focus
       : check === "none"
         ? plain
         : style.selected;
     return paint(
-      fit((plainFocus && focus ? ">" : " ") + text(row, check), width),
+      fit((plainFocus && focus ? ">" : " ") + rowText(row, check), width),
     );
   };
 }
@@ -2928,17 +2977,16 @@ function entryCell(
   if (entry === undefined) return " ".repeat(width);
   const index = view.offset + row - 1;
   const focused = index === model.entryIndex && model.focus === "entries";
-  const selectable = entry.selectable ?? entry.target !== null;
+
   const marker =
     entry.rowKind === "plugin-skill"
       ? "   "
       : isTrash
         ? " • "
-        : section !== null && (!section.selectable || !selectable)
-          ? " - "
-          : model.selected.has(entry.key)
-            ? "[x]"
-            : "[ ]";
+        : checkbox(
+            section?.selectable !== false && canSelect(entry),
+            checkState(entry, model.selected),
+          );
   const displayName =
     entry.rowKind === "plugin-skill"
       ? `${entry.treeBranch === "last" ? "└─" : "├─"} ${entry.name}`
@@ -2957,16 +3005,24 @@ function entryCell(
   const rowNote =
     entry.showNoteInRow === false ? null : (entry.rowNote ?? entry.note);
   const hasAntigravity = antigravityDetail(entry.exposedTo) !== null;
-  const note = hasAntigravity
-    ? [entry.rowName ? null : exposureNote, rowNote].filter(Boolean).join(" · ")
-    : entry.showNoteInRow === false
-      ? ""
-      : [rowNote, rowNote?.includes(exposureNote) ? null : exposureNote]
+  const note =
+    entry.rowKind === "plugin"
+      ? [hasAntigravity ? exposureNote : null, rowNote]
           .filter(Boolean)
-          .join(" · ");
-  const nameWidth = entry.rowName
-    ? width - 5
-    : Math.max(6, Math.min(44, width - 22));
+          .join(" · ")
+      : hasAntigravity
+        ? [entry.rowName ? null : exposureNote, rowNote]
+            .filter(Boolean)
+            .join(" · ")
+        : entry.showNoteInRow === false
+          ? ""
+          : [rowNote, rowNote?.includes(exposureNote) ? null : exposureNote]
+              .filter(Boolean)
+              .join(" · ");
+  const nameWidth =
+    entry.rowName && entry.rowKind !== "plugin"
+      ? width - 5
+      : Math.max(6, Math.min(44, width - 22));
   const head = `${marker} ${fit(displayName, nameWidth)} `;
   const tail = fit(note, Math.max(0, width - nameWidth - 5));
   if (focused) return style.focus(fit(head + tail, width));
