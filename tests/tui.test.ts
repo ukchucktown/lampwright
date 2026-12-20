@@ -1061,11 +1061,11 @@ describe("terminal theme", () => {
     const rows = [lines[4]!, lines[5]!].map(entryPane);
 
     // The fixture gives both Skills the same two agents.
-    for (const row of rows) expect(row).toMatch(/claude codex/u);
-    expect(rows[0]).toMatch(/^\[ \] alpha /u);
-    expect(rows[1]).toMatch(/^\[ \] beta /u);
+    for (const row of rows) expect(row).toMatch(/claude, codex/u);
+    expect(rows[0]).toMatch(/^ \[ \] alpha /u);
+    expect(rows[1]).toMatch(/^ \[ \] beta /u);
     // The section header keeps the shared facts and leaves the agents to the rows.
-    expect(header).toContain("2 entries");
+    expect(header).toContain("2 skills");
     expect(header).not.toContain("claude");
   });
 
@@ -1878,7 +1878,7 @@ describe("terminal section projection", () => {
   });
 
   it.each([
-    { other: "codex", expected: "agy codex" },
+    { other: "codex", expected: "agy, codex" },
     { other: "antigravity-cli", expected: "agy" },
   ])(
     "keeps the correct Antigravity labels when combining with a $other copy",
@@ -1936,7 +1936,7 @@ describe("terminal section projection", () => {
       { screen: "browse", inventory, model },
       plainTuiTheme,
     );
-    expect(frame).toMatch(/shared-skill +junie pi/u);
+    expect(frame).toMatch(/shared-skill +junie, pi/u);
   });
 
   it("keeps same-named Skills with different content as separate rows", () => {
@@ -2143,6 +2143,7 @@ describe("terminal section projection", () => {
       { screen: "browse", inventory, model: skillFocused },
       plainTuiTheme,
     ).join("\n");
+    expect(rendered).toContain("fixture-plugin@1.0.0");
     expect(rendered).toContain("├─ alpha-skill");
     expect(rendered).toContain("└─ beta-skill");
     expect(rendered).toContain("Alpha capability");
@@ -2320,7 +2321,7 @@ describe("terminal pane navigation", () => {
     );
     let model = createBrowseModel(detailed, viewport);
     model = reduceBrowse(model, { kind: "focus", pane: "detail" });
-    model = reduceBrowse(model, { kind: "move", delta: 2 });
+    model = reduceBrowse(model, { kind: "move", delta: 3 });
 
     const state: TuiState = { screen: "browse", inventory, model };
     const rendered = renderBrowseLines(state, plainTuiTheme).join("\n");
@@ -4062,8 +4063,8 @@ describe("terminal removal interactions", () => {
       kind: "toggle-select",
     });
     expect(parseLineTuiAction(browse, "in")).toEqual({
-      kind: "focus",
-      pane: "entries",
+      kind: "tree",
+      direction: "right",
     });
     expect(parseLineTuiAction(browse, "detail")).toEqual({
       kind: "focus",

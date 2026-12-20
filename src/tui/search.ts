@@ -1,3 +1,4 @@
+import { isPlugin } from "./selection.js";
 import type {
   TuiBrowseModel,
   TuiSearchModel,
@@ -73,7 +74,7 @@ function projectResults(
   return sections.flatMap((section) =>
     section.entries
       // A Skill-name search includes owned Skills and omits Plugin rows.
-      .filter((entry) => entry.rowKind !== "plugin")
+      .filter((entry) => !isPlugin(entry))
       .filter((entry) => matches(entry.name))
       .map((entry) => ({
         entry,
