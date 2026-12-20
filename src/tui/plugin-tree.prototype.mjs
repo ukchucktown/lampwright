@@ -309,18 +309,26 @@ function columns(group, width) {
   const top = group.entries.filter(
     (row) => !row.parentKey && row.rowKind !== "plugin-skill",
   );
-  const copies = group.entries.filter(
-    (row) => row.parentKey && row.rowKind === "plugin",
-  );
   const longest = (values) => Math.max(0, ...values.map((v) => [...v].length));
   const labels = top.map(
     (row) =>
       (group.selectable ? "[ ] " : "") +
       (group.marketplace ? shortName(row) : pluginLabel(row)),
   );
-  const labelWidth = Math.max(
-    longest(labels),
-    longest(copies.map((row) => " ├─ [ ] " + agents(row))),
+  const labelWidth = longest(labels);
+  const copyWidths = new Map(
+    group.plugins.map(({ row, copies }) => [
+      row.key,
+      Math.min(
+        longest(copies.map((copy) => " ├─ [ ] " + agents(copy.row))),
+        Math.max(
+          12,
+          width -
+            padding.length -
+            longest(copies.map((copy) => copyFields(copy.row)[0])),
+        ),
+      ),
+    ]),
   );
   const exposureWidth = longest(top.map(compact));
   const summaryWidth = longest(group.plugins.map((p) => count(p.total)));
@@ -346,7 +354,7 @@ function columns(group, width) {
       ]
         .filter(Boolean)
         .join(" · ");
-      return fit(name, first) + padding + metadata;
+      return fit(name, copyWidths.get(row.parentKey)) + padding + metadata;
     }
     if (summaryWidth && second < 3) {
       const room = width - gap - summaryWidth;
