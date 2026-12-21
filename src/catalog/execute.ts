@@ -5,10 +5,15 @@ import {
   installCatalogSkill,
   PartialCatalogWrite,
 } from "../execution/catalog-skill.js";
-import { catalogItemId, serializeCatalog } from "./document.js";
+import {
+  catalogItemId,
+  serializeCatalog,
+  parseCatalog,
+  type Catalog,
+} from "./document.js";
 import { catalogAssignments } from "./export.js";
 import {
-  readCatalogFile,
+  readCatalogSource,
   catalogAssignmentKey,
   type CatalogImportAssignment,
   type previewCatalogImport,
@@ -42,6 +47,15 @@ type Outcome = {
   commit?: string;
 };
 
+class HoldImport extends Error {
+  constructor(
+    readonly reason:
+      "cancelled" | "catalog-changed" | "destination-changed" | "lookup-failed",
+  ) {
+    super(reason);
+  }
+}
+
 export async function executeCatalogImport(
   file: string,
   selected: readonly CatalogImportAssignment[],
@@ -49,10 +63,13 @@ export async function executeCatalogImport(
   grants: CatalogGrants,
   deps: CatalogPreviewDependencies,
   execution: CatalogExecution,
+  session?: { catalog: Catalog; digest: string; signal?: AbortSignal },
 ) {
-  const catalog = await readCatalogFile(file);
+  const source = await readCatalogSource(file);
+  const catalog = session?.catalog ?? source.catalog;
+  const original = session?.digest ?? source.digest;
   const browser = createCatalogPreview(catalog, deps);
-  const yaml = serializeCatalog(catalog);
+
   const runner = offlineInventoryRunner(deps.runner);
   const outcomes = new Map<string, Outcome>();
   const commits = new Map<string, string>();
@@ -79,15 +96,16 @@ export async function executeCatalogImport(
     };
   }
   const fresh = async () => {
-    if (serializeCatalog(await readCatalogFile(file)) !== yaml)
-      throw new Error("Catalog changed");
+    if (session?.signal?.aborted) throw new HoldImport("cancelled");
+    const current = await readCatalogSource(file).catch(() => null);
+    if (current?.digest !== original) throw new HoldImport("catalog-changed");
     const result = await browser.preview(selected);
     if (
       result.plan.planId !== expected ||
       !isDeepStrictEqual(pending(result.plan), pending(reviewed)) ||
       (!completed.size && !isDeepStrictEqual(result.plan, reviewed))
     )
-      throw new Error("Destination changed");
+      throw new HoldImport("destination-changed");
     return result.inventory;
   };
   const groups = new Map<string, Plan["actions"][number][]>();
@@ -107,6 +125,10 @@ export async function executeCatalogImport(
       for (const row of rows) outcomes.set(catalogAssignmentKey(row), outcome);
     };
     const block = (reason: string) => set({ status: "blocked", reason });
+    if (session?.signal?.aborted) {
+      block("cancelled");
+      continue;
+    }
     if (!grants.confirmed || grants.approvals.some((id) => !ids.has(id))) {
       block("stale-or-unapproved");
       continue;
@@ -179,7 +201,9 @@ export async function executeCatalogImport(
         }
         commit =
           commits.get(itemId) ??
-          (await execution.resolve(item.source.repository));
+          (await execution.resolve(item.source.repository).catch(() => {
+            throw new HoldImport("lookup-failed");
+          }));
         if (!/^[0-9a-f]{40}$/.test(commit)) {
           block("unverified-revision");
           continue;
@@ -205,8 +229,17 @@ export async function executeCatalogImport(
       }
     } catch (error) {
       partial = error instanceof PartialCatalogWrite;
-      if (!attempted) {
-        block("stale-or-unresolved");
+      if (
+        !partial &&
+        (session?.signal?.aborted || error instanceof HoldImport || !attempted)
+      ) {
+        block(
+          session?.signal?.aborted
+            ? "cancelled"
+            : error instanceof HoldImport
+              ? error.reason
+              : "destination-changed",
+        );
         continue;
       }
     }
@@ -258,8 +291,68 @@ export async function executeCatalogImport(
     ...reviewed,
     kind: "catalog-import-report" as const,
     results,
+    ...(results.some((r) => r.reason === "cancelled")
+      ? { cancelled: true }
+      : {}),
     verified: results.every(
       (r) => r.status === "unchanged" || r.status === "completed",
     ),
   });
+}
+
+export interface CatalogSession extends ReturnType<
+  typeof createCatalogPreview
+> {
+  revise(
+    itemId: string,
+    targets: Catalog["items"][number]["targets"],
+  ): CatalogSession;
+  execute(
+    selected: readonly CatalogImportAssignment[],
+    plan: Plan,
+    grants: CatalogGrants,
+    signal: AbortSignal,
+  ): ReturnType<typeof executeCatalogImport>;
+}
+
+/** Only the requested targets change during a session. Never rewrite the input. */
+export async function openCatalogSession(
+  file: string,
+  deps: CatalogPreviewDependencies,
+  execution: CatalogExecution,
+) {
+  const source = await readCatalogSource(file);
+  function session(catalog: Catalog): CatalogSession {
+    return {
+      ...createCatalogPreview(catalog, deps),
+      revise(itemId, targets) {
+        const items = catalog.items.map((item) => {
+          if (catalogItemId(item) !== itemId) return item;
+          if (
+            item.kind !== "skill" ||
+            Object.keys(targets).some(
+              (key) => !Object.hasOwn(item.targets, key),
+            )
+          )
+            throw new Error("Unsupported scope");
+          return { ...item, targets };
+        });
+        return session(
+          parseCatalog(serializeCatalog({ schemaVersion: 1, items })),
+        );
+      },
+      execute(selected, plan, grants, signal) {
+        return executeCatalogImport(
+          file,
+          selected,
+          plan,
+          grants,
+          deps,
+          execution,
+          { catalog, digest: source.digest, signal },
+        );
+      },
+    };
+  }
+  return session(source.catalog);
 }

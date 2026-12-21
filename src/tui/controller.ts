@@ -1,4 +1,10 @@
-import { openCatalog, reviewCatalog } from "./catalog-browser.js";
+import {
+  openCatalog,
+  reviewCatalog,
+  importAction,
+  finishImport,
+  editTargets,
+} from "./catalog-browser.js";
 import { toggleCatalog } from "./selection.js";
 import { exportAction } from "./catalog-export.js";
 import { browseActions } from "./browse-actions.js";
@@ -205,13 +211,15 @@ export class TuiController {
         }
       }
       if (state.screen === "catalog-review") {
-        if (action.kind === "cancel") this.stateValue = state.browse;
         if (action.kind === "quit")
           this.stateValue = { screen: "done", report: null };
+        else this.stateValue = await importAction(state, action);
         return;
       }
       if (state.screen === "browse" && state.model.catalog) {
-        if (action.kind === "select-all-eligible") {
+        if (action.kind === "edit-targets")
+          this.stateValue = editTargets(state);
+        else if (action.kind === "select-all-eligible") {
           this.stateValue = {
             ...state,
             model: {
@@ -222,7 +230,7 @@ export class TuiController {
           };
         } else if (action.kind === "select") {
           this.stateValue = await reviewCatalog(
-            this.dependencies.catalog!,
+            state.model.session ?? this.dependencies.catalog!,
             state,
           );
         } else if (
@@ -291,6 +299,21 @@ export class TuiController {
   }
 
   /** Waits for the one final Execution report after its feedback frame draws. */
+  private importing: Promise<void> | null = null;
+  async waitForImport() {
+    const state = this.stateValue;
+    if (state.screen !== "catalog-review" || state.stage !== "executing")
+      return;
+    this.importing ??= finishImport(state)
+      .then((result) => {
+        this.stateValue = result;
+      })
+      .finally(() => {
+        this.importing = null;
+      });
+    await this.importing;
+  }
+
   async waitForExecution(): Promise<void> {
     if (this.execution === null && this.stateValue.screen === "executing") {
       const state = this.stateValue;

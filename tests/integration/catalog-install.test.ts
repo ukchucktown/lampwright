@@ -1,3 +1,16 @@
+import { PassThrough } from "node:stream";
+import {
+  openCatalogSession,
+  type CatalogExecution,
+  type CatalogPreviewDependencies,
+} from "../../src/catalog/index.js";
+import {
+  TuiController,
+  renderTui,
+  plainTuiTheme,
+  createNodeTuiTerminal,
+} from "../../src/tui/index.js";
+import { parseRawTuiAction } from "../../src/tui/terminal.js";
 import { formatCliOutput } from "../../src/cli.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -97,6 +110,29 @@ async function fixture(
     await hook(root, path);
     return { exitCode: 0, stdout: "{}", stderr: "" };
   });
+  const deps: CatalogPreviewDependencies & { execution: CatalogExecution } = {
+    environment,
+    executablePresent,
+    listDisabled: async () => [],
+    runner: systemCommandRunner,
+    scan: (_, commandRunner) =>
+      createInventoryScanner({
+        environment,
+        commandRunner,
+        now: () => new Date(0),
+        executablePresent,
+      }).scan({}),
+    execution: {
+      resolve,
+      process: { run },
+      addAgent: (scan) =>
+        createAddAgentModule({
+          scan,
+          fileSystem: nodeArtifactFileSystem,
+          inspectGit: async () => ({ kind: "outside-worktree" }),
+        }),
+    },
+  };
   const invoke = (...args: string[]) =>
     importCommand(
       [
@@ -108,29 +144,7 @@ async function fixture(
         "--json",
         ...args,
       ],
-      {
-        environment,
-        executablePresent,
-        listDisabled: async () => [],
-        runner: systemCommandRunner,
-        scan: (_, commandRunner) =>
-          createInventoryScanner({
-            environment,
-            commandRunner,
-            now: () => new Date(0),
-            executablePresent,
-          }).scan({}),
-        execution: {
-          resolve,
-          process: { run },
-          addAgent: (scan) =>
-            createAddAgentModule({
-              scan,
-              fileSystem: nodeArtifactFileSystem,
-              inspectGit: async () => ({ kind: "outside-worktree" }),
-            }),
-        },
-      },
+      deps,
     );
   const preview = await invoke("--dry-run");
   const approval = (
@@ -139,6 +153,7 @@ async function fixture(
   const confirm = (...args: string[]) =>
     invoke("--approve", approval, "--yes", ...args);
   return {
+    deps,
     run,
     resolve,
     invoke,
@@ -370,4 +385,286 @@ it("requests only the declared repository HEAD and refuses redirects", async () 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+async function terminalFixture(additional = false) {
+  const test = await fixture("user", ["universal", "codex"]);
+  const { file, deps } = test;
+  if (additional) {
+    const doc = JSON.parse(await readFile(file, "utf8"));
+    doc.items.push({
+      kind: "skill",
+      name: "abc",
+      source: { repository: "example/other" },
+      targets: { user: ["universal"] },
+    });
+    await writeFile(file, JSON.stringify(doc));
+  }
+  const session = await openCatalogSession(file, deps, deps.execution);
+  const controller = new TuiController({
+    catalog: session,
+    scan: vi.fn(),
+    plan: vi.fn(),
+    execute: vi.fn(),
+  });
+  const key = (name: string, ctrl = false) =>
+    controller.dispatch(
+      parseRawTuiAction(controller.state, ctrl ? "" : name, { name, ctrl }),
+    );
+  const frame = () => renderTui(controller.state, plainTuiTheme);
+  const start = () => controller.start();
+  const report = async () => {
+    await controller.waitForImport();
+    const state = controller.state;
+    if (state.screen !== "catalog-review" || state.stage !== "report")
+      throw new Error(frame());
+    return state.report;
+  };
+  return { ...test, key, start, report, frame, controller };
+}
+
+it("reuses CLI approvals and effects, leaves unchecked Skills alone and refreshes on return", async () => {
+  const cli = await fixture("user", ["universal", "codex"]);
+  const baseline = await cli.confirm();
+  const t = await terminalFixture(true);
+  await t.start();
+  await t.key("down");
+  await t.key("space");
+  await t.key("return");
+  expect(t.frame()).not.toContain("abc");
+  await t.key("y");
+  expect(t.resolve).not.toHaveBeenCalled();
+  await t.key("l");
+  await t.key("escape");
+  expect(t.controller.state).toMatchObject({ screen: "browse" });
+  await t.key("return");
+  await t.key("y");
+  expect(t.controller.state).toMatchObject({
+    stage: "review",
+    approved: false,
+  });
+  await t.key("l");
+  await t.key("y");
+  expect((await t.report())?.results).toEqual(
+    (baseline.output as { results: unknown }).results,
+  );
+  expect(await readFile(t.lock, "utf8")).toEqual(
+    await readFile(cli.lock, "utf8"),
+  );
+  expect(t.run.mock.calls.map(([r]) => r.command)).toEqual(
+    cli.run.mock.calls.map(([r]) => r.command),
+  );
+  expect(await readdir(join(t.env.home, ".agents", "skills"))).toEqual([
+    "lint",
+  ]);
+  await t.key("escape");
+  await t.key("a", true);
+  await t.key("return");
+  expect(t.frame()).toContain("abc");
+  expect(t.frame()).not.toContain("lint");
+});
+
+it("requires fresh visible approval for lookup, package trust and installation", async () => {
+  const t = await terminalFixture();
+  t.tools.delete("skills");
+  t.tools.add("npx");
+  await t.start();
+  await t.key("a", true);
+  const input = Object.assign(new PassThrough(), {
+    isTTY: true,
+    setRawMode: () => {},
+  });
+  const output = Object.assign(new PassThrough(), {
+    isTTY: true,
+    rows: 30,
+    columns: 100,
+  });
+  const tty = createNodeTuiTerminal(
+    input as unknown as NodeJS.ReadStream,
+    output as unknown as NodeJS.WriteStream,
+  );
+  try {
+    tty.render(t.controller.state);
+    for (const sequence of ["\rlpy", "lpy", "py"]) {
+      input.write(sequence);
+      await t.controller.dispatch(await tty.readAction(t.controller.state));
+      tty.render(t.controller.state);
+      input.write("x");
+      expect(await tty.readAction(t.controller.state)).toEqual({
+        kind: "noop",
+      });
+    }
+    expect(t.frame()).toContain("skills@1.9.0");
+    expect(t.run).not.toHaveBeenCalled();
+    await t.key("y");
+    expect(await t.report()).toMatchObject({ verified: true });
+  } finally {
+    tty.close();
+  }
+});
+
+it("adds universal to a named-only request for this run without changing scope or file", async () => {
+  const t = await fixture("project", ["codex"]);
+  t.tools.add("gemini");
+  const initial = await readFile(t.file, "utf8");
+  const controller = new TuiController({
+    scan: vi.fn(),
+    plan: vi.fn(),
+    execute: vi.fn(),
+    catalog: await openCatalogSession(t.file, t.deps, t.deps.execution),
+  });
+  const key = (name: string, ctrl = false) =>
+    controller.dispatch(
+      parseRawTuiAction(controller.state, name, { name, ctrl }),
+    );
+  await controller.start();
+  await key("a", true);
+  expect(controller.state).toMatchObject({ model: { selected: new Set() } });
+  await key("t");
+  await key("s");
+  await key("1");
+  expect(renderTui(controller.state, plainTuiTheme)).toContain("[x] universal");
+  await key("return");
+  await key("a", true);
+  await key("return");
+  expect(controller.state).toMatchObject({
+    stage: "review",
+    selected: [
+      { scope: "project", target: "codex" },
+      { scope: "project", target: "universal" },
+    ],
+  });
+  await key("l");
+  await key("y");
+  await controller.waitForImport();
+  expect(controller.state).toMatchObject({
+    stage: "report",
+    report: { verified: true },
+  });
+  expect(await readFile(t.file, "utf8")).toBe(initial);
+  expect(await readdir(t.env.home)).toEqual([]);
+});
+
+it.each(["catalog", "destination", "cancel"])(
+  "invalidates decisions on %s before publication",
+  async (change) => {
+    const t = await terminalFixture();
+    await t.start();
+    await t.key("a", true);
+    await t.key("return");
+    await t.key("l");
+    if (change === "catalog")
+      await writeFile(t.file, (await readFile(t.file, "utf8")) + "\n");
+    if (change === "destination")
+      await mkdir(join(t.env.home, ".agents", "skills", "lint"), {
+        recursive: true,
+      });
+    await t.key("y");
+    if (change === "cancel") await t.key("escape");
+    const report = await t.report();
+    expect(report?.verified).toBe(false);
+    expect(report?.results[0]?.reason).toBe(
+      change === "cancel" ? "cancelled" : change + "-changed",
+    );
+    expect(t.run).not.toHaveBeenCalled();
+    expect(await readFile(t.lock, "utf8")).toBe(t.original);
+  },
+);
+
+it("keeps independent checked work eligible after the first Skill fails", async () => {
+  const t = await terminalFixture(true);
+  await t.start();
+  await t.key("a", true);
+  await t.key("return");
+  await t.key("l");
+  await t.key("y");
+  expect(await t.report()).toMatchObject({
+    results: [
+      { status: "failed" },
+      { status: "completed" },
+      { status: "completed" },
+    ],
+  });
+  expect(t.frame()).toContain("installation failed");
+});
+
+it("leaves an existing disabled Codex copy and its native setting unchanged", async () => {
+  const t = await fixture("user", ["universal"]);
+  const doc = JSON.parse(await readFile(t.file, "utf8"));
+  doc.items.push({
+    kind: "skill",
+    name: "other",
+    source: { repository: "example/repo", directory: "skills/other" },
+    targets: { user: ["codex"] },
+  });
+  await writeFile(t.file, JSON.stringify(doc));
+  const path = join(t.env.home, ".agents", "skills", "other", "SKILL.md");
+  const config = join(t.env.home, ".codex", "config.toml");
+  const settings =
+    "[[skills.config]]\npath = " + JSON.stringify(path) + "\nenabled = false\n";
+  const content = "---\nname: other\ndescription: preserve\n---\n";
+  for (const file of [path, config])
+    await mkdir(dirname(file), { recursive: true });
+  await writeFile(path, content);
+  await writeFile(config, settings);
+  const controller = new TuiController({
+    catalog: await openCatalogSession(t.file, t.deps, t.deps.execution),
+    scan: vi.fn(),
+    plan: vi.fn(),
+    execute: vi.fn(),
+  });
+  await controller.start();
+  if (controller.state.screen !== "browse") throw new Error("No browser");
+  expect(
+    controller.state.inventory.installations.find(
+      (i) => i.skill.name === "other",
+    )?.harnessExposures,
+  ).toContainEqual(
+    expect.objectContaining({ harnessId: "codex", status: "disabled" }),
+  );
+  for (const kind of [
+    "select-all-eligible",
+    "select",
+    "import-lookup",
+    "confirm",
+  ] as const)
+    await controller.dispatch({ kind });
+  await controller.waitForImport();
+  expect(controller.state).toMatchObject({
+    stage: "report",
+    report: { results: [{ status: "completed", target: "universal" }] },
+  });
+  expect(await readFile(config, "utf8")).toBe(settings);
+  expect(await readFile(path, "utf8")).toBe(content);
+});
+
+it("stops before the next independent action after cancellation", async () => {
+  const t = await terminalFixture(true);
+  await t.start();
+  t.hook.mockImplementationOnce(async () => {
+    await t.key("escape");
+  });
+  await t.key("a", true);
+  await t.key("return");
+  await t.key("l");
+  await t.key("y");
+  const report = await t.report();
+  expect(report).toMatchObject({ cancelled: true });
+  expect(report?.results.every((row) => row.reason === "cancelled")).toBe(true);
+  expect(t.resolve).toHaveBeenCalledTimes(1);
+  expect(await readFile(t.lock, "utf8")).toBe(t.original);
+});
+
+it("distinguishes a failed lookup from a stale plan", async () => {
+  const t = await terminalFixture();
+  t.resolve.mockRejectedValueOnce(new Error("private details"));
+  await t.start();
+  await t.key("a", true);
+  await t.key("return");
+  await t.key("l");
+  await t.key("y");
+  expect((await t.report())?.results[0]?.reason).toBe("lookup-failed");
+  expect(t.frame()).toContain("GitHub revision lookup failed");
+  expect(t.frame()).not.toContain("private details");
+  expect(t.run).not.toHaveBeenCalled();
 });

@@ -9,8 +9,10 @@ import {
 } from "./display.js";
 
 import { executablePresent } from "./inventory/scanner.js";
-import { readCatalogFile } from "./catalog/import.js";
-import { createCatalogPreview } from "./catalog/preview.js";
+import {
+  openCatalogSession,
+  type CatalogExecution,
+} from "./catalog/execute.js";
 import {
   resolveSkillRevision,
   windowsManagerCommand,
@@ -216,24 +218,7 @@ export async function runCli(
       return importCommand(argv, {
         ...(!dependencies.scan
           ? {
-              execution: {
-                process:
-                  process.platform !== "win32"
-                    ? systemExecutionProcessRunner
-                    : {
-                        async run(request) {
-                          return systemExecutionProcessRunner.run({
-                            ...request,
-                            command: await windowsManagerCommand(
-                              request.command.executable,
-                              request.command.arguments,
-                            ),
-                          });
-                        },
-                      },
-                resolve: resolveSkillRevision,
-                addAgent: productionAddAgent,
-              },
+              execution: productionCatalogExecution(),
             }
           : {}),
         scan,
@@ -491,6 +476,27 @@ function parseArguments(argv: readonly string[]): Parsed {
     adapterTrusts,
     packageTrusts,
     values,
+  };
+}
+
+function productionCatalogExecution(): CatalogExecution {
+  return {
+    process:
+      process.platform !== "win32"
+        ? systemExecutionProcessRunner
+        : {
+            async run(request) {
+              return systemExecutionProcessRunner.run({
+                ...request,
+                command: await windowsManagerCommand(
+                  request.command.executable,
+                  request.command.arguments,
+                ),
+              });
+            },
+          },
+    resolve: resolveSkillRevision,
+    addAgent: productionAddAgent,
   };
 }
 
@@ -1374,14 +1380,18 @@ async function main(): Promise<void> {
     let catalog;
     if (catalogPath) {
       try {
-        catalog = createCatalogPreview(await readCatalogFile(catalogPath), {
-          environment: defaultInventoryScanEnvironment(),
-          executablePresent,
-          runner: systemCommandRunner,
-          scan: async (workspace, runner) =>
-            (await scanWithContext([], [], {}, workspace, runner)).inventory,
-          listDisabled: () => disabledStorage.list(),
-        });
+        catalog = await openCatalogSession(
+          catalogPath,
+          {
+            environment: defaultInventoryScanEnvironment(),
+            executablePresent,
+            runner: systemCommandRunner,
+            scan: async (workspace, runner) =>
+              (await scanWithContext([], [], {}, workspace, runner)).inventory,
+            listDisabled: () => disabledStorage.list(),
+          },
+          productionCatalogExecution(),
+        );
       } catch {
         process.stderr.write(
           "lampwright: Could not read a valid Catalog. Check the file and its format.\n",

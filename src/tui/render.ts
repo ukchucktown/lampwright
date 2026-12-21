@@ -1,3 +1,4 @@
+import { importControls } from "./catalog-browser.js";
 import { exportLines, type TuiExportState } from "./catalog-export.js";
 import {
   describeTarget as describeUpdateTarget,
@@ -125,7 +126,14 @@ export function resizeOnlyViewport(
   const viewport = override ?? state.browse.model.viewport;
   switch (state.screen) {
     case "catalog-review":
-      return compactReview(viewport) ? viewport : null;
+      return compactReview(viewport) ||
+        !reviewBodyFits(
+          viewport,
+          wrapPlanLine(importControls(state), viewport.columns - 1, "words")
+            .length,
+        )
+        ? viewport
+        : null;
     case "catalog-export":
       return compactReview(viewport) ||
         !reviewBodyFits(
@@ -815,8 +823,12 @@ function reviewContent(state: ReviewState, style: TuiPaint) {
             i === 0 ? style.title : plain,
           ),
         ),
-        footer: [style.muted("Esc back · q quit")],
-        label: "review",
+        footer: wrapPlanLine(
+          importControls(state),
+          state.browse.model.viewport.columns - 1,
+          "words",
+        ).map(style.muted),
+        label: state.stage,
       };
     case "catalog-export":
       return exportReview(state, style);
@@ -2723,6 +2735,7 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
   if (model.catalog)
     return [
       { key: "space", label: "check" },
+      ...(model.session ? [{ key: "t", label: "targets" }] : []),
       { key: "ctrl+a", label: "all" },
       { key: "ctrl+u", label: "clear" },
       { key: "enter", label: "review" },

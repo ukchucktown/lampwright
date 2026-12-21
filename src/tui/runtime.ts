@@ -35,6 +35,13 @@ export async function runTui(
       await controller.dispatch(await terminal.readAction(controller.state));
       const nextState = controller.state as TuiState;
       if (nextState.screen !== "done") draw(nextState);
+      if (
+        nextState.screen === "catalog-review" &&
+        nextState.stage === "executing"
+      ) {
+        await controller.waitForImport();
+        draw(controller.state);
+      }
       if (nextState.screen === "executing") {
         await controller.waitForExecution();
         draw(controller.state);

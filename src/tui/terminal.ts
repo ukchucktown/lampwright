@@ -406,6 +406,7 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     return { kind: "noop" };
   }
   if (state.screen === "browse") {
+    if (state.model.session && value === "t") return { kind: "edit-targets" };
     if (state.model.catalog && value === "all")
       return { kind: "select-all-eligible" };
     if (value === "") return { kind: "select" };
@@ -461,7 +462,7 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
       return { kind: "move", delta: value === "up" ? -1 : 1 };
     if (value === "pageup" || value === "pagedown")
       return { kind: "page", delta: value === "pageup" ? -1 : 1 };
-    return { kind: "noop" };
+    return value ? importKey(value) : { kind: "select" };
   }
   if (state.screen === "catalog-export") {
     if (value === "cancel" || value === "back") return { kind: "cancel" };
@@ -622,6 +623,18 @@ class RawTuiTerminal implements TuiTerminal {
   private resized: TuiViewport | null = null;
   private waiter: (() => void) | null = null;
   private readonly onKeypress = (text: string, key: Key): void => {
+    if (
+      this.lastDrawn?.screen === "catalog-review" &&
+      this.lastDrawn.stage === "executing"
+    ) {
+      if (
+        key.name === "escape" ||
+        (key.ctrl && key.name === "c") ||
+        text === "q"
+      )
+        this.lastDrawn.cancel.abort();
+      return;
+    }
     if (this.ignoringKeys) return;
     const safeAction =
       this.awaitingVisibleFrame && this.lastDrawn
@@ -713,6 +726,16 @@ class RawTuiTerminal implements TuiTerminal {
       state.stage === "confirm" &&
       (this.lastDrawn?.screen !== "catalog-export" ||
         this.lastDrawn.stage !== "confirm")
+    )
+      this.hideInput(state);
+    if (
+      state.screen === "catalog-review" &&
+      (this.lastDrawn?.screen !== "catalog-review" ||
+        this.lastDrawn.stage !== state.stage ||
+        (state.stage === "review" &&
+          this.lastDrawn.stage === "review" &&
+          (state.approved !== this.lastDrawn.approved ||
+            state.trusted !== this.lastDrawn.trusted)))
     )
       this.hideInput(state);
     this.lastDrawn = state;
@@ -848,6 +871,15 @@ function paneResizeKey(key: Key): TuiAction | null {
   return null;
 }
 
+function importKey(text: string): TuiAction {
+  if (/^[1-4]$/.test(text))
+    return { kind: "import-target", index: Number(text) - 1 };
+  if (text === "s") return { kind: "import-scope" };
+  if (text === "l") return { kind: "import-lookup" };
+  if (text === "p") return { kind: "import-trust" };
+  if (text === "y") return { kind: "confirm" };
+  return { kind: "noop" };
+}
 function exportKey(text: string): TuiAction {
   switch (text) {
     case "a":
@@ -880,7 +912,9 @@ export function parseRawTuiAction(
       return { kind: "move", delta: key.name === "up" ? -1 : 1 };
     if (key.name === "pageup" || key.name === "pagedown")
       return { kind: "page", delta: key.name === "pageup" ? -1 : 1 };
-    return { kind: "noop" };
+    if (key.name === "return" || key.name === "enter")
+      return { kind: "select" };
+    return importKey(text);
   }
   if (state.screen === "catalog-export") {
     if (key.name === "escape") return { kind: "cancel" };
@@ -939,6 +973,8 @@ export function parseRawTuiAction(
   if (key.name === "down" && !key.shift) return { kind: "move", delta: 1 };
   if (state.screen === "browse") {
     if (key.name === "escape") return { kind: "cancel" };
+    if (state.model.session && text === "t" && !key.ctrl)
+      return { kind: "edit-targets" };
     if (state.model.catalog && key.ctrl && key.name === "a")
       return { kind: "select-all-eligible" };
     if (

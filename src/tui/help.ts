@@ -43,6 +43,15 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
             label: "Review import",
             note: "Review only the checked assignments. Esc returns without changing checks.",
           },
+          ...(browse.model.session
+            ? [
+                {
+                  key: "t",
+                  label: "Edit targets",
+                  note: "Adjust a Skill within its declared scopes for this run. Enter replans. The file stays unchanged.",
+                },
+              ]
+            : []),
           {
             key: "ctrl+a",
             label: "Select all eligible",
