@@ -1121,6 +1121,10 @@ const pluginBoundarySchema = z.strictObject({
       id: nonEmptyString,
       name: nonEmptyString,
       pluginKey: nonEmptyString.nullable(),
+      repository: z
+        .string()
+        .regex(/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/)
+        .optional(),
       ownerScope: nonEmptyString.optional(),
       antigravityIssue: nonEmptyString.optional(),
       scope: scopeSchema,

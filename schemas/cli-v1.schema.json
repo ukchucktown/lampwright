@@ -4,6 +4,7 @@
   "title": "Lampwright CLI v1 output",
   "oneOf": [
     { "$ref": "#/$defs/inventory" },
+    { "$ref": "#/$defs/catalogExportEnvelope" },
     { "$ref": "#/$defs/addAgentPlanEnvelope" },
     { "$ref": "#/$defs/addAgentReportEnvelope" },
     { "$ref": "#/$defs/addAgentConfirmationEnvelope" },
@@ -22,6 +23,85 @@
     { "$ref": "#/$defs/errorEnvelope" }
   ],
   "$defs": {
+    "catalogAssignment": {
+      "type": "object",
+      "required": ["itemId", "scope", "target"],
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1 },
+        "scope": { "enum": ["user", "project", null] },
+        "target": { "type": ["string", "null"] }
+      }
+    },
+    "catalogExportEnvelope": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "kind",
+        "planId",
+        "results",
+        "actions",
+        "blocked"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "kind": { "enum": ["catalog-export-plan", "catalog-export-report"] },
+        "planId": { "type": "string", "minLength": 1 },
+        "blocked": { "type": ["string", "null"] },
+        "verified": { "type": "boolean" },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/catalogAssignment",
+            "type": "object",
+            "required": ["status"],
+            "properties": {
+              "status": {
+                "enum": [
+                  "eligible",
+                  "excluded",
+                  "completed",
+                  "failed",
+                  "unresolved"
+                ]
+              },
+              "reason": { "type": "string" }
+            },
+            "unevaluatedProperties": false
+          }
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "assignments",
+              "prerequisites",
+              "network",
+              "approvals"
+            ],
+            "properties": {
+              "operation": { "enum": ["create", "replace", "stdout"] },
+              "assignments": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/catalogAssignment",
+                  "type": "object",
+                  "unevaluatedProperties": false
+                }
+              },
+              "prerequisites": { "type": "array", "maxItems": 0 },
+              "network": { "const": false },
+              "approvals": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
     "codexClone": {
       "type": "object",
       "properties": {
@@ -169,6 +249,15 @@
             "type": "object",
             "properties": {
               "codexLocalMarketplace": { "const": true },
+              "marketplace": {
+                "type": "object",
+                "properties": {
+                  "repository": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9-]+/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"
+                  }
+                }
+              },
               "update": {
                 "properties": {
                   "operation": {

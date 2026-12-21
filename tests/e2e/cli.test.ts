@@ -1,3 +1,4 @@
+import { parseCatalog } from "../../src/catalog/index.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
@@ -331,6 +332,61 @@ describe("the built lampwright executable", () => {
     expect(await readdir(environment.home)).toEqual([".gemini"]);
   });
 
+  it("keeps exported YAML independent of suspension and stderr diagnostics", async () => {
+    const env = await createTestEnvironment();
+    const root = join(env.home, ".agents", "skills", "lint");
+    const lock = join(env.state, "skills");
+    await mkdir(root, { recursive: true });
+    await mkdir(lock, { recursive: true });
+    await writeFile(
+      join(root, "SKILL.md"),
+      "---\nname: lint\ndescription: example\n---\n",
+    );
+    await writeFile(
+      join(lock, ".skill-lock.json"),
+      JSON.stringify({
+        version: 3,
+        skills: {
+          lint: {
+            source: "example/engineering",
+            sourceType: "github",
+            skillPath: "skills/lint/SKILL.md",
+            skillFolderHash: "test-hash",
+          },
+        },
+      }),
+    );
+    const exportArgs = ["export", "--all", "--scope", "user", "--out", "-"];
+    const reference = await runBuiltExecutableIn(env, ...exportArgs);
+    expect(reference.exitCode, reference.stderr).toBe(0);
+    expect(parseCatalog(reference.stdout).items[0]?.targets).toEqual({
+      user: ["universal"],
+    });
+    const { stdout } = await runBuiltExecutableIn(env, "scan", "--json");
+    const row = (JSON.parse(stdout) as Inventory).installations.find(
+      (i) => i.location.path === root,
+    )!;
+    const disabled = await runBuiltExecutableIn(
+      env,
+      "disable",
+      "installation:" + row.id,
+      "--yes",
+      "--json",
+    );
+    expect(disabled.exitCode, disabled.stdout + disabled.stderr).toBe(0);
+    expect((await runBuiltExecutableIn(env, ...exportArgs)).stdout).toBe(
+      reference.stdout,
+    );
+    const preview = await runBuiltExecutableIn(env, ...exportArgs, "--dry-run");
+    expect(preview.stdout).toBe("");
+    expect(preview.stderr).toContain("eligible");
+    const invalid = await runBuiltExecutableIn(env, ...exportArgs, "--json");
+    expect(JSON.parse(invalid.stdout)).toMatchObject({
+      kind: "error",
+      code: "invalid-usage",
+    });
+    expect(invalid.exitCode).toBe(2);
+  });
   it("reads the Vercel global lock from the home-relative location when XDG_STATE_HOME is unset", async () => {
     const environment = await createTestEnvironment();
     const canonical = join(

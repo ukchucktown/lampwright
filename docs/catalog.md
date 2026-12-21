@@ -4,9 +4,9 @@ A Catalog describes what to install on another machine. It records each source
 once and lists the requested targets by scope. The [approved specification](https://github.com/ukchucktown/lampwright/issues/292)
 and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
-**Delivery status.** The document API and its schema are available on the
-integration branch. The CLI commands and TUI flows below define the contract
-for later issues. This change adds no installation command.
+**Delivery status.** The document API and CLI export are available on the
+integration branch. Import and the TUI workflows remain future work.
+Export runs no installation command.
 
 ## Catalog v1
 
@@ -85,7 +85,7 @@ newline. Comments and input layout do not affect canonical output.
 ## CLI and TUI contract
 
 ```console
-lampwright export --all --scope both --out team.yaml --dry-run --json
+lampwright export --all --scope both --workspace . --out team.yaml --dry-run --json
 lampwright export --select 'plugin:<boundary-id>' --scope user --out team.yaml --yes
 lampwright import team.yaml
 lampwright import team.yaml --all --workspace . --dry-run --json
@@ -102,7 +102,41 @@ travel with their Plugin. The `--scope` filter accepts `user`, `project` or `bot
 Preview exclusions before save. An empty selection or an entirely excluded
 selection produces no file. An existing output file needs separate approval
 for replacement. Use `--out -` for YAML alone on stdout. Reject `--json`
-on the same stream.
+on the same stream. Human preview and exclusion notices use stderr for
+that destination. Standard output needs no write approval.
+
+A file preview with no `--yes` returns the plan and exit status 3.
+Use `--dry-run` for a read-only preview with the usual dry-run status.
+To approve replacement, repeat the same request with `--yes` and
+`--approve <id>`. The `replace` action lists the exact replacement ID in
+`approvals`. An ordinary confirmation alone never overwrites an existing file.
+
+The destination must have an existing directory without linked ancestors.
+An existing file must be a single regular file within the Catalog size limit.
+Lampwright checks Git protection for both the output and any staging file.
+It rescans Inventory and checks the file identity and contents again before
+a write. A changed source, plan or destination needs another review. The
+report includes `verified` after a write. No output survives an empty
+selection because the writer does not run.
+
+### Export evidence
+
+`catalogAssignments` projects individual source and scope evidence.
+`projectCatalogExport` applies the selected Inventory keys and combines
+targets for one item. The CLI uses `createCatalogExporter` for preview
+and save. These interfaces accept the same Inventory as the TUI.
+
+A Vercel Skill uses the Manager lock, Skill path and observed placements.
+A shared reader alone adds no named assignment. A stale lock needs a
+unique Disabled Storage match with the same declared Manager, Installation
+ID, source and original locations. A Plugin uses the repository of its
+marketplace entry or a verified direct Antigravity source. The optional
+`marketplace.repository` Inventory field records an external GitHub
+repository for a whole Plugin. A local path or a marketplace repository
+alone cannot establish this source. Unsupported entries appear in the
+report with a reason. Their local selectors stay out of the YAML.
+
+### Import contract
 
 **Import.** In an interactive terminal, the file argument alone opens the
 two-pane Catalog browser with nothing checked. Local Inventory supplies

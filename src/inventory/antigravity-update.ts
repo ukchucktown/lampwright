@@ -443,6 +443,7 @@ export async function associateAntigravityUpdates(
                 id: anchor.id,
                 name: anchor.name,
                 pluginKey: anchor.pluginKey,
+                ...(anchor.repository ? { repository: anchor.repository } : {}),
                 scope: plugin.antigravity.scope,
               },
             }
