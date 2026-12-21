@@ -7,7 +7,7 @@ import {
   createCatalogPreview,
   type CatalogPreviewDependencies,
 } from "./catalog/preview.js";
-import { catalogRequests, readCatalogFile } from "./catalog/import.js";
+import { catalogRequests, readCatalogSource } from "./catalog/import.js";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { CliResult } from "./cli.js";
@@ -91,9 +91,9 @@ export async function importCommand(
   }
   if (!options) return error(usage);
   const { file, all, select, target, scope, workspace } = options;
-  let catalog;
+  let source;
   try {
-    catalog = await readCatalogFile(file);
+    source = await readCatalogSource(file);
   } catch (e) {
     return error(
       e instanceof ModelValidationError
@@ -101,6 +101,7 @@ export async function importCommand(
         : "Could not read a safe UTF-8 Catalog file.",
     );
   }
+  const { catalog } = source;
   const requests = catalogRequests(catalog);
   const ids = new Set(requests.map((r) => r.itemId));
   if (select.some((id) => !ids.has(id)))
@@ -132,6 +133,7 @@ export async function importCommand(
         options,
         { ...deps, environment },
         deps.execution,
+        source,
       );
       return {
         exitCode: report.results.some(

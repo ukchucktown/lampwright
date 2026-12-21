@@ -5,8 +5,8 @@ once and lists the requested targets by scope. The [approved specification](http
 and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
 **Delivery status.** The integration branch supports the document API,
-export and import previews in the CLI and terminal UI. The CLI can install
-standalone Skills. Plugin installation and interactive changes remain future work.
+export and import previews in the CLI and terminal UI. Both interfaces can install
+standalone Skills. Plugin installation remains future work.
 
 ## Catalog v1
 
@@ -227,13 +227,32 @@ not count toward that total.
 | Ctrl+A | Check all eligible assignments, including those outside the search results and in collapsed groups. |
 | Ctrl+U | Clear all checks throughout the Catalog. |
 | `/` | Search assignments by name. Press Esc to close search and keep your checks. |
+| `t` | Edit the focused Skill’s targets for this session. |
 | Enter | With checks, refresh the destination evidence and review only the chosen assignments. |
 | Esc in review | Return to the same position with your checks intact. |
 
 The review uses the current directory for project assignments. It shows
-the proposed changes, readers and prerequisites. To adjust the selection,
-return to the browser and repeat the review. This operation changes no
-files and grants no approvals. Each new session starts unchecked.
+the proposed changes, readers and prerequisites. Esc discards the current
+approvals and keeps the checks. Each new session starts unchecked.
+
+To change a Skill’s targets, press `t`. Use the numbered keys to toggle
+`universal`, Claude Code, Codex or Antigravity. If the Skill lists both
+scopes, `s` switches between them. Enter refreshes the plan. Check the
+newly eligible assignments you want. Lampwright never edits the input file.
+
+For example, a Codex assignment alone can give other readers access.
+Add `universal` only if you want those readers to have access. Check the
+shared assignment and review the new list of readers.
+
+During review, press `l` to allow the listed GitHub revision lookups.
+If the plan needs a temporary package, `p` approves the displayed version,
+download and cache. Press `y` to confirm the Skill changes. Lampwright
+checks the Catalog and destination again. A changed file or stale plan
+requires a new review. Plugin assignments remain unavailable for installation.
+
+Press Esc during execution to stop before the next operation. The report
+lists results and reasons for each assignment. Esc returns to a fresh
+destination scan. Check any failed or unverified changes before you retry.
 
 The browser and CLI use `createCatalogPreview` with a validated Catalog.
 Each call to `preview` reads the destination again and passes the selected

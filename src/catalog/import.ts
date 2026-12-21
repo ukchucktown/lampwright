@@ -5,7 +5,11 @@ import {
   temporarySkillsPackage,
   type CatalogDestinationOptions,
 } from "../inventory/catalog-destination.js";
-import { readStableRegularFile, pathKey } from "../inventory/evidence.js";
+import {
+  digest,
+  readStableRegularFile,
+  pathKey,
+} from "../inventory/evidence.js";
 import { deepFreeze, stringifyModel } from "../model/json.js";
 import { stableId } from "../model/targets.js";
 import type { Inventory } from "../model/types.js";
@@ -41,16 +45,23 @@ type Action = {
   network: boolean;
 };
 
-export async function readCatalogFile(filename: string) {
+export async function readCatalogSource(filename: string) {
   const path = resolve(filename);
   const stats = await lstat(path);
   const file =
     stats.size <= 1024 * 1024 ? await readStableRegularFile(path, stats) : null;
   if (!file || pathKey(file.canonicalPath) !== pathKey(path))
     throw new Error("Unsafe Catalog");
-  return parseCatalog(
-    new TextDecoder("utf-8", { fatal: true }).decode(file.bytes),
-  );
+  return {
+    catalog: parseCatalog(
+      new TextDecoder("utf-8", { fatal: true }).decode(file.bytes),
+    ),
+    digest: digest(file.bytes).digest,
+  };
+}
+
+export async function readCatalogFile(filename: string) {
+  return (await readCatalogSource(filename)).catalog;
 }
 
 export const catalogAssignmentKey = ({

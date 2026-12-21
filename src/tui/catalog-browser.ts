@@ -1,3 +1,6 @@
+import type { CatalogSession } from "../catalog/execute.js";
+import type { TuiAction } from "./types.js";
+import { currentEntry, reduceBrowse } from "./browse.js";
 import { catalogItemId, type CatalogItem } from "../catalog/document.js";
 import {
   catalogRequests,
@@ -17,15 +20,52 @@ import type {
 
 type Plan = Awaited<ReturnType<typeof previewCatalogImport>>;
 type Result = Plan["results"][number];
-export type CatalogBrowser = ReturnType<typeof createCatalogPreview>;
-export interface TuiImportReview {
+export type CatalogBrowser =
+  ReturnType<typeof createCatalogPreview> | CatalogSession;
+type Review = {
+  stage: "review";
+  selected: CatalogImportAssignment[];
+  plan: Plan;
+  lookups: string[];
+  approved: boolean;
+  packageTrust: string | undefined;
+  trusted: boolean;
+  available: boolean;
+};
+type Editor = {
+  stage: "targets";
+  item: CatalogItem;
+  scope: "user" | "project";
+  targets: CatalogItem["targets"];
+};
+type Running = { stage: "executing"; review: Review; cancel: AbortController };
+type Report = Awaited<ReturnType<CatalogSession["execute"]>>;
+export type TuiImportReview = (
+  Review | Editor | Running | { stage: "report"; report: Report | null }
+) & {
   readonly screen: "catalog-review";
   readonly browse: TuiBrowseState;
   readonly lines: readonly string[];
   readonly scrollOffset: number;
-}
+};
 
 const reasons: Record<string, string> = {
+  "stale-or-unapproved": "Review the current Catalog and destination again.",
+  "catalog-changed": "The Catalog file changed. Reopen it before you retry.",
+  "destination-changed":
+    "The destination changed. Review the assignments again.",
+  "lookup-failed":
+    "GitHub revision lookup failed. Check the repository and network.",
+  "unsupported-route": "This installation is not available yet.",
+  "version-review-required":
+    "Existing copies require a separate version review.",
+  "unverified-revision": "Could not verify the commit.",
+  "unverified-reuse": "Cannot safely reuse the installed Skill.",
+  "install-failed":
+    "The installation failed. Inspect the destination before retrying.",
+  "partial-write": "Some files may have changed. Check the destination.",
+  "verification-failed": "Could not verify the installation.",
+  cancelled: "Cancelled before any destination write for this assignment.",
   "already-installed": "Already installed.",
   "missing-agent": "The agent is unavailable.",
   "missing-manager": "No supported installer is available.",
@@ -53,10 +93,8 @@ const prerequisites: Record<string, string> = {
   "resolve-revision": "Resolve the latest revision",
   "verify-revision": "Verify the pinned revision",
 };
-function describe(row: Result) {
-  const text = row.reason
-    ? (reasons[row.reason] ?? "Unavailable.")
-    : "Eligible for import.";
+function describe(row: Result, eligible = "Eligible for import.") {
+  const text = row.reason ? (reasons[row.reason] ?? "Unavailable.") : eligible;
   const readers = row.readers.length
     ? "Readers: " + row.readers.join(", ") + "."
     : "";
@@ -85,7 +123,8 @@ function source(item: CatalogItem) {
 function title(item: CatalogItem) {
   return (item.kind === "skill" ? "Skill" : "Plugin") + " · " + item.name;
 }
-const assignmentName = (row: Result) => row.target + " · " + row.scope;
+const assignmentName = (row: CatalogImportAssignment) =>
+  row.target + " · " + row.scope;
 const status = {
   eligible: "eligible",
   unchanged: "installed",
@@ -143,6 +182,7 @@ export async function openCatalog(
         key,
         parentKey: itemId,
         itemName: item.name,
+        scope,
         treeBranch: i === rows.length - 1 ? "last" : "middle",
         selectable: row.status === "eligible",
         name: item.name + " · " + assignmentName(row),
@@ -187,7 +227,11 @@ export async function openCatalog(
   return {
     screen: "browse",
     inventory,
-    model: { ...createBrowseModel(sections, viewport), catalog: eligible },
+    model: {
+      ...createBrowseModel(sections, viewport),
+      catalog: eligible,
+      ...("execute" in browser ? { session: browser } : {}),
+    },
   };
 }
 
@@ -209,10 +253,27 @@ export async function reviewCatalog(
     const items = new Map(
       browser.catalog.items.map((item) => [catalogItemId(item), item]),
     );
-    const lines = [
-      "Review Catalog import",
-      "Preview only. Nothing has changed.",
-    ];
+    const lines = ["Review Catalog import", "Nothing has changed."];
+    const skills = plan.actions.filter((a) => a.operation !== "install-plugin");
+    const grants = new Set(skills.flatMap((a) => a.approvals));
+    const lookups = [...grants].filter((g) => g.startsWith("lookup-"));
+    const packageTrust = [...grants]
+      .find((g) => g.startsWith("package-trust:"))
+      ?.slice("package-trust:".length);
+    if (lookups.length)
+      lines.push(
+        "GitHub lookup for each new Skill repository and network access for installation.",
+      );
+    if (packageTrust)
+      lines.push(
+        "Temporary npm download and private cache via npx for " +
+          packageTrust.split(":")[1] +
+          ".",
+      );
+    if (plan.actions.some((a) => a.operation === "install-plugin"))
+      lines.push(
+        "Plugin installation is unavailable. These assignments will be skipped.",
+      );
     if (selected.some((a) => a.scope === "project"))
       lines.push("Workspace: " + terminalText(browser.workspace));
     const operations = new Map(
@@ -226,25 +287,236 @@ export async function reviewCatalog(
       const item = items.get(row.itemId)!;
       const action = operations.get(catalogAssignmentKey(row));
       const operation =
-        action?.operation === "reuse-skill"
-          ? "Reuse installed Skill"
-          : action
-            ? "Install"
-            : status[row.status];
+        action?.operation === "install-plugin"
+          ? "Unavailable"
+          : action?.operation === "reuse-skill"
+            ? "Reuse installed Skill"
+            : action
+              ? "Install"
+              : status[row.status];
       lines.push(
         "",
         title(item) + " · " + source(item),
         operation + " · " + assignmentName(row),
-        describe(row),
+        action?.operation === "install-plugin"
+          ? describe(row, "Plugin preview only.")
+          : describe(row),
       );
     }
-    if (plan.actions.some((a) => a.network))
-      lines.push(
-        "",
-        "Installation requires network access and separate approval.",
-      );
-    return { screen: "catalog-review", browse, lines, scrollOffset: 0 };
+    return {
+      screen: "catalog-review",
+      stage: "review",
+      browse,
+      lines,
+      scrollOffset: 0,
+      selected,
+      plan,
+      lookups,
+      packageTrust,
+      approved: !lookups.length,
+      trusted: !packageTrust,
+      available: !!skills.length && !!browse.model.session,
+    };
   } catch {
     return notice("Could not refresh the destination. No changes were made.");
   }
+}
+
+const agents = ["universal", "claude-code", "codex", "antigravity"];
+function editorLines({ item, targets, scope }: Editor) {
+  return [
+    "Targets for " + item.name + " · " + scope,
+    ...agents.map(
+      (agent, i) =>
+        i +
+        1 +
+        "  " +
+        (targets[scope]?.includes(agent) ? "[x] " : "[ ] ") +
+        agent,
+    ),
+    "This run only. Check assignments after you replan.",
+  ];
+}
+export function editTargets(
+  browse: TuiBrowseState,
+): TuiImportReview | TuiBrowseState {
+  const row = currentEntry(browse.model);
+  const itemId = row?.parentKey ?? row?.key;
+  const item = browse.model.session?.catalog.items.find(
+    (i) => catalogItemId(i) === itemId,
+  );
+  if (!item || item.kind !== "skill")
+    return {
+      ...browse,
+      model: { ...browse.model, notice: "Focus a Skill to edit targets." },
+    };
+  const editor: Editor = {
+    stage: "targets",
+    item,
+    targets: item.targets,
+    scope:
+      row?.rowKind === "catalog-assignment"
+        ? row.scope
+        : item.targets.user
+          ? "user"
+          : "project",
+  };
+  return {
+    ...editor,
+    screen: "catalog-review",
+    browse,
+    scrollOffset: 0,
+    lines: editorLines(editor),
+  };
+}
+export function importControls(state: TuiImportReview) {
+  if (state.stage === "targets")
+    return (
+      "1–4 toggle · " +
+      (state.targets.user && state.targets.project ? "s scope · " : "") +
+      "Enter replan · Esc back"
+    );
+  if (state.stage === "executing") return "Esc stop import";
+  if (state.stage === "report" || !state.available) return "Esc back · q quit";
+  if (!state.approved) return "l allow GitHub lookups · Esc back";
+  if (!state.trusted)
+    return (
+      "p trust " + state.packageTrust!.split(":")[1] + " download · Esc back"
+    );
+  return "y install checked Skills · Esc back";
+}
+
+async function refresh(browse: TuiBrowseState, session: CatalogSession) {
+  const updated = await openCatalog(session, browse.model.viewport);
+  const model = reduceBrowse(
+    {
+      ...browse.model,
+      sections: updated.model.sections,
+      catalog: updated.model.catalog!,
+      session,
+      notice: null,
+      selected: new Set(
+        [...browse.model.selected].filter((key) =>
+          updated.model.catalog!.has(key),
+        ),
+      ),
+    },
+    { kind: "viewport", viewport: browse.model.viewport },
+  );
+  return { ...updated, model };
+}
+
+export async function importAction(
+  state: TuiImportReview,
+  action: TuiAction,
+): Promise<TuiImportReview | TuiBrowseState> {
+  const { browse } = state;
+  if (state.stage === "executing") {
+    if (action.kind === "cancel") state.cancel.abort();
+    return state;
+  }
+  if (action.kind === "cancel") return browse;
+  if (state.stage === "targets") {
+    const { scope, targets } = state;
+    if (action.kind === "select") {
+      try {
+        const updated = browse.model.session!.revise(
+          catalogItemId(state.item),
+          targets,
+        );
+        return await refresh(browse, updated);
+      } catch {
+        return {
+          ...state,
+          lines: [...editorLines(state), "Could not refresh the destination."],
+        };
+      }
+    }
+    const next = { ...state, scrollOffset: 0 };
+    if (action.kind === "import-scope" && targets.user && targets.project)
+      next.scope = scope === "user" ? "project" : "user";
+    if (action.kind === "import-target") {
+      const agent = agents[action.index];
+      if (!agent) return state;
+      const list = new Set(targets[scope]);
+      if (!list.delete(agent)) list.add(agent);
+      if (!list.size)
+        return {
+          ...state,
+          lines: [
+            ...editorLines(state),
+            "Keep at least one target or uncheck this Skill.",
+          ],
+        };
+      next.targets = { ...targets, [scope]: [...list] };
+    }
+    return { ...next, lines: editorLines(next) };
+  }
+  if (state.stage !== "review" || !state.available) return state;
+  if (action.kind === "import-lookup" && !state.approved)
+    return { ...state, approved: true };
+  if (action.kind === "import-trust" && state.approved && !state.trusted)
+    return { ...state, trusted: true };
+  if (action.kind !== "confirm" || !state.approved || !state.trusted)
+    return state;
+  return {
+    screen: "catalog-review",
+    stage: "executing",
+    browse,
+    review: state,
+    cancel: new AbortController(),
+    scrollOffset: 0,
+    lines: ["Importing checked Skills…"],
+  };
+}
+
+export async function finishImport(
+  state: TuiImportReview & Running,
+): Promise<TuiImportReview> {
+  const { review, browse } = state;
+  const session = browse.model.session!;
+  let report: Report | null = null;
+  let refreshed = browse;
+  const lines = ["Catalog import results"];
+  try {
+    report = await session.execute(
+      review.selected,
+      review.plan,
+      {
+        confirmed: true,
+        approvals: review.lookups,
+        packageTrust: review.packageTrust,
+      },
+      state.cancel.signal,
+    );
+    const items = new Map(
+      session.catalog.items.map((item) => [catalogItemId(item), item]),
+    );
+    for (const row of report.results) {
+      const item = items.get(row.itemId)!;
+      lines.push(
+        "",
+        title(item) + " · " + assignmentName(row),
+        row.status +
+          (row.reason ? " · " + (reasons[row.reason] ?? row.reason) : ""),
+      );
+    }
+  } catch {
+    lines.push(
+      "Could not verify the current Catalog. Reopen it before retrying.",
+    );
+  }
+  try {
+    refreshed = await refresh(browse, session);
+  } catch {
+    lines.push("Could not refresh Inventory. Reopen the Catalog.");
+  }
+  return {
+    screen: "catalog-review",
+    stage: "report",
+    browse: refreshed,
+    report,
+    lines,
+    scrollOffset: 0,
+  };
 }

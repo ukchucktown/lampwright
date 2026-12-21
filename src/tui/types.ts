@@ -1,3 +1,4 @@
+import type { CatalogSession } from "../catalog/execute.js";
 import type { CatalogImportAssignment } from "../catalog/import.js";
 import type { CatalogBrowser, TuiImportReview } from "./catalog-browser.js";
 import type { TuiExporter, TuiExportState } from "./catalog-export.js";
@@ -152,6 +153,7 @@ export type TuiEntry = EntryFields &
         readonly rowKind: "catalog-assignment";
         readonly parentKey: string;
         readonly itemName: string;
+        readonly scope: "user" | "project";
       }
     | { readonly rowKind: "plugin"; readonly skillCount?: number }
     | {
@@ -218,6 +220,7 @@ export interface TuiSection {
 }
 
 export interface TuiBrowseModel {
+  readonly session?: CatalogSession;
   readonly catalog?: ReadonlyMap<string, CatalogImportAssignment>;
   readonly canExport?: boolean;
   readonly expandedPluginRows?: ReadonlySet<string>;
@@ -544,6 +547,11 @@ export type TuiState =
   | TuiDoneState;
 
 export type TuiAction =
+  | { readonly kind: "edit-targets" }
+  | { readonly kind: "import-target"; readonly index: number }
+  | { readonly kind: "import-scope" }
+  | { readonly kind: "import-lookup" }
+  | { readonly kind: "import-trust" }
   | { readonly kind: "select-all-eligible" }
   | { readonly kind: "export-review" }
   | { readonly kind: "export-mode" }

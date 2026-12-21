@@ -15,7 +15,10 @@ Local Inventory supplies only the installation evidence.
 
 Space toggles eligible assignments. Ctrl+A selects every eligible assignment
 and Ctrl+U clears all checks, even in search. Enter with checks opens a
-read-only review. Esc returns to the browser. Local management actions and
+review of the selected assignments. Press `t` in the browser to adjust a
+Skill’s targets for this run. Esc returns from review without approval.
+The [import controls](./catalog.md#interactive-import) separate network and
+package trust decisions from final confirmation. Local management actions and
 view switching remain available only in the regular Inventory session.
 
 ## Layout

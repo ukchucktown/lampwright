@@ -110,6 +110,7 @@
       "properties": {
         "schemaVersion": { "const": 1 },
         "kind": { "enum": ["catalog-import-plan", "catalog-import-report"] },
+        "cancelled": { "const": true },
         "verified": { "type": "boolean" },
         "planId": { "type": "string", "minLength": 1 },
         "results": {
