@@ -8,7 +8,10 @@ import { parseManifestJson } from "./plugin-discovery.js";
 import { codexMarketplaceRoot } from "./codex-plugins.js";
 import { externalPluginLocator } from "./plugin-marketplace.js";
 
-async function document(path: string, evidence: Map<string, string>) {
+export async function marketplaceDocument(
+  path: string,
+  evidence?: Map<string, string>,
+) {
   const stats = await lstat(path).catch((error: unknown) => {
     if (hasCode(error, "ENOENT")) return null;
     throw error;
@@ -17,12 +20,36 @@ async function document(path: string, evidence: Map<string, string>) {
   const file = await readStableRegularFile(path, stats);
   if (!file || pathKey(file.canonicalPath) !== pathKey(path))
     throw new Error("Unsafe marketplace file");
-  evidence.set(path, digest(file.bytes).digest);
+  evidence?.set(path, digest(file.bytes).digest);
   const data: unknown = path.endsWith(".toml")
     ? parseToml(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes))
     : parseManifestJson(file.bytes);
   if (!isRecord(data)) throw new Error("Invalid marketplace file");
   return data;
+}
+
+export function declaredDependencies(value: unknown) {
+  return (
+    value !== undefined &&
+    value !== null &&
+    !(Array.isArray(value) && !value.length) &&
+    !(isRecord(value) && !Object.keys(value).length)
+  );
+}
+
+export function localRegistration(entry: unknown, root: string) {
+  if (
+    !isRecord(entry) ||
+    !isRecord(entry.source) ||
+    entry.source.source !== "directory" ||
+    typeof entry.source.path !== "string"
+  )
+    return false;
+  return (
+    pathKey(entry.source.path) === pathKey(root) &&
+    typeof entry.installLocation === "string" &&
+    pathKey(entry.installLocation) === pathKey(root)
+  );
 }
 
 // A registered marketplace can describe a Plugin even when no copy is installed.
@@ -32,9 +59,9 @@ export function inspectCatalogMarketplace(
   safeDocument: (path: string) => Promise<boolean>,
   evidence: Map<string, string>,
 ) {
-  const cache = new Map<string, ReturnType<typeof document>>();
+  const cache = new Map<string, ReturnType<typeof marketplaceDocument>>();
   function read(path: string) {
-    const entry = cache.get(path) ?? document(path, evidence);
+    const entry = cache.get(path) ?? marketplaceDocument(path, evidence);
     cache.set(path, entry);
     return entry;
   }
@@ -76,6 +103,21 @@ export function inspectCatalogMarketplace(
       }
       const manifest = await read(path);
       if (!manifest && entry) return "marketplace-conflict";
+      if (
+        !entry &&
+        target === "claude-code" &&
+        manifest &&
+        !(await safeDocument(path))
+      )
+        return "protected-destination";
+      if (
+        !isCodex &&
+        entry &&
+        (!isRecord(entry.source) ||
+          !["github", "git", "url"].includes(String(entry.source.source))) &&
+        !localRegistration(entry, root)
+      )
+        return "marketplace-conflict";
       if (!entry && !isCodex && !(await safeDocument(registry)))
         return "protected-destination";
       if (manifest) {
@@ -91,12 +133,28 @@ export function inspectCatalogMarketplace(
               "repo:github:" + repository)
         )
           return "marketplace-conflict";
-        if (matches.length === 1) return entry ? [] : ["register-marketplace"];
+        if (matches.length === 1) {
+          if (
+            target === "claude-code" &&
+            declaredDependencies(matches[0].dependencies)
+          )
+            return "plugin-dependencies";
+          return entry ? [] : ["register-marketplace"];
+        }
+        if (
+          entry &&
+          (isCodex
+            ? entry.source_type !== "local"
+            : !localRegistration(entry, root))
+        )
+          return "remote-marketplace";
       }
       if (!(await safeDocument(path))) return "protected-destination";
       return manifest
         ? [...(!entry ? ["register-marketplace"] : []), "add-marketplace-entry"]
-        : ["create-marketplace"];
+        : target === "claude-code"
+          ? ["create-marketplace", "register-marketplace"]
+          : ["create-marketplace"];
     } catch {
       return "marketplace-conflict";
     }

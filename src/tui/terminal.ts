@@ -735,6 +735,7 @@ class RawTuiTerminal implements TuiTerminal {
         (state.stage === "review" &&
           this.lastDrawn.stage === "review" &&
           (state.approved !== this.lastDrawn.approved ||
+            state.activated !== this.lastDrawn.activated ||
             state.trusted !== this.lastDrawn.trusted)))
     )
       this.hideInput(state);
@@ -875,6 +876,7 @@ function importKey(text: string): TuiAction {
   if (/^[1-4]$/.test(text))
     return { kind: "import-target", index: Number(text) - 1 };
   if (text === "s") return { kind: "import-scope" };
+  if (text === "a") return { kind: "import-activate" };
   if (text === "l") return { kind: "import-lookup" };
   if (text === "p") return { kind: "import-trust" };
   if (text === "y") return { kind: "confirm" };

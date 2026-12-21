@@ -18,7 +18,8 @@ and Ctrl+U clears all checks, even in search. Enter with checks opens a
 review of the selected assignments. Press `t` in the browser to adjust a
 Skill’s targets for this run. Esc returns from review without approval.
 The [import controls](./catalog.md#interactive-import) separate network and
-package trust decisions from final confirmation. Local management actions and
+package trust decisions from final confirmation. Claude Code Plugins also
+require explicit activation approval. Local management actions and
 view switching remain available only in the regular Inventory session.
 
 ## Layout

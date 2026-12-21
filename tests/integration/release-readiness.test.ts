@@ -153,7 +153,7 @@ describe("release readiness", () => {
       [...text.matchAll(/\bfetch\s*\(/gu)].map(() => files[index]),
     );
     expect(fetchSites).toEqual([
-      join(repositoryRoot, "src", "execution", "catalog-skill.ts"),
+      join(repositoryRoot, "src", "execution", "catalog-github.ts"),
     ]);
     expect(source).not.toMatch(
       /from\s+["']node:(?:http|https|http2|net|tls|dgram)["']/u,

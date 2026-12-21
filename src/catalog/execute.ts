@@ -1,3 +1,6 @@
+import { installClaudePlugin } from "../execution/catalog-claude.js";
+import { PluginHold } from "../execution/catalog-marketplace.js";
+import type { claudeSource } from "../execution/catalog-github.js";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutionProcessRunner } from "../execution/types.js";
 import type { AddAgentModule } from "../execution/add-agent.js";
@@ -38,6 +41,7 @@ export type CatalogGrants = {
 };
 export interface CatalogExecution {
   process: ExecutionProcessRunner;
+  claudeSource?: typeof claudeSource;
   resolve(repository: string): Promise<string>;
   addAgent(scan: () => Promise<Inventory>): AddAgentModule;
 }
@@ -75,46 +79,95 @@ export async function executeCatalogImport(
   const commits = new Map<string, string>();
   const ids = new Set(
     reviewed.actions.flatMap((a) =>
-      a.approvals.filter((v) => v.startsWith("lookup-")),
+      a.approvals.filter(
+        (v) => v.startsWith("lookup-") || v.startsWith("activate-"),
+      ),
     ),
   );
   let expected = reviewed.planId;
   const completed = new Set<string>();
   // Only verified changes may disappear from the original review. New
   // readers, package trust, or a different operation require a new plan.
+  const approvedPrerequisites = new Set([
+    "create-marketplace",
+    "register-marketplace",
+    "add-marketplace-entry",
+  ]);
+  let previous = reviewed;
+  function newPrerequisites(plan: Plan) {
+    const prior = new Map(
+      previous.results.map((row) => [
+        catalogAssignmentKey(row),
+        row.prerequisites,
+      ]),
+    );
+    return plan.results.some((row) => {
+      if (completed.has(catalogAssignmentKey(row))) return false;
+      const approved = prior.get(catalogAssignmentKey(row)) ?? [];
+      return row.prerequisites.some(
+        (p) =>
+          approvedPrerequisites.has(p) &&
+          !approved.includes(p) &&
+          !(
+            p !== "create-marketplace" &&
+            approved.includes("create-marketplace")
+          ),
+      );
+    });
+  }
   function pending(plan: Plan) {
     const keep = (a: CatalogImportAssignment) =>
       !completed.has(catalogAssignmentKey(a));
+    const remaining = (values: readonly string[]) =>
+      values.filter((p) => !approvedPrerequisites.has(p));
     return {
-      results: plan.results.filter(keep),
-      actions: plan.actions
-        .filter((a) => a.assignments.some(keep))
-        .map((a) => ({
-          ...a,
-          approvals: a.approvals.filter((id) => !id.startsWith("lookup-")),
+      results: plan.results
+        .filter(keep)
+        .map((r) => ({ ...r, prerequisites: remaining(r.prerequisites) })),
+      actions: plan.actions.flatMap((a) =>
+        a.assignments.filter(keep).map((row) => ({
+          row,
+          operation: a.operation,
+          network: a.network,
+          prerequisites: remaining(a.prerequisites),
         })),
+      ),
     };
   }
-  const fresh = async () => {
+  let advanced = false;
+  const fresh = async (checkpoint = false) => {
     if (session?.signal?.aborted) throw new HoldImport("cancelled");
     const current = await readCatalogSource(file).catch(() => null);
     if (current?.digest !== original) throw new HoldImport("catalog-changed");
     const result = await browser.preview(selected);
     if (
-      result.plan.planId !== expected ||
+      newPrerequisites(result.plan) ||
+      (!checkpoint && result.plan.planId !== expected) ||
       !isDeepStrictEqual(pending(result.plan), pending(reviewed)) ||
-      (!completed.size && !isDeepStrictEqual(result.plan, reviewed))
+      (!advanced &&
+        !checkpoint &&
+        !completed.size &&
+        !isDeepStrictEqual(result.plan, reviewed))
     )
       throw new HoldImport("destination-changed");
+    if (checkpoint) {
+      previous = result.plan;
+      expected = result.plan.planId;
+      advanced = true;
+    }
     return result.inventory;
   };
   const groups = new Map<string, Plan["actions"][number][]>();
   for (const action of reviewed.actions) {
-    const first = action.assignments[0]!;
-    const key = first.itemId + first.scope;
-    const group = groups.get(key) ?? [];
-    group.push(action);
-    groups.set(key, group);
+    for (const row of action.assignments) {
+      const key =
+        action.operation === "install-plugin"
+          ? catalogAssignmentKey(row)
+          : row.itemId + row.scope;
+      const group = groups.get(key) ?? [];
+      group.push({ ...action, assignments: [row] });
+      groups.set(key, group);
+    }
   }
   for (const group of groups.values()) {
     const rows = group.flatMap((a) => a.assignments);
@@ -135,11 +188,21 @@ export async function executeCatalogImport(
     }
     if (
       !item ||
-      item.kind !== "skill" ||
       item.revision ||
-      action.operation === "install-plugin"
+      (item.kind === "plugin" &&
+        (rows[0]!.target !== "claude-code" || !execution.claudeSource))
     ) {
       block("unsupported-route");
+      continue;
+    }
+    const activation = action.approvals.find((id) =>
+      id.startsWith("activate-"),
+    );
+    if (
+      item.kind === "plugin" &&
+      (!activation || !grants.approvals.includes(activation))
+    ) {
+      block("activation-approval-required");
       continue;
     }
     const lookup = action.approvals.find((id) => id.startsWith("lookup-"));
@@ -161,7 +224,36 @@ export async function executeCatalogImport(
     try {
       const inventory = await fresh();
       const targets = rows.map((r) => r.target);
-      if (action.operation === "reuse-skill") {
+      if (item.kind === "plugin") {
+        commit =
+          commits.get(itemId) ??
+          (await execution.resolve(item.source.repository).catch(() => {
+            throw new HoldImport("lookup-failed");
+          }));
+        if (!/^[0-9a-f]{40}$/.test(commit)) {
+          block("unverified-revision");
+          continue;
+        }
+        commits.set(itemId, commit);
+        const source = await execution.claudeSource!(
+          item.source.repository,
+          commit,
+        ).catch(() => {
+          throw new HoldImport("lookup-failed");
+        });
+        attempted = true;
+        success = await installClaudePlugin(
+          item,
+          rows[0]!,
+          commit,
+          source,
+          { ...deps, runner },
+          execution.process,
+          async (checkpoint) => {
+            await fresh(checkpoint);
+          },
+        );
+      } else if (action.operation === "reuse-skill") {
         const owner = catalogAssignments(inventory).find(
           (r) =>
             "item" in r &&
@@ -228,6 +320,20 @@ export async function executeCatalogImport(
         success = true;
       }
     } catch (error) {
+      if (error instanceof PluginHold) {
+        if (
+          error.message === "verification-failed" ||
+          error.message === "registration-unverified"
+        ) {
+          await browser.preview(selected).catch(() => null);
+          set({
+            status: "unresolved",
+            reason: error.message,
+            ...(commit ? { commit } : {}),
+          });
+        } else block(error.message);
+        continue;
+      }
       partial = error instanceof PartialCatalogWrite;
       if (
         !partial &&
@@ -262,7 +368,10 @@ export async function executeCatalogImport(
         });
       if (verified) {
         for (const row of rows) completed.add(catalogAssignmentKey(row));
-        expected = after.plan.planId;
+        if (!newPrerequisites(after.plan)) {
+          previous = after.plan;
+          expected = after.plan.planId;
+        }
       }
       set({
         status: verified

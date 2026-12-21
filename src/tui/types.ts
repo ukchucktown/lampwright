@@ -550,6 +550,7 @@ export type TuiAction =
   | { readonly kind: "edit-targets" }
   | { readonly kind: "import-target"; readonly index: number }
   | { readonly kind: "import-scope" }
+  | { readonly kind: "import-activate" }
   | { readonly kind: "import-lookup" }
   | { readonly kind: "import-trust" }
   | { readonly kind: "select-all-eligible" }
