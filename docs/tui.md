@@ -232,9 +232,9 @@ The second row shows the key hints that apply in the current context. Each key
 is in the title style and its description is muted. The view, the focused pane,
 and the selection decide the hints:
 
-- Inventory: `space select`, `+ add agent` for an eligible Skill row,
+- Inventory: `space select`, `ctrl+e export`, `+ add agent` for an eligible Skill row,
   `enter remove`, `u update`, `d disable`, `/ search`, and `ctrl+u clear`.
-- Disabled: `space select`, `e enable`, `u update`, `/ search`, and
+- Disabled: `space select`, `ctrl+e export`, `e enable`, `u update`, `/ search`, and
   `ctrl+u clear`.
 - Trash: `enter restore`, `p purge`, and `esc inventory`.
 - A focused detail pane: `↑↓ scroll`, `PgUp PgDn page`, and `tab pane`.
@@ -491,9 +491,9 @@ section, so a bundle of twenty-two is one keystroke; the left pane shows `[ ]`,
 Skills from several bundles can be reviewed together.
 
 A check on a marketplace section or Plugin selects that scope for Update
-only. The checks on its eligible copies remain visible when you reopen the
+and Catalog export. It grants no removal or Disable authority. The checks on its eligible copies remain visible when you reopen the
 branch. The footer counts all copies that you checked for Update only.
-If you clear one copy, the other checks still apply only to Update.
+If you clear one copy, the remaining checks still apply to Update and export.
 Press Ctrl+U to clear all checks. To select a copy for removal or Disable,
 press Space on the unchecked copy itself. Checks on individual copies
 never expand the action to a whole Plugin or marketplace.

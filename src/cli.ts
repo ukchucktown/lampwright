@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createCatalogExporter } from "./catalog/save.js";
 import {
   describeTarget,
   describeOwner,
@@ -1330,6 +1331,8 @@ async function main(): Promise<void> {
     }
     const quarantine = createQuarantineModule();
     const disabledStorage = createProductionDisabledStorage();
+    const scanInventory = async () =>
+      (await scanWithContext([], [], {})).inventory;
     const outcome = await runTui(
       {
         themes: {
@@ -1338,7 +1341,15 @@ async function main(): Promise<void> {
           list: () => preferences.list(),
           select: (name) => preferences.select(name),
         },
-        scan: async () => (await scanWithContext([], [], {})).inventory,
+        scan: scanInventory,
+        exporter: createCatalogExporter({
+          scan: scanInventory,
+          runner: systemCommandRunner,
+          suspended: async () => ({
+            environment: defaultInventoryScanEnvironment(),
+            entries: await disabledStorage.list(),
+          }),
+        }),
         plan,
         execute: (removalPlan, approvals) =>
           productionExecute(removalPlan, [], [], [], approvals),

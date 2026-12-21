@@ -1,3 +1,4 @@
+import type { TuiExporter, TuiExportState } from "./catalog-export.js";
 import type {
   ApprovalRequirement,
   ExecutionReport,
@@ -62,6 +63,7 @@ export interface TuiThemeDependencies {
 }
 
 export interface TuiDependencies {
+  readonly exporter?: TuiExporter;
   readonly addAgent?: AddAgentModule;
   readonly scan: () => Promise<Inventory>;
   readonly plan: (
@@ -204,6 +206,7 @@ export interface TuiSection {
 }
 
 export interface TuiBrowseModel {
+  readonly canExport?: boolean;
   readonly expandedPluginRows?: ReadonlySet<string>;
   readonly sections: readonly TuiSection[];
   readonly viewport: TuiViewport;
@@ -503,6 +506,7 @@ export interface TuiDoneState {
 }
 
 export type TuiState =
+  | TuiExportState
   | TuiLoadingState
   | TuiBrowseState
   | TuiSearchState
@@ -526,6 +530,10 @@ export type TuiState =
   | TuiDoneState;
 
 export type TuiAction =
+  | { readonly kind: "export-review" }
+  | { readonly kind: "export-mode" }
+  | { readonly kind: "export-scope" }
+  | { readonly kind: "export-replace" }
   | { readonly kind: "noop" }
   | { readonly kind: "append-query"; readonly value: string }
   | { readonly kind: "delete-query" }

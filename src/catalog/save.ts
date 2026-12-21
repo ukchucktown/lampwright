@@ -126,7 +126,7 @@ export function createCatalogExporter(deps: {
       actions,
       blocked,
     };
-    return deepFreeze({ plan, approvalId, yaml, output });
+    return deepFreeze({ plan, approvalId, yaml, output, catalog });
   }
   async function save(
     request: CatalogExportRequest,

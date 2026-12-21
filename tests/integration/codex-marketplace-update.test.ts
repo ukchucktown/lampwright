@@ -1,4 +1,9 @@
-import { parseCatalog } from "../../src/catalog/index.js";
+import { TuiController, currentEntries } from "../../src/tui/index.js";
+import { browseActions } from "../../src/tui/browse-actions.js";
+import {
+  createCatalogExporter,
+  parseCatalog,
+} from "../../src/catalog/index.js";
 import { execFile } from "node:child_process";
 import { cp, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -1241,6 +1246,82 @@ describe("Direct Codex Plugins in a shared local marketplace", () => {
       { ...parent[0], targets: { user: ["codex"] } },
     ]);
     expect(await select("marketplace:" + copy.marketplace!.id)).toHaveLength(2);
+  }, 30000);
+
+  it("keeps parent and copy exports distinct without widening removal or disable permissions", async () => {
+    const { inventory, copy } = await threeOwnerInventory();
+    for (const onlyCodex of [false, true]) {
+      const scan = async () => ({
+        ...inventory,
+        plugins: inventory.plugins.map((p) =>
+          onlyCodex && p.id !== copy.id
+            ? {
+                ...p,
+                availability: {
+                  ...p.availability,
+                  status: "disabled" as const,
+                },
+              }
+            : p,
+        ),
+      });
+      const exporter = createCatalogExporter({
+        scan,
+        runner: { run: async () => ({ exitCode: 1, stdout: "" }) },
+      });
+      const controller = new TuiController({
+        scan,
+        plan,
+        execute: vi.fn(),
+        exporter,
+      });
+      await controller.start();
+      function browse() {
+        const state = controller.state;
+        if (state.screen !== "browse") throw new Error("expected browse");
+        return state;
+      }
+      await controller.dispatch({
+        kind: "point-section",
+        index: browse().model.sections.findIndex(
+          (s) => s.key === "marketplace:" + copy.marketplace!.id,
+        ),
+      });
+      const parent = currentEntries(browse().model).findIndex(
+        (r) =>
+          r.rowKind === "marketplace-plugin" && r.name.startsWith("pstack"),
+      );
+      expect(parent).toBeGreaterThanOrEqual(0);
+      await controller.dispatch({ kind: "point-entry", index: parent });
+      async function verify(selector: string) {
+        await controller.dispatch({ kind: "toggle-select" });
+        const before = browse();
+        const authorities = browseActions(before);
+        const cli = await runCli(
+          ["export", "--select", selector, "--out", "-"],
+          { scan },
+        );
+        expect(cli.exitCode).toBe(0);
+        await controller.dispatch({ kind: "export-review" });
+        expect(controller.state).toMatchObject({
+          screen: "catalog-export",
+          preview: { yaml: cli.output },
+        });
+        await controller.dispatch({ kind: "export-mode" });
+        await controller.dispatch({ kind: "cancel" });
+        expect(browse()).toEqual(before);
+        expect(browseActions(browse())).toEqual(authorities);
+        await controller.dispatch({ kind: "clear-selection" });
+      }
+      await verify("marketplace-plugin:" + copy.id);
+      await controller.dispatch({ kind: "select" });
+      const child = currentEntries(browse().model).findIndex(
+        (r) => r.key === "plugin:" + copy.id,
+      );
+      expect(child).toBeGreaterThanOrEqual(0);
+      await controller.dispatch({ kind: "point-entry", index: child });
+      await verify("plugin:" + copy.id);
+    }
   }, 30000);
   it("reviews all three owners without the neighboring Plugin", async () => {
     const { inventory, copy } = await threeOwnerInventory();

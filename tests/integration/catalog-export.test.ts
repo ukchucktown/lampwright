@@ -1,3 +1,15 @@
+import type { DisabledEntry } from "../../src/disabled-storage/types.js";
+import { PassThrough } from "node:stream";
+import {
+  TuiController,
+  renderTui,
+  plainTuiTheme,
+  currentEntries,
+} from "../../src/tui/index.js";
+import {
+  parseRawTuiAction,
+  createNodeTuiTerminal,
+} from "../../src/tui/terminal.js";
 import { createHash } from "node:crypto";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { execFile } from "node:child_process";
@@ -8,6 +20,7 @@ import {
   writeFile,
   readFile,
   readdir,
+  rename,
   link,
   symlink,
   rm,
@@ -273,4 +286,202 @@ it("rejects invalid selection and output combinations before a scan", async () =
     expect((await runCli(["export", ...args], { scan })).exitCode).toBe(2);
   }
   expect(scan).not.toHaveBeenCalled();
+});
+
+it("exports a partial group as the CLI does and preserves checks, scope and focus on cancel or failure", async () => {
+  const { scan, env, out, command } = await fixture();
+  const other = join(env.home, ".agents", "skills", "other");
+  await mkdir(other);
+  await writeFile(
+    join(other, "SKILL.md"),
+    "---\nname: other\ndescription: second\n---\n",
+  );
+  const lock = join(env.state, "skills", ".skill-lock.json");
+  const data = JSON.parse(await readFile(lock, "utf8"));
+  data.skills.other = { ...data.skills.lint, skillPath: "other/SKILL.md" };
+  await writeFile(lock, JSON.stringify(data));
+  const exporter = createCatalogExporter({ scan, runner });
+  const control = new TuiController({
+    scan,
+    plan: vi.fn(),
+    execute: vi.fn(),
+    exporter,
+  });
+  await control.start();
+  const frame = () => renderTui(control.state, plainTuiTheme);
+  const open = () =>
+    control.dispatch(
+      parseRawTuiAction(control.state, "\x05", { name: "e", ctrl: true }),
+    );
+  expect(frame()).toContain("ctrl+e export");
+  await open();
+  expect(frame()).toContain("Nothing checked");
+  await control.dispatch({ kind: "select" });
+  expect(control.state).toMatchObject({ stage: "review" });
+  await control.dispatch({ kind: "export-mode" });
+  expect(frame()).toContain("other");
+  await control.dispatch({ kind: "cancel" });
+  const browse = () => {
+    const state = control.state;
+    if (state.screen !== "browse") throw new Error("expected browse");
+    return state;
+  };
+  const entries = currentEntries(browse().model);
+  expect(entries).toHaveLength(2);
+  await control.dispatch({
+    kind: "point-toggle",
+    pane: "entries",
+    index: entries.findIndex((r) => r.name === "lint"),
+  });
+  const initial = browse();
+  const logical = initial.inventory.logicalSkills.find(
+    (r) => r.skill.name === "lint",
+  )!;
+  const cli = await command(
+    "--select",
+    "logical-skill:" + logical.id,
+    "--out",
+    "-",
+  );
+  await open();
+  expect(frame()).toContain("claude-code, universal");
+  expect(frame()).not.toContain("other");
+  expect(control.state).toMatchObject({ preview: { yaml: cli.output } });
+  await control.dispatch({ kind: "export-scope" });
+  await control.dispatch({ kind: "export-scope" });
+  expect(frame()).toContain("Nothing can be exported");
+  await control.dispatch({ kind: "cancel" });
+  expect(browse()).toEqual(initial);
+  expect(await readdir(env.workspace)).toEqual([]);
+  await open();
+  await control.dispatch({ kind: "select" });
+  await control.dispatch({ kind: "append-query", value: out });
+  await control.dispatch({ kind: "select" });
+  await control.dispatch({
+    kind: "viewport",
+    viewport: { rows: 5, columns: 15 },
+  });
+  await control.dispatch({ kind: "confirm" });
+  expect(await readdir(env.workspace)).toEqual([]);
+  await control.dispatch({
+    kind: "viewport",
+    viewport: { rows: 10, columns: 35 },
+  });
+  expect(frame()).toContain("y save file");
+  await writeFile(out, "later");
+  await control.dispatch({ kind: "confirm" });
+  expect(await readFile(out, "utf8")).toBe("later");
+  expect(browse().model.selected).toEqual(initial.model.selected);
+  expect(browse().model.entryIndex).toBe(initial.model.entryIndex);
+  expect(browse().model.notice).toContain("changed");
+});
+
+it("requires a fresh visible confirmation and explicit replacement after typing the path", async () => {
+  const { scan, env, command } = await fixture();
+  const out = join(env.workspace, "qsa.yaml");
+  const input = Object.assign(new PassThrough(), {
+    isTTY: true,
+    setRawMode: () => {},
+  });
+  const output = Object.assign(new PassThrough(), {
+    isTTY: true,
+    rows: 24,
+    columns: 80,
+  });
+  const terminal = createNodeTuiTerminal(
+    input as unknown as NodeJS.ReadStream,
+    output as unknown as NodeJS.WriteStream,
+  );
+  const control = new TuiController({
+    scan,
+    plan: vi.fn(),
+    execute: vi.fn(),
+    exporter: createCatalogExporter({ scan, runner }),
+  });
+  try {
+    await control.start();
+    await control.dispatch({ kind: "toggle-select" });
+    for (const replacement of [false, true]) {
+      await control.dispatch({ kind: "export-review" });
+      await control.dispatch({ kind: "select" });
+      terminal.render(control.state);
+      await control.dispatch({ kind: "append-query", value: out.slice(0, -8) });
+      input.write("qsa.yaml\ryr");
+      for (let i = 0; i < 9; i++)
+        await control.dispatch(await terminal.readAction(control.state));
+      expect(control.state).toMatchObject({ stage: "confirm", path: out });
+      terminal.render(control.state);
+      input.write("s");
+      expect(await terminal.readAction(control.state)).toEqual({
+        kind: "export-scope",
+      });
+      if (replacement) {
+        await control.dispatch({ kind: "confirm" });
+        expect(await readFile(out, "utf8")).toBe("prior");
+      }
+      input.write(replacement ? "r" : "y");
+      await control.dispatch(await terminal.readAction(control.state));
+      expect(await readFile(out, "utf8")).toBe(
+        (await command("--all", "--out", "-")).output,
+      );
+      if (!replacement) await writeFile(out, "prior");
+    }
+  } finally {
+    terminal.close();
+  }
+});
+
+it("keeps a suspended Skill selected in Disabled and explains why a stale lock alone cannot travel", async () => {
+  const { scan, env, folder, linked } = await fixture();
+  const row = (await scan()).installations[0]!;
+  const entry: DisabledEntry = {
+    schemaVersion: 1,
+    id: "stored" as DisabledEntry["id"],
+    suspendedAt: new Date(0).toISOString(),
+    installationIds: [row.id],
+    originalLocation: row.location,
+    skillIdentity: row.identity,
+    ownership: row.ownership,
+    harnessExposures: row.harnessExposures,
+    integrity: { algorithm: "sha256", digest: "a".repeat(64) },
+    operation: { id: "operation", displayNames: [row.skill.name] },
+    restoration: { mode: null, modifiedAt: null },
+  };
+  await rename(linked, join(env.root, "stored-link"));
+  await rename(folder, join(env.root, "stored-skill"));
+  const entries = [entry];
+  const listDisabled = async () => entries;
+  const exporter = createCatalogExporter({
+    scan,
+    runner,
+    suspended: async () => ({
+      entries,
+      environment: {
+        homeDirectory: env.home,
+        workspaceDirectory: env.workspace,
+      },
+    }),
+  });
+  const controller = new TuiController({
+    scan,
+    plan: vi.fn(),
+    execute: vi.fn(),
+    exporter,
+    listDisabled,
+  });
+  await controller.start();
+  await controller.dispatch({ kind: "switch-view", view: "disabled" });
+  await controller.dispatch({ kind: "toggle-select" });
+  const before = controller.state;
+  await controller.dispatch({ kind: "export-review" });
+  expect(renderTui(controller.state, plainTuiTheme)).toContain(
+    "User · universal",
+  );
+  await controller.dispatch({ kind: "cancel" });
+  expect(controller.state).toEqual(before);
+  entries.length = 0;
+  await controller.dispatch({ kind: "export-review" });
+  const frame = renderTui(controller.state, plainTuiTheme);
+  expect(frame).toContain("lint · user · The installed files are missing.");
+  expect(frame).not.toContain(row.id);
 });
