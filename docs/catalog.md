@@ -4,9 +4,9 @@ A Catalog describes what to install on another machine. It records each source
 once and lists the requested targets by scope. The [approved specification](https://github.com/ukchucktown/lampwright/issues/292)
 and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
-**Delivery status.** The document API and CLI export are available on the
-integration branch. Import and the TUI workflows remain future work.
-Export runs no installation command.
+**Delivery status.** The integration branch supports the document API,
+CLI export and CLI import previews. Import requires `--dry-run`. Installation
+and the TUI workflows remain future work.
 
 ## Catalog v1
 
@@ -87,9 +87,8 @@ newline. Comments and input layout do not affect canonical output.
 ```console
 lampwright export --all --scope both --workspace . --out team.yaml --dry-run --json
 lampwright export --select 'plugin:<boundary-id>' --scope user --out team.yaml --yes
-lampwright import team.yaml
 lampwright import team.yaml --all --workspace . --dry-run --json
-lampwright import team.yaml --select '<item-id>' --target codex --scope user --yes
+lampwright import team.yaml --select '<item-id>' --target codex --scope user --dry-run
 ```
 
 **Export.** Choose All or Selected in local Inventory. The CLI requires
@@ -136,7 +135,35 @@ repository for a whole Plugin. A local path or a marketplace repository
 alone cannot establish this source. Unsupported entries appear in the
 report with a reason. Their local selectors stay out of the YAML.
 
-### Import contract
+### Import preview
+
+Run `lampwright import team.yaml --all --workspace . --dry-run --json`
+to compare all assignments with the destination. Use `--select` with an
+`itemId` from the plan to narrow the next preview. Pass each ID as one
+literal argument. Repeat `--target` to restrict the agent list. The
+`--scope` filter accepts `user`, `project` or `both` (default). Supply
+`--workspace` for any selected project assignment.
+
+The preview reads local Inventory, Disabled Storage and the destination
+files. It checks for executables. It starts no Manager, makes no network
+requests, writes no files and saves no approvals.
+
+- Each result lists the actual `readers` and any `prerequisites`.
+  A named Skill assignment that would reach an extra reader gets
+  `extra-readers`. Select `universal` only if you intend to share the Skill.
+- Each action groups assignments for one destination. A `reuse-skill`
+  action needs compatible content. A suspended Skill still counts as
+  installed, but cannot supply active content for a new assignment.
+- The plan lists any required marketplace changes, package trust or
+  revision checks. `network` describes a future installation. A missing
+  Manager can require a pinned `npx` package. The preview skips a pin
+  that it cannot verify.
+
+The browser can use `readCatalogFile` and `catalogRequests` to load the
+assignments. Pass the selected assignments and fresh destination evidence
+to `previewCatalogImport`. An empty selection returns an empty plan.
+
+### Planned interactive import
 
 **Import.** In an interactive terminal, the file argument alone opens the
 two-pane Catalog browser with nothing checked. Local Inventory supplies
@@ -144,11 +171,6 @@ eligibility and reasons. Space toggles eligible descendants, Ctrl+A checks
 all eligible assignments across the Catalog, and Ctrl+U clears them.
 Enter reviews only checked work. A return from review preserves the checks.
 Opening a file again starts a new selection.
-
-For automation, use `--all` or repeat `--select` with exact item IDs from
-the preview. A shell must pass each ID as one literal argument. Optional
-`--target` values and `--scope` restrict the selection. Omission keeps all
-requested assignments for those items. The scope filter defaults to `both` and never changes the original scope.
 
 An interactive review shows the current directory as the default project
 workspace. For unattended requests with project targets, supply

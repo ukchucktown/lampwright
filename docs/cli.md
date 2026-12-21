@@ -1,7 +1,7 @@
 # Non-interactive CLI
 
 The [Catalog CLI contract](./catalog.md#cli-and-tui-contract) describes
-`lampwright export` and the future import command. Existing commands keep
+`lampwright export` and `lampwright import --dry-run`. Existing commands keep
 their output formats.
 
 `lampwright scan`, `disable`, `enable`, `add-agent`, `update`, `remove`, `restore`, and

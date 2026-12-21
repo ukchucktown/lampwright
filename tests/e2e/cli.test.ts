@@ -377,6 +377,22 @@ describe("the built lampwright executable", () => {
     expect((await runBuiltExecutableIn(env, ...exportArgs)).stdout).toBe(
       reference.stdout,
     );
+    const file = join(env.root, "team.yaml");
+    await writeFile(file, reference.stdout);
+    const matching = await runBuiltExecutableIn(
+      env,
+      "import",
+      file,
+      "--all",
+      "--dry-run",
+      "--json",
+    );
+    expect(matching.exitCode, matching.stderr + matching.stdout).toBe(0);
+    expect(JSON.parse(matching.stdout)).toMatchObject({
+      kind: "catalog-import-plan",
+      actions: [],
+      results: [{ status: "unchanged", target: "universal" }],
+    });
     const preview = await runBuiltExecutableIn(env, ...exportArgs, "--dry-run");
     expect(preview.stdout).toBe("");
     expect(preview.stderr).toContain("eligible");

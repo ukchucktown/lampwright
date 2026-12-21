@@ -38,6 +38,7 @@ interface SharedReaders {
   readonly roots: readonly DiscoveryRoot[];
   readonly codexRoot: DiscoveryRoot;
   immediateOnly(root: DiscoveryRoot): boolean;
+  readersAt(directory: string): readonly string[];
   exposedTo(installation: Installation): readonly string[];
 }
 
@@ -206,6 +207,9 @@ export async function sharedReaders(
     gemini: geminiDiscovery,
     roots,
     codexRoot,
+    readersAt(directory) {
+      return locations.get(pathKey(directory))?.additionalReaders ?? [];
+    },
     immediateOnly,
     exposedTo,
   };

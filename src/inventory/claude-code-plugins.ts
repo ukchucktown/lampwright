@@ -2062,7 +2062,9 @@ function absentFileLocation(path: string): ArtifactLocation {
   return { path, canonicalPath: null, artifactType: { kind: "file" } };
 }
 
-function claudeConfigRoot(environment: InventoryScanEnvironment): string {
+export function claudeConfigRoot(
+  environment: InventoryScanEnvironment,
+): string {
   return resolve(
     environment.agentHomeDirectories?.[agentId] ??
       join(environment.homeDirectory, ".claude"),

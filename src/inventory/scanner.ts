@@ -1015,7 +1015,7 @@ async function canonicallyWithinAdapterBase(
   }
 }
 
-async function executablePresent(executable: string): Promise<boolean> {
+export async function executablePresent(executable: string): Promise<boolean> {
   const pathValue = process.env.PATH ?? process.env.Path ?? "";
   const extensions =
     process.platform === "win32"

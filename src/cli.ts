@@ -7,6 +7,8 @@ import {
   updateCounts,
 } from "./display.js";
 
+import { executablePresent } from "./inventory/scanner.js";
+import { importCommand } from "./catalog-import-cli.js";
 import { exportCommand } from "./catalog-cli.js";
 import { terminalText } from "./terminal-text.js";
 import { reviewedCommands } from "./update/marketplace.js";
@@ -151,6 +153,7 @@ Discover and safely manage AI agent skills.
 Usage:
   lampwright [--theme <name>]
   lampwright scan [--json] [--adapter <path>]
+  lampwright import <file> (--all | --select <item-id>...) --dry-run [--scope user|project|both] [--target <agent>...] [--workspace <directory>] [--json]
   lampwright export (--all | --select <selector>...) --out <file|-> [--scope user|project|both] [--workspace <directory>] [--dry-run] [--yes] [--approve <id>] [--json]
   lampwright disable <selector...> [--dry-run] [--yes] [--force] [--json] [--adapter <path>]
   lampwright enable <selector...> [--dry-run] [--yes] [--json] [--adapter <path>]
@@ -191,23 +194,32 @@ export async function runCli(
   argv: readonly string[],
   dependencies: CliDependencies = {},
 ): Promise<CliResult> {
-  if (argv[0] === "export")
-    return exportCommand(
-      argv,
-      async (workspace) =>
-        (await scanWithContext([], [], dependencies, workspace)).inventory,
-      async (workspace) => ({
-        environment: {
-          ...defaultInventoryScanEnvironment(),
-          workspaceDirectory: workspace ?? process.cwd(),
-        },
-        entries: dependencies.listDisabled
-          ? await dependencies.listDisabled()
-          : dependencies.scan
-            ? []
-            : await createProductionDisabledStorage().list(),
-      }),
-    );
+  if (argv[0] === "export" || argv[0] === "import") {
+    const listDisabled =
+      dependencies.listDisabled ??
+      (dependencies.scan
+        ? async () => []
+        : () => createProductionDisabledStorage().list());
+    const scan = async (workspace?: string, runner = systemCommandRunner) =>
+      (await scanWithContext([], [], dependencies, workspace, runner))
+        .inventory;
+    const environment = defaultInventoryScanEnvironment();
+    if (argv[0] === "import")
+      return importCommand(argv, {
+        scan,
+        listDisabled,
+        environment,
+        executablePresent,
+        runner: systemCommandRunner,
+      });
+    return exportCommand(argv, scan, async (workspace) => ({
+      environment: {
+        ...environment,
+        workspaceDirectory: workspace ?? process.cwd(),
+      },
+      entries: await listDisabled(),
+    }));
+  }
   let parsed: Parsed;
   try {
     parsed = parseArguments(argv);
@@ -926,6 +938,7 @@ async function scanWithContext(
   adapterTrusts: readonly AdapterTrustApproval[],
   dependencies: CliDependencies,
   workspace = process.cwd(),
+  commandRunner = systemCommandRunner,
 ): Promise<ScanContext> {
   if (dependencies.scan !== undefined)
     return {
@@ -974,7 +987,7 @@ async function scanWithContext(
       ...defaultInventoryScanEnvironment(),
       workspaceDirectory: workspace,
     },
-    commandRunner: systemCommandRunner,
+    commandRunner,
     adapterCatalog: catalog,
   }).scan({});
   return {
@@ -1383,6 +1396,30 @@ export function formatCliOutput(output: unknown, json: boolean): string {
 function human(output: unknown): string {
   if (typeof output === "string") return output;
   if (!isRecord(output)) return `${String(output)}\n`;
+  if (output.kind === "catalog-import-plan") {
+    const lines = recordList(output.results).map((row) =>
+      [
+        row.status,
+        row.itemId,
+        row.scope,
+        row.target,
+        row.reason,
+        Array.isArray(row.readers) && row.readers.length
+          ? "readers " + row.readers.join(", ")
+          : "",
+        Array.isArray(row.prerequisites) && row.prerequisites.length
+          ? "requires " + row.prerequisites.join(", ")
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+    if (!lines.length) lines.push("No assignments selected.");
+    if (recordList(output.actions).some((a) => a.network))
+      lines.push("Installation would require network access and approval.");
+    lines.push("Preview only. Nothing changed.");
+    return lines.map(terminalText).join("\n") + "\n";
+  }
   if (
     output.kind === "catalog-export-plan" ||
     output.kind === "catalog-export-report"
