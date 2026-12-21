@@ -1,3 +1,5 @@
+import { openCatalog, reviewCatalog } from "./catalog-browser.js";
+import { toggleCatalog } from "./selection.js";
 import { exportAction } from "./catalog-export.js";
 import { browseActions } from "./browse-actions.js";
 import { settleHelp, navigateHelp } from "./help.js";
@@ -100,6 +102,13 @@ export class TuiController {
 
   async start(viewport = this.viewport): Promise<void> {
     try {
+      if (this.dependencies.catalog) {
+        this.stateValue = await openCatalog(
+          this.dependencies.catalog,
+          viewport,
+        );
+        return;
+      }
       const inventory = await this.dependencies.scan();
       let operations: readonly QuarantineOperation[] | undefined;
       let disabledEntries =
@@ -194,6 +203,41 @@ export class TuiController {
           };
           return;
         }
+      }
+      if (state.screen === "catalog-review") {
+        if (action.kind === "cancel") this.stateValue = state.browse;
+        if (action.kind === "quit")
+          this.stateValue = { screen: "done", report: null };
+        return;
+      }
+      if (state.screen === "browse" && state.model.catalog) {
+        if (action.kind === "select-all-eligible") {
+          this.stateValue = {
+            ...state,
+            model: {
+              ...state.model,
+              selected: new Set(state.model.catalog.keys()),
+              notice: null,
+            },
+          };
+        } else if (action.kind === "select") {
+          this.stateValue = await reviewCatalog(
+            this.dependencies.catalog!,
+            state,
+          );
+        } else if (
+          browseCommand(action) ||
+          [
+            "quit",
+            "cancel",
+            "open-search",
+            "open-theme-picker",
+            "open-help",
+          ].includes(action.kind)
+        ) {
+          await this.browseAction(state, action);
+        }
+        return;
       }
       if (
         state.screen === "catalog-export" ||
@@ -897,6 +941,42 @@ export class TuiController {
   }
 
   private searchAction(state: TuiSearchState, action: TuiAction): void {
+    const catalog = state.browse.model.catalog;
+    if (
+      catalog &&
+      (action.kind === "stage-all-search" ||
+        action.kind === "clear-selection" ||
+        action.kind === "toggle-select" ||
+        action.kind === "point-toggle")
+    ) {
+      const current =
+        state.model.results[
+          action.kind === "point-toggle" ? action.index : state.model.index
+        ];
+      const selected =
+        action.kind === "stage-all-search"
+          ? new Set(catalog.keys())
+          : action.kind === "clear-selection"
+            ? new Set<string>()
+            : toggleCatalog(state.browse.model, current ? [current.entry] : [])
+                .selected;
+      this.stateValue = {
+        ...state,
+        browse: {
+          ...state.browse,
+          model: { ...state.browse.model, selected, notice: null },
+        },
+        model: {
+          ...state.model,
+          existing: selected,
+          results: state.model.results.map((r) => ({
+            ...r,
+            existing: selected.has(r.entry.key),
+          })),
+        },
+      };
+      return;
+    }
     if (action.kind === "quit") {
       this.stateValue = { screen: "done", report: null };
       return;

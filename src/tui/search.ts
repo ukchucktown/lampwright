@@ -74,8 +74,12 @@ function projectResults(
   return sections.flatMap((section) =>
     section.entries
       // A Skill-name search includes owned Skills and omits Plugin rows.
-      .filter((entry) => !isPlugin(entry))
-      .filter((entry) => matches(entry.name))
+      .filter((entry) => entry.rowKind !== "catalog-item" && !isPlugin(entry))
+      .filter(
+        (entry) =>
+          matches(entry.name) ||
+          (entry.rowKind === "catalog-assignment" && matches(entry.itemName)),
+      )
       .map((entry) => ({
         entry,
         category: section.label,

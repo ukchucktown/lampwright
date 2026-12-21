@@ -1,3 +1,5 @@
+import type { CatalogImportAssignment } from "../catalog/import.js";
+import type { CatalogBrowser, TuiImportReview } from "./catalog-browser.js";
 import type { TuiExporter, TuiExportState } from "./catalog-export.js";
 import type {
   ApprovalRequirement,
@@ -63,6 +65,7 @@ export interface TuiThemeDependencies {
 }
 
 export interface TuiDependencies {
+  readonly catalog?: CatalogBrowser;
   readonly exporter?: TuiExporter;
   readonly addAgent?: AddAgentModule;
   readonly scan: () => Promise<Inventory>;
@@ -141,6 +144,15 @@ export interface TuiPaneView<Item> {
 export type TuiEntry = EntryFields &
   (
     | { readonly rowKind?: never }
+    | {
+        readonly rowKind: "catalog-item";
+        readonly assignmentKeys: readonly string[];
+      }
+    | {
+        readonly rowKind: "catalog-assignment";
+        readonly parentKey: string;
+        readonly itemName: string;
+      }
     | { readonly rowKind: "plugin"; readonly skillCount?: number }
     | {
         readonly rowKind: "marketplace-plugin";
@@ -206,6 +218,7 @@ export interface TuiSection {
 }
 
 export interface TuiBrowseModel {
+  readonly catalog?: ReadonlyMap<string, CatalogImportAssignment>;
   readonly canExport?: boolean;
   readonly expandedPluginRows?: ReadonlySet<string>;
   readonly sections: readonly TuiSection[];
@@ -506,6 +519,7 @@ export interface TuiDoneState {
 }
 
 export type TuiState =
+  | TuiImportReview
   | TuiExportState
   | TuiLoadingState
   | TuiBrowseState
@@ -530,6 +544,7 @@ export type TuiState =
   | TuiDoneState;
 
 export type TuiAction =
+  | { readonly kind: "select-all-eligible" }
   | { readonly kind: "export-review" }
   | { readonly kind: "export-mode" }
   | { readonly kind: "export-scope" }

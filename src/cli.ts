@@ -9,6 +9,8 @@ import {
 } from "./display.js";
 
 import { executablePresent } from "./inventory/scanner.js";
+import { readCatalogFile } from "./catalog/import.js";
+import { createCatalogPreview } from "./catalog/preview.js";
 import { importCommand } from "./catalog-import-cli.js";
 import { exportCommand } from "./catalog-cli.js";
 import { terminalText } from "./terminal-text.js";
@@ -154,6 +156,7 @@ Discover and safely manage AI agent skills.
 Usage:
   lampwright [--theme <name>]
   lampwright scan [--json] [--adapter <path>]
+  lampwright import <file>
   lampwright import <file> (--all | --select <item-id>...) --dry-run [--scope user|project|both] [--target <agent>...] [--workspace <directory>] [--json]
   lampwright export (--all | --select <selector>...) --out <file|-> [--scope user|project|both] [--workspace <directory>] [--dry-run] [--yes] [--approve <id>] [--json]
   lampwright disable <selector...> [--dry-run] [--yes] [--force] [--json] [--adapter <path>]
@@ -1310,7 +1313,16 @@ export async function resolveStartTheme(input: {
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
-  const tuiLaunch = parseTuiLaunch(argv);
+  const catalogPath =
+    argv[0] === "import" &&
+    argv.length === 2 &&
+    argv[1]?.trim() &&
+    !argv[1].startsWith("-") &&
+    process.stdin.isTTY &&
+    process.stdout.isTTY
+      ? argv[1]
+      : undefined;
+  const tuiLaunch = catalogPath ? { theme: null } : parseTuiLaunch(argv);
   if (tuiLaunch !== null) {
     const preferences = createThemePreferences({
       configDirectory: lampwrightConfigDirectory({
@@ -1333,6 +1345,25 @@ async function main(): Promise<void> {
     const disabledStorage = createProductionDisabledStorage();
     const scanInventory = async () =>
       (await scanWithContext([], [], {})).inventory;
+    let catalog;
+    if (catalogPath) {
+      try {
+        catalog = createCatalogPreview(await readCatalogFile(catalogPath), {
+          environment: defaultInventoryScanEnvironment(),
+          executablePresent,
+          runner: systemCommandRunner,
+          scan: async (workspace, runner) =>
+            (await scanWithContext([], [], {}, workspace, runner)).inventory,
+          listDisabled: () => disabledStorage.list(),
+        });
+      } catch {
+        process.stderr.write(
+          "lampwright: Could not read a valid Catalog. Check the file and its format.\n",
+        );
+        process.exitCode = 2;
+        return;
+      }
+    }
     const outcome = await runTui(
       {
         themes: {
@@ -1341,6 +1372,7 @@ async function main(): Promise<void> {
           list: () => preferences.list(),
           select: (name) => preferences.select(name),
         },
+        ...(catalog ? { catalog } : {}),
         scan: scanInventory,
         exporter: createCatalogExporter({
           scan: scanInventory,

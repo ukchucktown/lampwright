@@ -1,18 +1,11 @@
-import { offlineInventoryRunner } from "./inventory/catalog-destination.js";
+import {
+  createCatalogPreview,
+  type CatalogPreviewDependencies,
+} from "./catalog/preview.js";
+import { catalogRequests, readCatalogFile } from "./catalog/import.js";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import {
-  catalogRequests,
-  previewCatalogImport,
-  readCatalogFile,
-} from "./catalog/import.js";
 import type { CliResult } from "./cli.js";
-import type {
-  InventoryCommandRunner,
-  InventoryScanEnvironment,
-} from "./inventory/types.js";
-import type { Inventory } from "./model/types.js";
-import type { DisabledEntry } from "./disabled-storage/types.js";
 import { ModelValidationError } from "./model/validation.js";
 
 function error(message: string, exitCode = 2): CliResult {
@@ -64,16 +57,7 @@ function parse(argv: readonly string[]) {
 
 export async function importCommand(
   argv: readonly string[],
-  deps: {
-    environment: InventoryScanEnvironment;
-    runner: InventoryCommandRunner;
-    executablePresent: (name: string) => Promise<boolean>;
-    scan: (
-      workspace: string,
-      runner: InventoryCommandRunner,
-    ) => Promise<Inventory>;
-    listDisabled: () => Promise<readonly DisabledEntry[]>;
-  },
+  deps: CatalogPreviewDependencies,
 ): Promise<CliResult> {
   let options;
   const usage =
@@ -114,15 +98,10 @@ export async function importCommand(
       : deps.environment.workspaceDirectory,
   };
   try {
-    const runner = offlineInventoryRunner(deps.runner);
-    const inventory = await deps.scan(environment.workspaceDirectory, runner);
-    const plan = await previewCatalogImport(catalog, selected, {
+    const { plan } = await createCatalogPreview(catalog, {
+      ...deps,
       environment,
-      inventory,
-      runner,
-      entries: await deps.listDisabled(),
-      executablePresent: deps.executablePresent,
-    });
+    }).preview(selected);
     const incomplete =
       !plan.results.length ||
       plan.results.some(

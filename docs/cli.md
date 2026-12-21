@@ -2,7 +2,8 @@
 
 The [Catalog CLI contract](./catalog.md#cli-and-tui-contract) describes
 `lampwright export` and `lampwright import --dry-run`. Existing commands keep
-their output formats.
+their output formats. In an interactive terminal, `lampwright import team.yaml`
+opens the [Catalog browser](./catalog.md#interactive-import).
 
 `lampwright scan`, `disable`, `enable`, `add-agent`, `update`, `remove`, `restore`, and
 `purge` are thin callers of Inventory, Disabled Storage, Planning, Execution, and

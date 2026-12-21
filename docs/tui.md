@@ -6,6 +6,18 @@ and Disabled Storage. Browsing reads immutable Inventory/Disabled values.
 Reviews request complete Removal, Availability, or Update Plans. Confirmation
 passes the exact action approval requirements to Execution.
 
+## Catalog browser
+
+In an interactive terminal, `lampwright import team.yaml` opens the
+[Catalog browser](./catalog.md#interactive-import). It uses the same panes,
+navigation, themes and search as Inventory. The Catalog supplies the rows.
+Local Inventory supplies only the installation evidence.
+
+Space toggles eligible assignments. Ctrl+A selects every eligible assignment
+and Ctrl+U clears all checks, even in search. Enter with checks opens a
+read-only review. Esc returns to the browser. Local management actions and
+view switching remain available only in the regular Inventory session.
+
 ## Layout
 
 The accepted [Session setup extension](./session-setup.md#tui-integration)
