@@ -161,7 +161,30 @@ export async function vercelAgentPaths(
   environment: InventoryScanEnvironment,
   sanitizedName: string,
 ): Promise<readonly VercelAgentPath[]> {
-  const paths = definitions.flatMap((definition) => {
+  const paths = declaredVercelAgentPaths(scope, environment, sanitizedName);
+  if (scope === "project") return paths;
+  const openClawRoot = await firstExistingPath(
+    [".openclaw", ".clawdbot", ".moltbot"].map((name) =>
+      join(environment.homeDirectory, name),
+    ),
+  );
+  return paths.map((candidate) =>
+    candidate.agentId === "openclaw"
+      ? {
+          agentId: "openclaw",
+          path: join(openClawRoot, "skills", sanitizedName),
+        }
+      : candidate,
+  );
+}
+
+/** Static Manager destinations for comparison with preserved suspension paths. */
+export function declaredVercelAgentPaths(
+  scope: "global" | "project",
+  environment: InventoryScanEnvironment,
+  sanitizedName: string,
+): readonly VercelAgentPath[] {
+  return definitions.flatMap((definition) => {
     if (scope === "project") {
       return [
         {
@@ -182,21 +205,6 @@ export async function vercelAgentPaths(
       },
     ];
   });
-  if (scope === "project") return paths;
-
-  const openClawRoot = await firstExistingPath(
-    [".openclaw", ".clawdbot", ".moltbot"].map((name) =>
-      join(environment.homeDirectory, name),
-    ),
-  );
-  return paths.map((candidate) =>
-    candidate.agentId === "openclaw"
-      ? {
-          agentId: candidate.agentId,
-          path: join(openClawRoot, "skills", sanitizedName),
-        }
-      : candidate,
-  );
 }
 
 /**

@@ -1,3 +1,4 @@
+import { parseCatalog } from "../../src/catalog/index.js";
 import { execFile } from "node:child_process";
 import { cp, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -1137,7 +1138,7 @@ describe("Direct Codex Plugins in a shared local marketplace", () => {
     };
   }
   const approved = { grants: [{ kind: "confirmation" as const }] };
-  it("reviews all three owners without the neighboring Plugin", async () => {
+  async function threeOwnerInventory() {
     const { env, runner, root, json, inventory } = await setup();
     const name = "pstack";
     const copy = inventory.plugins.find(
@@ -1197,7 +1198,53 @@ describe("Direct Codex Plugins in a shared local marketplace", () => {
             : runner.run(cmd),
       },
     });
-    const review = planUpdate(await scanner.scan({}), {
+    return { copy, inventory: await scanner.scan({}) };
+  }
+  it("exports whole and individual Plugin assignments with the entry source", async () => {
+    const { inventory, copy } = await threeOwnerInventory();
+    async function select(selector: string, disabled = false) {
+      const result = await runCli(
+        ["export", "--select", selector, "--out", "-"],
+        {
+          scan: async () =>
+            disabled
+              ? {
+                  ...inventory,
+                  plugins: inventory.plugins.map((p) => ({
+                    ...p,
+                    availability: {
+                      ...p.availability,
+                      status: "disabled" as const,
+                    },
+                  })),
+                }
+              : inventory,
+        },
+      );
+      expect(result.exitCode, JSON.stringify(result.output)).toBe(0);
+      return parseCatalog(String(result.output)).items;
+    }
+    const parent = await select("marketplace-plugin:" + copy.id);
+    expect(await select("marketplace-plugin:" + copy.id, true)).toEqual(parent);
+    expect(parent).toEqual([
+      {
+        kind: "plugin",
+        name: "pstack",
+        source: {
+          repository: "backnotprop/pstack",
+          marketplace: "direct-skills",
+        },
+        targets: { user: ["antigravity", "claude-code", "codex"] },
+      },
+    ]);
+    expect(await select("plugin:" + copy.id)).toEqual([
+      { ...parent[0], targets: { user: ["codex"] } },
+    ]);
+    expect(await select("marketplace:" + copy.marketplace!.id)).toHaveLength(2);
+  }, 30000);
+  it("reviews all three owners without the neighboring Plugin", async () => {
+    const { inventory, copy } = await threeOwnerInventory();
+    const review = planUpdate(inventory, {
       target: { kind: "marketplace-plugin", pluginBoundaryId: copy.id },
       force: false,
     });

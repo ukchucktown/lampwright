@@ -7,6 +7,7 @@ import {
   updateCounts,
 } from "./display.js";
 
+import { exportCommand } from "./catalog-cli.js";
 import { terminalText } from "./terminal-text.js";
 import { reviewedCommands } from "./update/marketplace.js";
 import { parseUpdatePlan } from "./update/validation.js";
@@ -124,6 +125,7 @@ export interface CliDependencies {
   ) => Promise<UpdateReport>;
 }
 export interface CliResult {
+  readonly diagnostics?: string;
   readonly exitCode: number;
   readonly output: unknown;
 }
@@ -149,6 +151,7 @@ Discover and safely manage AI agent skills.
 Usage:
   lampwright [--theme <name>]
   lampwright scan [--json] [--adapter <path>]
+  lampwright export (--all | --select <selector>...) --out <file|-> [--scope user|project|both] [--workspace <directory>] [--dry-run] [--yes] [--approve <id>] [--json]
   lampwright disable <selector...> [--dry-run] [--yes] [--force] [--json] [--adapter <path>]
   lampwright enable <selector...> [--dry-run] [--yes] [--json] [--adapter <path>]
   lampwright add-agent <selector> <agent-id> [--dry-run] [--yes] [--json] [--adapter <path>]
@@ -188,6 +191,23 @@ export async function runCli(
   argv: readonly string[],
   dependencies: CliDependencies = {},
 ): Promise<CliResult> {
+  if (argv[0] === "export")
+    return exportCommand(
+      argv,
+      async (workspace) =>
+        (await scanWithContext([], [], dependencies, workspace)).inventory,
+      async (workspace) => ({
+        environment: {
+          ...defaultInventoryScanEnvironment(),
+          workspaceDirectory: workspace ?? process.cwd(),
+        },
+        entries: dependencies.listDisabled
+          ? await dependencies.listDisabled()
+          : dependencies.scan
+            ? []
+            : await createProductionDisabledStorage().list(),
+      }),
+    );
   let parsed: Parsed;
   try {
     parsed = parseArguments(argv);
@@ -905,6 +925,7 @@ async function scanWithContext(
   adapterPaths: readonly string[],
   adapterTrusts: readonly AdapterTrustApproval[],
   dependencies: CliDependencies,
+  workspace = process.cwd(),
 ): Promise<ScanContext> {
   if (dependencies.scan !== undefined)
     return {
@@ -912,7 +933,6 @@ async function scanWithContext(
       newAdapterTrusts: [],
     };
   const home = homedir();
-  const workspace = process.cwd();
   const request = {
     localAdapterPaths: adapterPaths,
     pathBases: {
@@ -950,7 +970,10 @@ async function scanWithContext(
   }
   const inventory = await createInventoryScanner({
     now: () => new Date(),
-    environment: defaultInventoryScanEnvironment(),
+    environment: {
+      ...defaultInventoryScanEnvironment(),
+      workspaceDirectory: workspace,
+    },
     commandRunner: systemCommandRunner,
     adapterCatalog: catalog,
   }).scan({});
@@ -1338,9 +1361,19 @@ async function main(): Promise<void> {
   const result = await runCli(argv);
   const json = argv.includes("--json");
   const output = formatCliOutput(result.output, json);
-  (json || result.exitCode === 0 ? process.stdout : process.stderr).write(
-    output,
-  );
+  const yamlStream =
+    argv[0] === "export" &&
+    (argv.includes("--out=-") ||
+      argv.some(
+        (value, index) => value === "--out" && argv[index + 1] === "-",
+      ));
+  (!json && yamlStream && typeof result.output !== "string"
+    ? process.stderr
+    : json || result.exitCode === 0
+      ? process.stdout
+      : process.stderr
+  ).write(output);
+  if (result.diagnostics) process.stderr.write(result.diagnostics);
   process.exitCode = result.exitCode;
 }
 export function formatCliOutput(output: unknown, json: boolean): string {
@@ -1350,6 +1383,26 @@ export function formatCliOutput(output: unknown, json: boolean): string {
 function human(output: unknown): string {
   if (typeof output === "string") return output;
   if (!isRecord(output)) return `${String(output)}\n`;
+  if (
+    output.kind === "catalog-export-plan" ||
+    output.kind === "catalog-export-report"
+  ) {
+    const lines = recordList(output.results).map((row) =>
+      [row.status, row.itemId, row.scope, row.target, row.reason]
+        .filter(Boolean)
+        .map(String)
+        .join(" "),
+    );
+    if (output.blocked) lines.push("Blocked: " + String(output.blocked));
+    else if (output.kind === "catalog-export-plan") {
+      lines.push("Review the export. Use --yes to save.");
+      for (const approval of (recordList(output.actions)[0]
+        ?.approvals as string[]) ?? [])
+        if (approval !== "confirmation")
+          lines.push("Replace existing file only with --approve " + approval);
+    }
+    return lines.map(terminalText).join("\n") + "\n";
+  }
   if (isInventory(output)) {
     const details = output.plugins.flatMap((plugin) =>
       plugin.antigravity
