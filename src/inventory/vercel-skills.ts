@@ -102,21 +102,45 @@ export interface VercelSkillsScanResult {
   readonly invalidCanonicalRoots: readonly string[];
 }
 
+function readProjectLockDocument(environment: InventoryScanEnvironment) {
+  return readLockDocument(
+    join(environment.workspaceDirectory, "skills-lock.json"),
+    "project",
+    {
+      kind: "workspace",
+      workspacePath: environment.workspaceDirectory,
+    },
+    dirname(vercelCanonicalPath("project", environment, "placeholder")),
+  );
+}
+
+export async function vercelDestinationLock(
+  environment: InventoryScanEnvironment,
+  project: boolean,
+) {
+  const lock = await (project
+    ? readProjectLockDocument(environment)
+    : readGlobalLockDocument(environment));
+  if (lock.kind === "invalid") return "invalid-lock" as const;
+  if (
+    lock.kind === "valid" &&
+    (!lock.document.managerVisible ||
+      !managerSupportsLockVersion(
+        lock.document.format,
+        Number(lock.document.value.version),
+      ))
+  )
+    return "unsupported-lock" as const;
+  return null;
+}
+
 export async function scanVercelSkills(
   environment: InventoryScanEnvironment,
   commandRunner: InventoryCommandRunner,
 ): Promise<VercelSkillsScanResult> {
   const lockResults = await Promise.all([
     readGlobalLockDocument(environment),
-    readLockDocument(
-      join(environment.workspaceDirectory, "skills-lock.json"),
-      "project",
-      {
-        kind: "workspace",
-        workspacePath: environment.workspaceDirectory,
-      },
-      dirname(vercelCanonicalPath("project", environment, "placeholder")),
-    ),
+    readProjectLockDocument(environment),
   ]);
   const locks = lockResults.flatMap((result) =>
     result.kind === "valid" ? [result.document] : [],
@@ -1240,7 +1264,7 @@ async function readGlobalLockDocument(
  * manager cannot see it. Discovery reads either, because the Skills are really
  * installed; only the manager-resolved lock carries removal authority.
  */
-function globalLockCandidates(
+export function globalLockCandidates(
   environment: InventoryScanEnvironment,
 ): readonly { readonly path: string; readonly managerVisible: boolean }[] {
   const homeRelative = join(
@@ -1275,7 +1299,9 @@ async function probeManager(
   }
 }
 
-function supportsPinnedPackage(nodeVersion: string | undefined): boolean {
+export function supportsPinnedPackage(
+  nodeVersion: string | undefined,
+): boolean {
   const [major = 0, minor = 0] = (nodeVersion ?? process.versions.node)
     .split(".")
     .map(Number);

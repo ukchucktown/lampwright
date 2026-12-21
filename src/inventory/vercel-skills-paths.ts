@@ -330,7 +330,7 @@ function agentHomeDirectory(
   return join(environment.homeDirectory, defaults[agentId] ?? `.${agentId}`);
 }
 
-async function detectedAgents(
+export async function detectedAgents(
   environment: InventoryScanEnvironment,
   resolvedByAgent: ReadonlyMap<string, VercelAgentPath>,
 ): Promise<readonly string[]> {

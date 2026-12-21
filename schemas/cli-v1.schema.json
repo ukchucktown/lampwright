@@ -5,6 +5,7 @@
   "oneOf": [
     { "$ref": "#/$defs/inventory" },
     { "$ref": "#/$defs/catalogExportEnvelope" },
+    { "$ref": "#/$defs/catalogImportEnvelope" },
     { "$ref": "#/$defs/addAgentPlanEnvelope" },
     { "$ref": "#/$defs/addAgentReportEnvelope" },
     { "$ref": "#/$defs/addAgentConfirmationEnvelope" },
@@ -96,6 +97,76 @@
               },
               "prerequisites": { "type": "array", "maxItems": 0 },
               "network": { "const": false },
+              "approvals": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "catalogImportEnvelope": {
+      "type": "object",
+      "required": ["schemaVersion", "kind", "planId", "results", "actions"],
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "kind": { "const": "catalog-import-plan" },
+        "planId": { "type": "string", "minLength": 1 },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/catalogAssignment",
+            "type": "object",
+            "required": ["status", "readers", "reason", "prerequisites"],
+            "properties": {
+              "status": {
+                "enum": ["unchanged", "eligible", "blocked", "skipped"]
+              },
+              "reason": { "type": ["string", "null"] },
+              "readers": { "type": "array", "items": { "type": "string" } },
+              "prerequisites": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "scope": { "type": "string" },
+              "target": { "type": "string" }
+            },
+            "unevaluatedProperties": false
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "operation",
+              "assignments",
+              "prerequisites",
+              "network",
+              "approvals"
+            ],
+            "properties": {
+              "operation": {
+                "enum": ["install-skill", "install-plugin", "reuse-skill"]
+              },
+              "assignments": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/catalogAssignment",
+                  "type": "object",
+                  "unevaluatedProperties": false,
+                  "properties": {
+                    "scope": { "type": "string" },
+                    "target": { "type": "string" }
+                  }
+                }
+              },
+              "prerequisites": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "network": { "type": "boolean" },
               "approvals": { "type": "array", "items": { "type": "string" } }
             }
           }

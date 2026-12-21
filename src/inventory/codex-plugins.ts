@@ -502,7 +502,7 @@ function compareIdentifiers(
  * Where Codex keeps the marketplace a Plugin came from: the declared directory
  * for a local marketplace, or its own clone for a Git marketplace.
  */
-function codexMarketplaceRoot(
+export function codexMarketplaceRoot(
   home: string,
   marketplaceName: string,
   marketplace: Record<string, unknown>,
@@ -2006,7 +2006,7 @@ function absentFileLocation(path: string): ArtifactLocation {
   };
 }
 
-function codexHome(environment: InventoryScanEnvironment): string {
+export function codexHome(environment: InventoryScanEnvironment): string {
   return resolve(
     environment.agentHomeDirectories?.[agentId] ??
       join(environment.homeDirectory, ".codex"),
