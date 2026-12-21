@@ -1,4 +1,9 @@
 import {
+  executeCatalogImport,
+  type CatalogExecution,
+} from "./catalog/execute.js";
+import { temporarySkillsPackage } from "./inventory/catalog-destination.js";
+import {
   createCatalogPreview,
   type CatalogPreviewDependencies,
 } from "./catalog/preview.js";
@@ -30,12 +35,15 @@ function parse(argv: readonly string[]) {
       target: { type: "string", multiple: true },
       scope: { type: "string" },
       workspace: { type: "string" },
+      yes: { type: "boolean" },
+      approve: { type: "string", multiple: true },
+      "trust-package": { type: "string" },
       "dry-run": { type: "boolean" },
       json: { type: "boolean" },
     },
   });
   const names = tokens.flatMap((t) =>
-    t.kind === "option" && !["target", "select"].includes(t.name)
+    t.kind === "option" && !["target", "select", "approve"].includes(t.name)
       ? [t.name]
       : [],
   );
@@ -45,23 +53,37 @@ function parse(argv: readonly string[]) {
     names.length !== new Set(names).size ||
     positionals.length !== 1 ||
     !file?.trim() ||
-    !values["dry-run"] ||
+    (values["dry-run"] &&
+      (values.yes || values.approve || values["trust-package"])) ||
+    (values["trust-package"] !== undefined &&
+      values["trust-package"] !== temporarySkillsPackage) ||
     Boolean(all) === Boolean(select.length) ||
     !["user", "both", "project"].includes(scope) ||
     (workspace !== undefined && !workspace.trim()) ||
     [...select, ...target].some((s) => !s.trim())
   )
     return null;
-  return { file, all, select, target, scope, workspace };
+  return {
+    file,
+    all,
+    select,
+    target,
+    scope,
+    workspace,
+    dry: values["dry-run"],
+    confirmed: values.yes === true,
+    approvals: values.approve ?? [],
+    packageTrust: values["trust-package"],
+  };
 }
 
 export async function importCommand(
   argv: readonly string[],
-  deps: CatalogPreviewDependencies,
+  deps: CatalogPreviewDependencies & { execution?: CatalogExecution },
 ): Promise<CliResult> {
   let options;
   const usage =
-    "Use import <file> --dry-run with --all or repeated --select values. Project assignments require --workspace.";
+    "Use import <file> with --all or repeated --select. Omit --yes to preview. Project assignments require --workspace.";
   try {
     options = parse(argv);
   } catch {
@@ -102,7 +124,28 @@ export async function importCommand(
       ...deps,
       environment,
     }).preview(selected);
+    if (options.confirmed && deps.execution) {
+      const report = await executeCatalogImport(
+        file,
+        selected,
+        plan,
+        options,
+        { ...deps, environment },
+        deps.execution,
+      );
+      return {
+        exitCode: report.results.some(
+          (r) => r.status === "failed" || r.status === "unresolved",
+        )
+          ? 1
+          : !selected.length || !report.verified
+            ? 3
+            : 0,
+        output: report,
+      };
+    }
     const incomplete =
+      (!options.dry && plan.actions.length > 0) ||
       !plan.results.length ||
       plan.results.some(
         (r) => r.status === "skipped" || r.status === "blocked",
