@@ -53,6 +53,12 @@ export async function readCatalogFile(filename: string) {
   );
 }
 
+export const catalogAssignmentKey = ({
+  itemId,
+  scope,
+  target,
+}: CatalogImportAssignment) => JSON.stringify([itemId, scope, target]);
+
 export function catalogRequests(catalog: Catalog) {
   return catalog.items.flatMap((item) =>
     (["user", "project"] as const).flatMap((scope) =>
@@ -79,11 +85,9 @@ export async function previewCatalogImport(
   const items = new Map(
     catalog.items.map((item) => [catalogItemId(item), item]),
   );
-  const keyOf = ({ itemId, scope, target }: CatalogImportAssignment) =>
-    JSON.stringify([itemId, scope, target]);
-  const choices = new Set(selected.map(keyOf));
+  const choices = new Set(selected.map(catalogAssignmentKey));
   const requests = catalogRequests(catalog).filter((a) =>
-    choices.has(keyOf(a)),
+    choices.has(catalogAssignmentKey(a)),
   );
   if (requests.length !== choices.size)
     throw new Error("Unknown Catalog assignment");

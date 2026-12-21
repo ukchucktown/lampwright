@@ -34,8 +34,23 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
     label: "Export Catalog",
     note: "Review the checked items or choose All. Select a scope before you save.",
   };
-  const current: HelpSection =
-    view === "trash"
+  const current: HelpSection = browse.model.catalog
+    ? {
+        label: "Catalog",
+        shortcuts: [
+          {
+            key: "enter",
+            label: "Review import",
+            note: "Review only the checked assignments. Esc returns without changing checks.",
+          },
+          {
+            key: "ctrl+a",
+            label: "Select all eligible",
+            note: "Include every eligible assignment, even outside search results and collapsed groups.",
+          },
+        ],
+      }
+    : view === "trash"
       ? {
           label: "Trash",
           shortcuts: [
@@ -124,8 +139,9 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
         {
           key: "←→",
           label: "Focus a list",
-          note:
-            view === "inventory"
+          note: browse.model.catalog
+            ? "Right enters a list or expands an item. Left returns to a parent or collapses the item."
+            : view === "inventory"
               ? "Right enters the list or opens a marketplace Plugin or copy. Left closes it or returns to its parent."
               : "Left focuses sections. Right focuses entries.",
         },
@@ -149,12 +165,16 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
                 note: "Search the current view. Typing a name also opens search.",
               },
             ]),
-        {
-          key: "ctrl+t",
-          label: "Switch views",
-          note: "Cycle through Inventory, Disabled and Trash.",
-          mouse: "Click a view tab.",
-        },
+        ...(browse.model.catalog
+          ? []
+          : [
+              {
+                key: "ctrl+t",
+                label: "Switch views",
+                note: "Cycle through Inventory, Disabled and Trash.",
+                mouse: "Click a view tab.",
+              },
+            ]),
       ],
     },
     {

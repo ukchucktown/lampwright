@@ -499,6 +499,8 @@ function toggleSelect(model: TuiBrowseModel): TuiBrowseModel {
   if (model.focus === "detail") return model;
   const section = currentSection(model);
   if (!section) return model;
+  if (!section.selectable && model.catalog)
+    return { ...model, notice: "No eligible assignments in this group." };
   if (!section.selectable)
     return { ...model, notice: section.label + " cannot be removed here." };
   return toggleRows(model, section, currentEntry(model));

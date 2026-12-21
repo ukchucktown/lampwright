@@ -5,8 +5,8 @@ once and lists the requested targets by scope. The [approved specification](http
 and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
 **Delivery status.** The integration branch supports the document API,
-CLI and terminal UI export, and CLI import previews. Import requires `--dry-run`.
-Installation and the Catalog browser remain future work.
+export and read-only import previews in the terminal UI and CLI. Installation
+remains future work.
 
 ## Catalog v1
 
@@ -87,6 +87,7 @@ newline. Comments and input layout do not affect canonical output.
 ```console
 lampwright export --all --scope both --workspace . --out team.yaml --dry-run --json
 lampwright export --select 'plugin:<boundary-id>' --scope user --out team.yaml --yes
+lampwright import team.yaml
 lampwright import team.yaml --all --workspace . --dry-run --json
 lampwright import team.yaml --select '<item-id>' --target codex --scope user --dry-run
 ```
@@ -175,25 +176,34 @@ requests, writes no files and saves no approvals.
   Manager can require a pinned `npx` package. The preview skips a pin
   that it cannot verify.
 
-The browser can use `readCatalogFile` and `catalogRequests` to load the
-assignments. Pass the selected assignments and fresh destination evidence
-to `previewCatalogImport`. An empty selection returns an empty plan.
+### Interactive import
 
-### Planned interactive import
+In an interactive terminal, run `lampwright import team.yaml`. The browser
+starts with nothing checked. It groups Skills by source and Plugins by
+marketplace or direct source. The detail pane explains why an assignment
+is eligible, installed, unavailable or blocked. Each group shows how many
+eligible assignments you checked. For example, `1/2` means you checked one
+of the two eligible assignments. Unavailable and installed assignments do
+not count toward that total.
 
-**Import.** In an interactive terminal, the file argument alone opens the
-two-pane Catalog browser with nothing checked. Local Inventory supplies
-eligibility and reasons. Space toggles eligible descendants, Ctrl+A checks
-all eligible assignments across the Catalog, and Ctrl+U clears them.
-Enter reviews only checked work. A return from review preserves the checks.
-Opening a file again starts a new selection.
+| Key | Effect |
+| --- | --- |
+| Left and Right | Expand or collapse an item, or move between a parent and its assignments. |
+| Space | Toggle the eligible assignments under a group or item, or one eligible assignment. |
+| Ctrl+A | Check all eligible assignments, including those outside the search results and in collapsed groups. |
+| Ctrl+U | Clear all checks throughout the Catalog. |
+| `/` | Search assignments by name. Press Esc to close search and keep your checks. |
+| Enter | With checks, refresh the destination evidence and review only the chosen assignments. |
+| Esc in review | Return to the same position with your checks intact. |
 
-An interactive review shows the current directory as the default project
-workspace. For unattended requests with project targets, supply
-`--workspace <directory>` on the relevant machine. Missing selectors or
-a missing workspace in this mode are usage errors. An explicit empty
-selection never implies All. A user can adjust assignments in a review
-and request a fresh plan. The input file stays unchanged.
+The review uses the current directory for project assignments. It shows
+the proposed changes, readers and prerequisites. To adjust the selection,
+return to the browser and repeat the review. This operation changes no
+files and grants no approvals. Each new session starts unchecked.
+
+The browser and CLI use `createCatalogPreview` with a validated Catalog.
+Each call to `preview` reads the destination again and passes the selected
+assignments to `previewCatalogImport`. An empty selection returns an empty plan.
 
 ### Installation authority
 

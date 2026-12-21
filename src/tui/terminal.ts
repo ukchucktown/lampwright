@@ -179,6 +179,7 @@ export function mouseAction(
     return { kind: "point-search-result", index: hit.index };
   }
   if (
+    state.screen === "catalog-review" ||
     state.screen === "catalog-export" ||
     state.screen === "plan" ||
     state.screen === "report" ||
@@ -202,7 +203,12 @@ export function mouseAction(
       ? { kind: "move", delta: (report.button & 1) === 0 ? -1 : 1 }
       : { kind: "noop" };
   if (state.screen !== "browse") return { kind: "noop" };
-  if (report.pressed && report.row === 1 && (report.button & 3) === 0) {
+  if (
+    !state.model.catalog &&
+    report.pressed &&
+    report.row === 1 &&
+    (report.button & 3) === 0
+  ) {
     const tabs = browseTabHitboxes(state);
     if (inColumns(report.column, tabs.inventory))
       return { kind: "switch-view", view: "inventory" };
@@ -400,6 +406,8 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     return { kind: "noop" };
   }
   if (state.screen === "browse") {
+    if (state.model.catalog && value === "all")
+      return { kind: "select-all-eligible" };
     if (value === "") return { kind: "select" };
     if (value === "up" || value === "k") return { kind: "move", delta: -1 };
     if (value === "down" || value === "j") return { kind: "move", delta: 1 };
@@ -429,7 +437,7 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     if (value === "quit" || value === "q") return { kind: "quit" };
     if (state.view === "trash") return { kind: "noop" };
     if (value === "export" || value === "ctrl+e")
-      return { kind: "export-review" };
+      return state.model.catalog ? { kind: "noop" } : { kind: "export-review" };
     if (value === "add-agent" || value === "+") return { kind: "add-agent" };
     if (value === "update" || value === "u") return { kind: "update-review" };
     if (value === "disable" || value === "d")
@@ -445,6 +453,15 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     if (value.startsWith("/"))
       return { kind: "append-query", value: value.slice(1) };
     return { kind: "append-query", value };
+  }
+  if (state.screen === "catalog-review") {
+    if (value === "quit" || value === "q") return { kind: "quit" };
+    if (value === "cancel" || value === "back") return { kind: "cancel" };
+    if (value === "up" || value === "down")
+      return { kind: "move", delta: value === "up" ? -1 : 1 };
+    if (value === "pageup" || value === "pagedown")
+      return { kind: "page", delta: value === "pageup" ? -1 : 1 };
+    return { kind: "noop" };
   }
   if (state.screen === "catalog-export") {
     if (value === "cancel" || value === "back") return { kind: "cancel" };
@@ -856,6 +873,15 @@ export function parseRawTuiAction(
 ): TuiAction {
   if (resizeOnlyViewport(state)) return hiddenKey(state, text, key);
   if (key.ctrl && key.name === "c") return { kind: "quit" };
+  if (state.screen === "catalog-review") {
+    if (key.name === "escape") return { kind: "cancel" };
+    if (text === "q") return { kind: "quit" };
+    if (key.name === "up" || key.name === "down")
+      return { kind: "move", delta: key.name === "up" ? -1 : 1 };
+    if (key.name === "pageup" || key.name === "pagedown")
+      return { kind: "page", delta: key.name === "pageup" ? -1 : 1 };
+    return { kind: "noop" };
+  }
   if (state.screen === "catalog-export") {
     if (key.name === "escape") return { kind: "cancel" };
     if (key.name === "return" || key.name === "enter")
@@ -913,6 +939,14 @@ export function parseRawTuiAction(
   if (key.name === "down" && !key.shift) return { kind: "move", delta: 1 };
   if (state.screen === "browse") {
     if (key.name === "escape") return { kind: "cancel" };
+    if (state.model.catalog && key.ctrl && key.name === "a")
+      return { kind: "select-all-eligible" };
+    if (
+      state.model.catalog &&
+      key.ctrl &&
+      (key.name === "t" || key.name === "e")
+    )
+      return { kind: "noop" };
     if (key.ctrl && key.name === "e" && state.view !== "trash")
       return { kind: "export-review" };
     if (key.ctrl && key.name === "p") return { kind: "open-theme-picker" };
