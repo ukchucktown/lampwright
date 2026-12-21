@@ -2,7 +2,7 @@
 
 **One feature, one final pull request.** The maintainer approved the [product specification](https://github.com/ukchucktown/lampwright/issues/292). The complete transfer must pass verification. The maintainer then decides whether to merge the exact commit.
 
-Start with [Define the Catalog contract and installation boundary](https://github.com/ukchucktown/lampwright/issues/293). The [decision map](https://github.com/ukchucktown/lampwright/issues/278) holds the research and background. The implementation issues below belong to the feature itself.
+The [Catalog contract](https://github.com/ukchucktown/lampwright/issues/293) and [test separation](https://github.com/ukchucktown/lampwright/issues/306) precede export and destination preview. The [decision map](https://github.com/ukchucktown/lampwright/issues/278) holds the research and background. The implementation issues below belong to the feature itself.
 
 ## Delivery rules
 
@@ -13,14 +13,15 @@ Start with [Define the Catalog contract and installation boundary](https://githu
 
 ## Work in dependency order
 
-The table lists prerequisites, not priority. Follow the GitHub links for acceptance criteria. The export path and the destination preview can proceed independently once the contract is clear.
+The table lists prerequisites, not priority. Follow the GitHub links for acceptance criteria. The export path and the destination preview can proceed independently after both prerequisites close.
 
 | Implementation issue | Requires | What the user can verify |
 | --- | --- | --- |
 | [Define the Catalog contract and installation boundary](https://github.com/ukchucktown/lampwright/issues/293) | None | One YAML model preserves source, scope and targets. The product spec defines limited installation authority before code changes. |
-| [Export a reproducible YAML Catalog from the CLI](https://github.com/ukchucktown/lampwright/issues/294) | [Contract](https://github.com/ukchucktown/lampwright/issues/293) | All and Selected export reproducible assignments. Exclusions appear before save. |
+| [Separate test suites and prune redundant coverage](https://github.com/ukchucktown/lampwright/issues/306) | [Contract](https://github.com/ukchucktown/lampwright/issues/293) | [Focused local tests](./testing.md) support development. Integrated acceptance still uses the full platform matrix. |
+| [Export a reproducible YAML Catalog from the CLI](https://github.com/ukchucktown/lampwright/issues/294) | [Contract](https://github.com/ukchucktown/lampwright/issues/293), [Test separation](https://github.com/ukchucktown/lampwright/issues/306) | All and Selected export reproducible assignments. Exclusions appear before save. |
 | [Export the current Inventory selection in the TUI](https://github.com/ukchucktown/lampwright/issues/295) | [CLI export](https://github.com/ukchucktown/lampwright/issues/294) | Existing checkboxes export the same selection as the CLI. |
-| [Preview Catalog assignments against the destination](https://github.com/ukchucktown/lampwright/issues/296) | [Contract](https://github.com/ukchucktown/lampwright/issues/293) | A local dry run explains eligible, installed, unavailable and conflicting assignments. |
+| [Preview Catalog assignments against the destination](https://github.com/ukchucktown/lampwright/issues/296) | [Contract](https://github.com/ukchucktown/lampwright/issues/293), [Test separation](https://github.com/ukchucktown/lampwright/issues/306) | A local dry run explains eligible, installed, unavailable and conflicting assignments. |
 | [Browse a Catalog and select eligible assignments](https://github.com/ukchucktown/lampwright/issues/297) | [Destination preview](https://github.com/ukchucktown/lampwright/issues/296) | Opening a file starts unchecked. Ctrl+A selects eligible assignments across the Catalog. |
 | [Install and verify a standalone Skill through Vercel’s skills CLI](https://github.com/ukchucktown/lampwright/issues/298) | [Destination preview](https://github.com/ukchucktown/lampwright/issues/296) | A reviewed standalone Skill transfer succeeds and a repeat makes no writes. |
 | [Confirm a selective import and report results in the TUI](https://github.com/ukchucktown/lampwright/issues/299) | [Catalog browser](https://github.com/ukchucktown/lampwright/issues/297), [Skill install](https://github.com/ukchucktown/lampwright/issues/298) | Only checked assignments and approved prerequisites reach execution. |

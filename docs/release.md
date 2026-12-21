@@ -41,6 +41,10 @@ workflow checks the canonical public repository before it requests provenance.
 
 ## Automated evidence
 
+The [test guide](./testing.md) describes the local and CI suites. Release
+candidates and publication always run the full suite and package audit.
+A successful affected run alone cannot qualify a release.
+
 `npm run pack:check` builds from source, asks npm for the dry-run pack list, and
 fails unless exactly one package and only files within the documented allowlist
 are returned. It accepts the npm 11 result array and npm 12 lifecycle object,
@@ -75,44 +79,44 @@ the job installs the package and checks the CLI with `--version` and
 
 | Specification acceptance criterion | Evidence |
 | --- | --- |
-| 1. `npx` on macOS, Linux, Windows | The CI matrix runs Node 20/22/24 on all three systems; built-executable tests are in [`tests/cli.test.ts`](../tests/cli.test.ts), and `pack:check` verifies the npm bin. |
-| 2. Zero-footprint generic, Vercel, Claude Code, Codex, Gemini Inventory | [`tests/inventory.test.ts`](../tests/inventory.test.ts), [`tests/vercel-skills.test.ts`](../tests/vercel-skills.test.ts), [`tests/claude-code-plugins.test.ts`](../tests/claude-code-plugins.test.ts), [`tests/codex-plugins.test.ts`](../tests/codex-plugins.test.ts), and [`tests/gemini-cli.test.ts`](../tests/gemini-cli.test.ts). |
-| 3. TUI fuzzy search and logical/physical selection | [`tests/tui.test.ts`](../tests/tui.test.ts). |
-| 4. Ownership, dependency, Plugin impact, Git, exact actions | [`tests/planning.test.ts`](../tests/planning.test.ts) plus the plan rendering interactions in [`tests/tui.test.ts`](../tests/tui.test.ts). |
-| 5. Supported Owner removal | Managed success suites in every built-in adapter test and the overlapping path in [`tests/end-to-end.test.ts`](../tests/end-to-end.test.ts). |
-| 6. No silent fallback | Execution and adapter failure suites, plus the two-plan assertion in [`tests/end-to-end.test.ts`](../tests/end-to-end.test.ts). |
-| 7. Brute-force Quarantine and restore | [`tests/quarantine.test.ts`](../tests/quarantine.test.ts) and the real fallback/restore path in [`tests/end-to-end.test.ts`](../tests/end-to-end.test.ts). |
-| 8. Git and System Skill immutability, including force | [`tests/inventory.test.ts`](../tests/inventory.test.ts), [`tests/planning.test.ts`](../tests/planning.test.ts), and [`tests/execution.test.ts`](../tests/execution.test.ts). |
-| 9. Local JSONC Adapters | Schema, compilation, trust, and Inventory integration in [`tests/adapter.test.ts`](../tests/adapter.test.ts) and [`tests/inventory.test.ts`](../tests/inventory.test.ts). |
-| 10. Stable non-interactive JSON | Schema validation and deterministic snapshots in [`tests/cli.test.ts`](../tests/cli.test.ts). |
-| 11. Final rescan verification | Fresh-plan, rescan-error, and verification branches in [`tests/execution.test.ts`](../tests/execution.test.ts). |
-| 12. Unrelated artifacts untouched | Adapter safety suites and the overlapping dry-run, managed, and fallback snapshots in [`tests/end-to-end.test.ts`](../tests/end-to-end.test.ts). |
-| 13. Native and suspended Disable can be enabled | User and workspace Codex/Claude/Gemini round-trips and generic suspension in [`tests/availability-planning-execution.test.ts`](../tests/availability-planning-execution.test.ts); artifact types and recovery in [`tests/disabled-storage.test.ts`](../tests/disabled-storage.test.ts). |
+| 1. `npx` on macOS, Linux, Windows | The CI matrix runs Node 20/22/24 on all three systems; built-executable tests are in [`tests/e2e/cli.test.ts`](../tests/e2e/cli.test.ts), and `pack:check` verifies the npm bin. |
+| 2. Zero-footprint generic, Vercel, Claude Code, Codex, Gemini Inventory | [`tests/integration/inventory.test.ts`](../tests/integration/inventory.test.ts), [`tests/integration/vercel-skills.test.ts`](../tests/integration/vercel-skills.test.ts), [`tests/integration/claude-code-plugins.test.ts`](../tests/integration/claude-code-plugins.test.ts), [`tests/integration/codex-plugins.test.ts`](../tests/integration/codex-plugins.test.ts), and [`tests/integration/gemini-cli.test.ts`](../tests/integration/gemini-cli.test.ts). |
+| 3. TUI name search and selection | [`tests/integration/tui.test.ts`](../tests/integration/tui.test.ts). |
+| 4. Ownership, dependency, Plugin impact, Git, exact actions | [`tests/unit/planning.test.ts`](../tests/unit/planning.test.ts) plus the plan rendering interactions in [`tests/integration/tui.test.ts`](../tests/integration/tui.test.ts). |
+| 5. Supported Owner removal | Managed success suites in every built-in adapter test and the overlapping path in [`tests/e2e/end-to-end.test.ts`](../tests/e2e/end-to-end.test.ts). |
+| 6. No silent fallback | Execution and adapter failure suites, plus the two-plan assertion in [`tests/e2e/end-to-end.test.ts`](../tests/e2e/end-to-end.test.ts). |
+| 7. Brute-force Quarantine and restore | [`tests/integration/quarantine.test.ts`](../tests/integration/quarantine.test.ts) and the real fallback/restore path in [`tests/e2e/end-to-end.test.ts`](../tests/e2e/end-to-end.test.ts). |
+| 8. Git and System Skill immutability, including force | [`tests/integration/inventory.test.ts`](../tests/integration/inventory.test.ts), [`tests/unit/planning.test.ts`](../tests/unit/planning.test.ts), and [`tests/unit/execution.test.ts`](../tests/unit/execution.test.ts). |
+| 9. Local JSONC Adapters | Schema, compilation, trust, and Inventory integration in [`tests/integration/adapter.test.ts`](../tests/integration/adapter.test.ts) and [`tests/integration/inventory.test.ts`](../tests/integration/inventory.test.ts). |
+| 10. Stable non-interactive JSON | Schema validation and deterministic snapshots in [`tests/integration/cli.test.ts`](../tests/integration/cli.test.ts). |
+| 11. Final rescan verification | Fresh-plan, rescan-error, and verification branches in [`tests/unit/execution.test.ts`](../tests/unit/execution.test.ts). |
+| 12. Unrelated artifacts untouched | Adapter safety suites and the overlapping dry-run, managed, and fallback snapshots in [`tests/e2e/end-to-end.test.ts`](../tests/e2e/end-to-end.test.ts). |
+| 13. Native and suspended Disable can be enabled | User and workspace Codex/Claude/Gemini round-trips and generic suspension in [`tests/integration/availability-planning-execution.test.ts`](../tests/integration/availability-planning-execution.test.ts); artifact types and recovery in [`tests/integration/disabled-storage.test.ts`](../tests/integration/disabled-storage.test.ts). |
 
 ## Antigravity release checks
 
 | Behavior | Evidence |
 | --- | --- |
-| Shared Skills retain the correct harnesses and Codex status. | [Shared reader tests](../tests/shared-readers.test.ts) |
-| User Plugins keep their bundled resources together. Workspace Plugins remain read-only. | [Plugin lifecycle tests](../tests/antigravity-plugins.test.ts) |
-| Update preserves the selected source, availability, and clean baseline. | [Update tests](../tests/antigravity-update.test.ts) |
-| Only a verified Update can replace an Antigravity Plugin clone. | [Git checkout tests](../tests/antigravity-checkout.test.ts) |
-| A combined Update reports each copy and any other affected Codex Plugins. | [Marketplace tests](../tests/codex-marketplace-update.test.ts) |
+| Shared Skills retain the correct harnesses and Codex status. | [Shared reader tests](../tests/integration/shared-readers.test.ts) |
+| User Plugins keep their bundled resources together. Workspace Plugins remain read-only. | [Plugin lifecycle tests](../tests/integration/antigravity-plugins.test.ts) |
+| Update preserves the selected source, availability, and clean baseline. | [Update tests](../tests/integration/antigravity-update.test.ts) |
+| Only a verified Update can replace an Antigravity Plugin clone. | [Git checkout tests](../tests/integration/antigravity-checkout.test.ts) |
+| A combined Update reports each copy and any other affected Codex Plugins. | [Marketplace tests](../tests/integration/codex-marketplace-update.test.ts) |
 
 ## Availability evidence matrix
 
 | Availability risk or outcome | Evidence |
 | --- | --- |
-| User and workspace Native round-trip | Codex, Claude Code, and Gemini loops in [`tests/availability-planning-execution.test.ts`](../tests/availability-planning-execution.test.ts), preserving comments, CRLF, unrelated values, and applicable document scope. |
-| Suspended file, directory, link, broken link, and junction | Real temporary filesystem and neutral Windows-junction seam cases in [`tests/disabled-storage.test.ts`](../tests/disabled-storage.test.ts). |
-| Case and cross-volume behavior | Host-sensitive case collision plus verified-copy/no-cross-volume-rename cases in [`tests/disabled-storage.test.ts`](../tests/disabled-storage.test.ts). |
-| Zero-footprint scan, browse, plan, and dry run | Inventory zero-footprint in [`tests/inventory.test.ts`](../tests/inventory.test.ts), Disabled list/preview in [`tests/disabled-storage.test.ts`](../tests/disabled-storage.test.ts), TUI browse/review in [`tests/tui-disabled.test.ts`](../tests/tui-disabled.test.ts), and CLI dry run in [`tests/cli-availability.test.ts`](../tests/cli-availability.test.ts). |
-| Absolute force-resistant protection | Ownership, Plugin/System, Git/configuration protection, reoccupied paths, same-name collisions, and dependency force boundaries in [`tests/availability-planning-execution.test.ts`](../tests/availability-planning-execution.test.ts). |
-| Unrelated settings and owned state | Native round-trips preserve comments and unrelated settings; force-resistant fixtures keep unrelated Skills, Plugin/System identities, Manager ownership, occupied replacements, and protected configuration untouched in [`tests/availability-planning-execution.test.ts`](../tests/availability-planning-execution.test.ts). |
-| Races, stale/forged plans, collisions, integrity | Availability execution and Disabled recovery suites in [`tests/availability-planning-execution.test.ts`](../tests/availability-planning-execution.test.ts) and [`tests/disabled-storage.test.ts`](../tests/disabled-storage.test.ts). |
-| Partial branches and final rescan failure | Independent/dependent action scheduling and typed rescan failure reports in [`tests/availability-planning-execution.test.ts`](../tests/availability-planning-execution.test.ts). |
-| CLI JSON and every TUI state | Schema/envelope/exit-code coverage in [`tests/cli-availability.test.ts`](../tests/cli-availability.test.ts) and Disabled browse/review/execution/report/navigation in [`tests/tui-disabled.test.ts`](../tests/tui-disabled.test.ts). |
-| Public exports, package, schemas, platform matrix | `pack:check`, [`tests/release-readiness.test.ts`](../tests/release-readiness.test.ts), and Node 20/22/24 on Ubuntu/macOS/Windows in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). |
+| User and workspace Native round-trip | Codex, Claude Code, and Gemini loops in [`tests/integration/availability-planning-execution.test.ts`](../tests/integration/availability-planning-execution.test.ts), preserving comments, CRLF, unrelated values, and applicable document scope. |
+| Suspended file, directory, link, broken link, and junction | Real temporary filesystem and neutral Windows-junction seam cases in [`tests/integration/disabled-storage.test.ts`](../tests/integration/disabled-storage.test.ts). |
+| Case and cross-volume behavior | Host-sensitive case collision plus verified-copy/no-cross-volume-rename cases in [`tests/integration/disabled-storage.test.ts`](../tests/integration/disabled-storage.test.ts). |
+| Zero-footprint scan, browse, plan, and dry run | Inventory zero-footprint in [`tests/integration/inventory.test.ts`](../tests/integration/inventory.test.ts), Disabled list/preview in [`tests/integration/disabled-storage.test.ts`](../tests/integration/disabled-storage.test.ts), TUI browse/review in [`tests/integration/tui-disabled.test.ts`](../tests/integration/tui-disabled.test.ts), and CLI dry run in [`tests/integration/cli-availability.test.ts`](../tests/integration/cli-availability.test.ts). |
+| Absolute force-resistant protection | Ownership, Plugin/System, Git/configuration protection, reoccupied paths, same-name collisions, and dependency force boundaries in [`tests/integration/availability-planning-execution.test.ts`](../tests/integration/availability-planning-execution.test.ts). |
+| Unrelated settings and owned state | Native round-trips preserve comments and unrelated settings; force-resistant fixtures keep unrelated Skills, Plugin/System identities, Manager ownership, occupied replacements, and protected configuration untouched in [`tests/integration/availability-planning-execution.test.ts`](../tests/integration/availability-planning-execution.test.ts). |
+| Races, stale/forged plans, collisions, integrity | Availability execution and Disabled recovery suites in [`tests/integration/availability-planning-execution.test.ts`](../tests/integration/availability-planning-execution.test.ts) and [`tests/integration/disabled-storage.test.ts`](../tests/integration/disabled-storage.test.ts). |
+| Partial branches and final rescan failure | Independent/dependent action scheduling and typed rescan failure reports in [`tests/integration/availability-planning-execution.test.ts`](../tests/integration/availability-planning-execution.test.ts). |
+| CLI JSON and every TUI state | Schema/envelope/exit-code coverage in [`tests/integration/cli-availability.test.ts`](../tests/integration/cli-availability.test.ts) and Disabled browse/review/execution/report/navigation in [`tests/integration/tui-disabled.test.ts`](../tests/integration/tui-disabled.test.ts). |
+| Public exports, package, schemas, platform matrix | `pack:check`, [`tests/integration/release-readiness.test.ts`](../tests/integration/release-readiness.test.ts), and Node 20/22/24 on Ubuntu/macOS/Windows in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). |
 
 The issue #15 fixture additionally exercises same-name generic, Manager-owned,
 and Plugin-owned Installations; missing Manager/ephemeral acquisition; managed
@@ -128,7 +132,7 @@ Run this from a clean checkout:
 
 ```console
 npm ci
-npx vitest run tests/end-to-end.test.ts -t "keeps scan and dry-run completely read-only"
+npm run test:e2e -- -t "keeps scan and dry-run completely read-only"
 ```
 
 The test builds only temporary homes, workspaces, state roots, caches, Manager
