@@ -55,7 +55,11 @@
     "prepack": "npm run build",
     "release:candidate": "npm run pack:check && node scripts/create-release-candidate.mjs",
     "verify:published": "node scripts/verify-published-package.mjs",
-    "test": "npm run build && vitest run",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit/",
+    "test:integration": "vitest run tests/integration/",
+    "test:e2e": "vitest run tests/e2e/",
+    "test:affected": "node scripts/test-affected.mjs",
     "typecheck": "tsc --project tsconfig.json",
     "test:linux": "node scripts/test-linux.mjs"
   },

@@ -341,6 +341,13 @@ developer's real paths.
 
 ### Vercel Update evidence
 
+`defaultInventoryScanEnvironment()` supplies the machine paths that the
+Vercel Manager checks for Codex, MiniMax, ZCode and Devin. A caller that
+supplies its own `InventoryScanEnvironment` controls those probes through
+`vercelSystemPaths`. Omit a path to exclude that signal. This keeps host
+tools outside isolated fixtures. The Codex Plugin scanner still uses its
+own system configuration directory.
+
 Inventory emits Managed Update evidence only for a complete active Vercel
 record with a supported source type. A direct operation uses the installed
 `skills` executable. If that executable is absent, a global operation can use

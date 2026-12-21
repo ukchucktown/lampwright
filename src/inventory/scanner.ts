@@ -125,6 +125,12 @@ export function defaultInventoryScanEnvironment(): InventoryScanEnvironment {
     }),
     stateDirectory: process.env.XDG_STATE_HOME || null,
     cacheDirectory: process.env.XDG_CACHE_HOME || join(homeDirectory, ".cache"),
+    vercelSystemPaths: {
+      codex: "/etc/codex",
+      minimax: "/Applications/MiniMax Code.app",
+      zcode: "/Applications/ZCode.app",
+      devin: "/opt/.devin",
+    },
     codexSystemConfigDirectory:
       process.platform === "win32"
         ? join(process.env.ProgramData || "C:\\ProgramData", "OpenAI", "Codex")

@@ -15,6 +15,7 @@ instead of adding undocumented behavior.
    or Adapter interface. The CLI and terminal UI remain thin callers.
 4. Add observable tests through those interfaces using isolated temporary
    homes, workspaces, state directories, caches, and fake command runners.
+   Follow the [test guide](./docs/testing.md) for placement and focused runs.
 5. Update public documentation and JSON schemas when an interface changes.
 6. Run every local quality gate before opening a pull request:
 

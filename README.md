@@ -236,7 +236,9 @@ the format of a theme file, and the order in which Lampwright selects a theme.
 
 ## Development
 
-Node.js 20 or newer is required.
+Use Node.js 20 or newer. During development, run `npm run test:affected`
+or choose a [test suite](./docs/testing.md). For full validation, run the
+commands below.
 
 ```console
 npm ci
@@ -256,8 +258,11 @@ npx --no-install lampwright --help
 npx --no-install lampwright --version
 ```
 
-CI runs the complete gate and package audit on Node 20, 22, and 24 across
-macOS, Linux, and Windows. Release preparation never authorizes npm publication,
+CI runs affected tests and end-to-end workflows on routine pull requests.
+Integration, main and release checks use the full suite. The CI matrix covers
+Node 20, 22 and 24 across macOS, Linux and Windows.
+
+Release preparation never authorizes npm publication,
 a Git tag, or a GitHub release. Follow the manual checklist in
 [`docs/release.md`](./docs/release.md).
 
