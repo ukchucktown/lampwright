@@ -83,6 +83,8 @@ const reasons: Record<string, string> = {
   "invalid-workspace":
     "Choose an existing workspace without linked directories.",
   "unsupported-target": "This agent has no supported install route.",
+  "plugin-name-mismatch": "The Plugin name does not match its source manifest.",
+  "unsupported-codex-source": "Codex needs a verified GitHub source on main.",
   "unsupported-source": "This Plugin needs a marketplace.",
   "unsupported-scope": "The installer cannot preserve this scope.",
   "extra-readers": "A shared install would reach additional agents.",
@@ -271,7 +273,7 @@ export async function reviewCatalog(
     const supported = plan.actions.filter(
       (a) =>
         a.operation !== "install-plugin" ||
-        a.assignments[0]?.target === "claude-code",
+        ["claude-code", "codex"].includes(a.assignments[0]!.target),
     );
     const grants = new Set(supported.flatMap((a) => a.approvals));
     const activations = [...grants].filter((g) => g.startsWith("activate-"));
@@ -291,7 +293,7 @@ export async function reviewCatalog(
       );
     if (activations.length)
       lines.push(
-        "Claude Code may activate the listed Plugins, including hooks. Dependencies stop installation.",
+        "The selected agents may activate the listed Plugins, including hooks. Dependencies stop installation.",
       );
     if (supported.length < plan.actions.length)
       lines.push(

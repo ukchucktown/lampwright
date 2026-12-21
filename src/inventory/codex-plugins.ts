@@ -70,7 +70,7 @@ import type {
 const agentId = "codex";
 const safeMarketplaceName = /^[A-Za-z0-9_-]+$/;
 const safeVersion = /^[A-Za-z0-9._+-]+$/;
-const agentPluginSchema =
+export const agentPluginSchema =
   "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const agentPluginSchemaPrefix = "https://agent-plugins.org/schemas/";
 const manifestPaths = [
@@ -220,7 +220,7 @@ export async function scanCodexPlugins(
 }
 
 /** A named upgrade uses Codex's effective configuration, including machine policy. */
-async function supplementalConfigIssue(
+export async function supplementalConfigIssue(
   environment: InventoryScanEnvironment,
   home: string,
 ): Promise<string | null> {
@@ -1399,7 +1399,7 @@ async function pluginResources(input: {
   return resources.sort((left, right) => compareText(left.id, right.id));
 }
 
-async function readPluginManifest(
+export async function readPluginManifest(
   root: string,
   commandRunner: InventoryCommandRunner,
 ): Promise<PluginManifest> {

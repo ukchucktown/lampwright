@@ -30,7 +30,11 @@ export async function resolveGithubRevision(repository: string) {
   return head.sha;
 }
 
-export async function claudeSource(repository: string, commit: string) {
+export async function pluginSource(
+  repository: string,
+  commit: string,
+  target = "claude-code",
+) {
   const manifest = await github(
     "https://raw.githubusercontent.com/" +
       repository +
@@ -53,6 +57,19 @@ export async function claudeSource(repository: string, commit: string) {
     !Array.isArray(tree?.tree)
   )
     throw new Error("Incomplete Plugin tree");
+  const codex =
+    target === "codex" &&
+    tree.tree.some(
+      (file) => isRecord(file) && file.path === ".codex-plugin/plugin.json",
+    )
+      ? await github(
+          "https://raw.githubusercontent.com/" +
+            repository +
+            "/" +
+            commit +
+            "/.codex-plugin/plugin.json",
+        )
+      : null;
   const resources: { path: string; sha: string }[] = [];
   const declared: string[] = [];
   for (const key of [
@@ -64,10 +81,11 @@ export async function claudeSource(repository: string, commit: string) {
     "mcpServers",
     "lspServers",
   ]) {
-    const value = manifest?.[key];
-    for (const entry of Array.isArray(value) ? value : [value])
-      if (typeof entry === "string")
-        declared.push(entry.replace(/^\.\//, "").replace(/\/\*?$/, ""));
+    for (const value of [codex?.[key], manifest?.[key]]) {
+      for (const entry of Array.isArray(value) ? value : [value])
+        if (typeof entry === "string")
+          declared.push(entry.replace(/^\.\//, "").replace(/\/\*?$/, ""));
+    }
   }
   for (const file of tree.tree) {
     if (!isRecord(file) || typeof file.path !== "string")
@@ -104,7 +122,11 @@ export async function claudeSource(repository: string, commit: string) {
     )
   )
     throw new Error("Missing declared resource");
-  if (!manifest && !resources.some((r) => r.path.endsWith("/SKILL.md")))
+  if (
+    !manifest &&
+    !codex &&
+    !resources.some((r) => r.path.endsWith("/SKILL.md"))
+  )
     throw new Error("No Plugin resources");
   const root = tree.tree.some((f) => f.path === "plugin.json")
     ? await github(
@@ -119,5 +141,5 @@ export async function claudeSource(repository: string, commit: string) {
     "https://api.github.com/repos/" + repository + "/commits/main",
     true,
   );
-  return { manifest, root, resources, main: main?.sha === commit };
+  return { manifest, codex, root, resources, main: main?.sha === commit };
 }

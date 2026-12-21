@@ -6,7 +6,7 @@ and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
 **Delivery status.** The integration branch supports the document API,
 export and import previews in the CLI and terminal UI. Both interfaces can install
-standalone Skills and Claude Code Plugins. Other Plugin routes remain previews.
+standalone Skills, Claude Code Plugins and Codex Plugins.
 
 ## Catalog v1
 
@@ -240,6 +240,27 @@ files, including nested Skills. A missing or changed resource leaves the
 result unresolved. If installation fails after registration, preview again.
 The next plan reuses the completed registration.
 
+### Install a Codex Plugin
+
+Choose the Codex assignment in the browser or use `--target codex --scope user`.
+The CLI requires the same lookup, activation and confirmation approvals
+as a Claude Code Plugin. Codex has no project route.
+
+Lampwright checks the local marketplace under Claude Code’s marketplace
+directory. A Codex-only request can create or extend the shared definition.
+It leaves Claude Code copies alone. Lampwright checks both agents’ registration records before a
+change. A remote marketplace stays untouched.
+
+Codex registers the local directory once. Lampwright verifies the returned
+directory and the registration in `config.toml` before it invokes
+`codex plugin add`. It never uses that command to test for an existing copy.
+A disabled copy, an occupied cache or a conflicting record stops a new add.
+
+Verification checks the Plugin’s GitHub origin, clean checkout on `main`,
+approved commit, resources and Codex settings. The marketplace revision
+cannot prove the installed Plugin revision. After a failed installation,
+preview again to reuse any completed registration.
+
 ### Interactive import
 
 In an interactive terminal, run `lampwright import team.yaml`. The browser
@@ -275,7 +296,7 @@ Add `universal` only if you want those readers to have access. Check the
 shared assignment and review the new list of readers.
 
 During review, press `l` to allow the listed GitHub revision lookups.
-Press `a` to permit activation of the listed Claude Code Plugins.
+Press `a` to permit activation of the listed Claude Code and Codex Plugins.
 If the plan needs a temporary package, `p` approves the displayed version,
 download and cache. Press `y` to confirm the changes. Lampwright
 checks the Catalog and destination again. A changed file or stale plan

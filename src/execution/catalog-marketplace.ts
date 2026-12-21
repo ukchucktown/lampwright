@@ -1,4 +1,5 @@
-import { dirname } from "node:path";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
 import { lstat, mkdir, realpath } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { CatalogItem } from "../catalog/document.js";
@@ -8,7 +9,7 @@ import {
   marketplaceDocument,
   declaredDependencies,
 } from "../inventory/catalog-marketplace.js";
-import { pathKey } from "../inventory/evidence.js";
+import { pathKey, readStableRegularFile } from "../inventory/evidence.js";
 import { inspectGitProtection } from "../inventory/git-protection.js";
 import { externalPluginLocator } from "../inventory/plugin-marketplace.js";
 import type { InventoryCommandRunner } from "../inventory/types.js";
@@ -24,7 +25,7 @@ export function checkPlugin(
   if (!ok) throw new PluginHold(reason);
 }
 
-async function ensureDirectory(
+export async function ensureDirectory(
   path: string,
   runner: InventoryCommandRunner,
 ): Promise<void> {
@@ -57,6 +58,7 @@ export async function ensureMarketplaceEntry(
   manifestless: boolean,
   main: boolean,
   runner: InventoryCommandRunner,
+  agent: "claude-code" | "codex" = "claude-code",
 ) {
   const name = item.source.marketplace!;
   const existing = await marketplaceDocument(path);
@@ -85,7 +87,10 @@ export async function ensureMarketplaceEntry(
           entry.source.ref === commit),
       "version-review-required",
     );
-    checkPlugin(!manifestless || entry.strict === false, "unsupported-source");
+    checkPlugin(
+      agent === "codex" || !manifestless || entry.strict === false,
+      "unsupported-source",
+    );
     return manifest;
   }
   checkPlugin(local, "remote-marketplace");
@@ -120,4 +125,25 @@ export async function ensureMarketplaceEntry(
     "destination-changed",
   );
   return next;
+}
+
+export async function verifyPluginResources(
+  cache: string,
+  resources: readonly { path: string; sha: string }[],
+) {
+  for (const resource of resources) {
+    const path = join(cache, resource.path);
+    const file = await lstat(path)
+      .then((stats) => readStableRegularFile(path, stats))
+      .catch(() => null);
+    checkPlugin(
+      file && pathKey(file.canonicalPath) === pathKey(path),
+      "verification-failed",
+    );
+    const hash = createHash("sha1")
+      .update("blob " + file.bytes.length + "\0")
+      .update(file.bytes)
+      .digest("hex");
+    checkPlugin(hash === resource.sha, "verification-failed");
+  }
 }

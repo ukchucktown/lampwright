@@ -1,4 +1,4 @@
-import { claudeSource } from "../../src/execution/catalog-github.js";
+import { pluginSource } from "../../src/execution/catalog-github.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
@@ -62,13 +62,14 @@ async function fixture(names = ["review"], scope = "user") {
   const execution: CatalogExecution = {
     resolve: vi.fn(async () => commit),
     addAgent: vi.fn(),
-    claudeSource: async (repository) => ({
+    pluginSource: async (repository) => ({
       manifest: {
         name: repository.slice(4),
         version: "1.0.0",
         ...(flags.dependencies ? { dependencies: ["other"] } : {}),
       },
       root: null,
+      codex: null,
       resources: [],
       main: true,
     }),
@@ -328,9 +329,10 @@ it.each(["missing", "changed"])(
       fault === "missing"
         ? "skills/engineering/lint/SKILL.md"
         : "skills/review/SKILL.md";
-    t.execution.claudeSource = async () => ({
+    t.execution.pluginSource = async () => ({
       manifest: { name: "review", version: "1.0.0" },
       root: null,
+      codex: null,
       resources: [{ path, sha: "0".repeat(40) }],
       main: true,
     });
@@ -375,7 +377,7 @@ it("checks nested Skills and command files but excludes unrelated docs from GitH
   });
   vi.stubGlobal("fetch", fetch);
   try {
-    const source = await claudeSource("org/review", commit);
+    const source = await pluginSource("org/review", commit);
     expect(source.resources.map((r) => r.path)).toEqual(paths.slice(0, 2));
     expect(source.main).toBe(true);
   } finally {

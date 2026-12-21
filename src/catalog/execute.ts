@@ -1,6 +1,7 @@
+import { installCodexPlugin } from "../execution/catalog-codex.js";
 import { installClaudePlugin } from "../execution/catalog-claude.js";
 import { PluginHold } from "../execution/catalog-marketplace.js";
-import type { claudeSource } from "../execution/catalog-github.js";
+import type { pluginSource } from "../execution/catalog-github.js";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutionProcessRunner } from "../execution/types.js";
 import type { AddAgentModule } from "../execution/add-agent.js";
@@ -41,7 +42,7 @@ export type CatalogGrants = {
 };
 export interface CatalogExecution {
   process: ExecutionProcessRunner;
-  claudeSource?: typeof claudeSource;
+  pluginSource?: typeof pluginSource;
   resolve(repository: string): Promise<string>;
   addAgent(scan: () => Promise<Inventory>): AddAgentModule;
 }
@@ -77,6 +78,10 @@ export async function executeCatalogImport(
   const runner = offlineInventoryRunner(deps.runner);
   const outcomes = new Map<string, Outcome>();
   const commits = new Map<string, string>();
+  const pluginSources = new Map<
+    string,
+    Awaited<ReturnType<typeof pluginSource>>
+  >();
   const ids = new Set(
     reviewed.actions.flatMap((a) =>
       a.approvals.filter(
@@ -190,7 +195,8 @@ export async function executeCatalogImport(
       !item ||
       item.revision ||
       (item.kind === "plugin" &&
-        (rows[0]!.target !== "claude-code" || !execution.claudeSource))
+        (!["claude-code", "codex"].includes(rows[0]!.target) ||
+          !execution.pluginSource))
     ) {
       block("unsupported-route");
       continue;
@@ -235,14 +241,27 @@ export async function executeCatalogImport(
           continue;
         }
         commits.set(itemId, commit);
-        const source = await execution.claudeSource!(
-          item.source.repository,
-          commit,
-        ).catch(() => {
-          throw new HoldImport("lookup-failed");
-        });
+        const needsCodex = reviewed.actions.some((a) =>
+          a.assignments.some(
+            (r) => r.itemId === itemId && r.target === "codex",
+          ),
+        );
+        const source =
+          pluginSources.get(itemId) ??
+          (await execution.pluginSource!(
+            item.source.repository,
+            commit,
+            needsCodex ? "codex" : "claude-code",
+          ).catch(() => {
+            throw new HoldImport("lookup-failed");
+          }));
+        pluginSources.set(itemId, source);
         attempted = true;
-        success = await installClaudePlugin(
+        const install =
+          rows[0]!.target === "codex"
+            ? installCodexPlugin
+            : installClaudePlugin;
+        success = await install(
           item,
           rows[0]!,
           commit,

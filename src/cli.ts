@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { claudeSource } from "./execution/catalog-github.js";
+import { pluginSource } from "./execution/catalog-github.js";
 import { createCatalogExporter } from "./catalog/save.js";
 import {
   describeTarget,
@@ -487,7 +487,7 @@ function productionCatalogExecution(): CatalogExecution {
         ? systemExecutionProcessRunner
         : {
             async run(request) {
-              if (request.command.executable === "claude")
+              if (!["skills", "npx"].includes(request.command.executable))
                 return systemExecutionProcessRunner.run(request);
               return systemExecutionProcessRunner.run({
                 ...request,
@@ -499,7 +499,7 @@ function productionCatalogExecution(): CatalogExecution {
             },
           },
     resolve: resolveSkillRevision,
-    claudeSource,
+    pluginSource,
     addAgent: productionAddAgent,
   };
 }
