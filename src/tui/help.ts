@@ -29,6 +29,11 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
     label: "Review update",
     note: "Choose one eligible target to see its update plan.",
   };
+  const catalog = {
+    key: "ctrl+e",
+    label: "Export Catalog",
+    note: "Review the checked items or choose All. Select a scope before you save.",
+  };
   const current: HelpSection =
     view === "trash"
       ? {
@@ -58,6 +63,7 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
                 note: "See how to enable the checked items or the focused entry.",
               },
               update,
+              ...(browse.model.canExport ? [catalog] : []),
             ],
           }
         : {
@@ -85,6 +91,7 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
                   ]
                 : []),
               update,
+              ...(browse.model.canExport ? [catalog] : []),
               {
                 key: "d",
                 label: "Review disable",

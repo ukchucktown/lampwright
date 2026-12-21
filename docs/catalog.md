@@ -5,8 +5,8 @@ once and lists the requested targets by scope. The [approved specification](http
 and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
 **Delivery status.** The integration branch supports the document API,
-CLI export and CLI import previews. Import requires `--dry-run`. Installation
-and the TUI workflows remain future work.
+CLI and terminal UI export, and CLI import previews. Import requires `--dry-run`.
+Installation and the Catalog browser remain future work.
 
 ## Catalog v1
 
@@ -117,6 +117,22 @@ It rescans Inventory and checks the file identity and contents again before
 a write. A changed source, plan or destination needs another review. The
 report includes `verified` after a write. No output survives an empty
 selection because the writer does not run.
+
+### Export in the terminal UI
+
+Press Ctrl+E in Inventory or Disabled to review the checks in the current view.
+A checked Plugin includes all its copies in scope, even disabled copies.
+A checked copy includes only that assignment. The review shows each source,
+its targets and the reasons for any exclusions.
+
+- Press `a` to switch between Checked and All. All includes eligible disabled
+  assignments across Inventory. An empty selection never means All.
+- Press `s` to cycle through both scopes, user scope and project scope.
+  Use the arrow keys or Page Up and Page Down to scroll.
+- Press Enter, type a file path, then press Enter to review the destination.
+  Press `y` to save a new file. An existing file requires `r` to replace it.
+- Press Esc before confirmation to cancel. Your original checks and focus
+  stay in place. Export never authorizes a change to an installed item.
 
 ### Export evidence
 

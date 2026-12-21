@@ -1,3 +1,4 @@
+import { exportLines, type TuiExportState } from "./catalog-export.js";
 import {
   describeTarget as describeUpdateTarget,
   describeOwner,
@@ -123,6 +124,15 @@ export function resizeOnlyViewport(
   if (!("browse" in state)) return null;
   const viewport = override ?? state.browse.model.viewport;
   switch (state.screen) {
+    case "catalog-export":
+      return compactReview(viewport) ||
+        !reviewBodyFits(
+          viewport,
+          exportControls(state, viewport.columns - 1).length +
+            (state.stage === "path" ? 1 : 0),
+        )
+        ? viewport
+        : null;
     case "add-agent": {
       if (state.stage === "execution") return null;
       if (state.stage === "selection")
@@ -753,9 +763,51 @@ function renderThemePicker(
   return `${lines.join("\n")}\n`;
 }
 
+function exportControls(state: TuiExportState, width: number) {
+  const action =
+    state.stage === "path"
+      ? "Enter review"
+      : state.stage === "confirm"
+        ? state.preview.approvalId
+          ? "r replace file"
+          : "y save file"
+        : "a " +
+          (state.request.select === "all" ? "Checked" : "All") +
+          " · s scope" +
+          (state.preview.yaml ? " · Enter path" : "");
+  return wrapPlanLine(action + " · Esc cancel", width, "words");
+}
+
+function exportReview(state: TuiExportState, style: TuiPaint) {
+  const width = state.browse.model.viewport.columns - 1;
+  const { stage, preview } = state;
+  const lines =
+    stage === "path"
+      ? ["Export Catalog", "Enter the YAML file path."]
+      : exportLines(state);
+  if (stage === "confirm")
+    lines.unshift(
+      preview.approvalId ? "Replace existing file?" : "Save Catalog?",
+      terminalText(preview.output.path),
+      "",
+    );
+  if (state.notice) lines.splice(1, 0, state.notice);
+  const body = lines.flatMap((line, i) =>
+    wrapPlanLine(line, width).map(
+      i === 0 ? style.title : line === state.notice ? style.error : style.info,
+    ),
+  );
+  const footer = exportControls(state, width).map(style.muted);
+  if (stage === "path")
+    footer.unshift(style.title([...(state.path + "▏")].slice(-width).join("")));
+  return { body, footer, label: "export" };
+}
+
 /** Only content and range labels vary between the review and result screens. */
 function reviewContent(state: ReviewState, style: TuiPaint) {
   switch (state.screen) {
+    case "catalog-export":
+      return exportReview(state, style);
     case "plan":
       return {
         body: planBodyLines(state, style),
@@ -2667,6 +2719,7 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
   }
 
   if (actions.selectable) hints.push({ key: "space", label: "select" });
+  if (model.canExport) hints.push({ key: "ctrl+e", label: "export" });
   if (state.view === "disabled") {
     if (actions.availability.length) hints.push({ key: "e", label: "enable" });
   } else {

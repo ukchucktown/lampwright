@@ -1,3 +1,4 @@
+import { exportAction } from "./catalog-export.js";
 import { browseActions } from "./browse-actions.js";
 import { settleHelp, navigateHelp } from "./help.js";
 import { installedAgentIds } from "../planning/add-agent.js";
@@ -92,6 +93,11 @@ export class TuiController {
     return preview ?? this.appliedTheme;
   }
 
+  private browseModel(...args: Parameters<typeof createBrowseModel>) {
+    const model = createBrowseModel(...args);
+    return this.dependencies.exporter ? { ...model, canExport: true } : model;
+  }
+
   async start(viewport = this.viewport): Promise<void> {
     try {
       const inventory = await this.dependencies.scan();
@@ -118,7 +124,7 @@ export class TuiController {
         screen: "browse",
         inventory,
         model: {
-          ...createBrowseModel(createTuiSections(inventory), viewport),
+          ...this.browseModel(createTuiSections(inventory), viewport),
           notice,
         },
         view: "inventory",
@@ -188,6 +194,22 @@ export class TuiController {
           };
           return;
         }
+      }
+      if (
+        state.screen === "catalog-export" ||
+        (state.screen === "browse" &&
+          state.view !== "trash" &&
+          action.kind === "export-review")
+      ) {
+        if (action.kind === "quit")
+          this.stateValue = { screen: "done", report: null };
+        else if (this.dependencies.exporter)
+          this.stateValue = await exportAction(
+            this.dependencies.exporter,
+            state,
+            action,
+          );
+        return;
       }
       if (state.screen === "browse") await this.browseAction(state, action);
       else if (state.screen === "search") this.searchAction(state, action);
@@ -1142,7 +1164,7 @@ export class TuiController {
         inventory,
         model: {
           ...(previous === undefined
-            ? createBrowseModel(sections, state.browse.model.viewport)
+            ? this.browseModel(sections, state.browse.model.viewport)
             : preserveBrowseModel(previous, sections)),
           notice: null,
         },
@@ -1175,7 +1197,7 @@ export class TuiController {
       const inventorySnapshot: TuiViewSnapshot = {
         inventory,
         model: {
-          ...createBrowseModel(
+          ...this.browseModel(
             createTuiSections(inventory),
             state.browse.model.viewport,
           ),
@@ -1221,7 +1243,7 @@ export class TuiController {
     this.stateValue = {
       screen: "browse",
       inventory: state.inventory,
-      model: createBrowseModel(
+      model: this.browseModel(
         view === "disabled"
           ? createDisabledSections(state.inventory, entries)
           : createTuiSections(state.inventory),
@@ -1319,7 +1341,7 @@ export class TuiController {
     this.stateValue = {
       screen: "browse",
       inventory: state.inventory,
-      model: createBrowseModel(
+      model: this.browseModel(
         createTrashSections(operations, previews, this.now()),
         state.model.viewport,
       ),
