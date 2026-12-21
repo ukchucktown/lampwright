@@ -3,8 +3,9 @@
 The [Catalog CLI contract](./catalog.md#cli-and-tui-contract) describes
 `lampwright export` and `lampwright import`. Use `--all` or repeat `--select`
 to preview assignments. Omit `--yes` for a read-only plan.
-[Claude Code Plugins](./catalog.md#install-a-claude-code-plugin) and
-[Codex Plugins](./catalog.md#install-a-codex-plugin) require a
+[Claude Code](./catalog.md#install-a-claude-code-plugin),
+[Codex](./catalog.md#install-a-codex-plugin) and
+[Antigravity](./catalog.md#install-an-antigravity-plugin) Plugins require a
 separate activation approval. To install a
 standalone Skill, follow the [approval steps](./catalog.md#install-a-standalone-skill-from-the-cli).
 In an interactive terminal, `lampwright import team.yaml` opens the

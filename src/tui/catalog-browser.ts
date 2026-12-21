@@ -83,6 +83,10 @@ const reasons: Record<string, string> = {
   "invalid-workspace":
     "Choose an existing workspace without linked directories.",
   "unsupported-target": "This agent has no supported install route.",
+  "association-conflict":
+    "The Antigravity source association is missing, invalid or already claimed.",
+  "conversion-failed": "Could not verify Antigravity’s private conversion.",
+  "checkout-failed": "Could not retrieve the approved GitHub source.",
   "plugin-name-mismatch": "The Plugin name does not match its source manifest.",
   "unsupported-codex-source": "Codex needs a verified GitHub source on main.",
   "unsupported-source": "This Plugin needs a marketplace.",
@@ -270,12 +274,7 @@ export async function reviewCatalog(
       browser.catalog.items.map((item) => [catalogItemId(item), item]),
     );
     const lines = ["Review Catalog import", "Nothing has changed."];
-    const supported = plan.actions.filter(
-      (a) =>
-        a.operation !== "install-plugin" ||
-        ["claude-code", "codex"].includes(a.assignments[0]!.target),
-    );
-    const grants = new Set(supported.flatMap((a) => a.approvals));
+    const grants = new Set(plan.actions.flatMap((a) => a.approvals));
     const activations = [...grants].filter((g) => g.startsWith("activate-"));
     const lookups = [...grants].filter((g) => g.startsWith("lookup-"));
     const packageTrust = [...grants]
@@ -295,10 +294,6 @@ export async function reviewCatalog(
       lines.push(
         "The selected agents may activate the listed Plugins, including hooks. Dependencies stop installation.",
       );
-    if (supported.length < plan.actions.length)
-      lines.push(
-        "Other Plugin installers are unavailable. Those assignments will be skipped.",
-      );
     if (selected.some((a) => a.scope === "project"))
       lines.push("Workspace: " + terminalText(browser.workspace));
     const operations = new Map(
@@ -311,11 +306,8 @@ export async function reviewCatalog(
     for (const row of plan.results) {
       const item = items.get(row.itemId)!;
       const action = operations.get(catalogAssignmentKey(row));
-      const unavailable =
-        action?.operation === "install-plugin" && !supported.includes(action);
-      const operation = unavailable
-        ? "Unavailable"
-        : action?.operation === "reuse-skill"
+      const operation =
+        action?.operation === "reuse-skill"
           ? "Reuse installed Skill"
           : action
             ? "Install"
@@ -324,7 +316,7 @@ export async function reviewCatalog(
         "",
         title(item) + " · " + source(item),
         operation + " · " + assignmentName(row),
-        unavailable ? describe(row, "Plugin preview only.") : describe(row),
+        describe(row),
       );
     }
     return {
@@ -341,7 +333,7 @@ export async function reviewCatalog(
       packageTrust,
       approved: !lookups.length,
       trusted: !packageTrust,
-      available: !!supported.length && !!browse.model.session,
+      available: !!plan.actions.length && !!browse.model.session,
     };
   } catch {
     return notice("Could not refresh the destination. No changes were made.");

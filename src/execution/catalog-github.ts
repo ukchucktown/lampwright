@@ -122,12 +122,6 @@ export async function pluginSource(
     )
   )
     throw new Error("Missing declared resource");
-  if (
-    !manifest &&
-    !codex &&
-    !resources.some((r) => r.path.endsWith("/SKILL.md"))
-  )
-    throw new Error("No Plugin resources");
   const root = tree.tree.some((f) => f.path === "plugin.json")
     ? await github(
         "https://raw.githubusercontent.com/" +
@@ -137,6 +131,13 @@ export async function pluginSource(
           "/plugin.json",
       )
     : null;
+  if (
+    !manifest &&
+    !codex &&
+    !root &&
+    !resources.some((r) => r.path.endsWith("/SKILL.md"))
+  )
+    throw new Error("No Plugin resources");
   const main = await github(
     "https://api.github.com/repos/" + repository + "/commits/main",
     true,

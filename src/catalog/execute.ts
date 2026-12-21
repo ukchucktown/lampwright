@@ -1,3 +1,4 @@
+import { installAntigravityPlugin } from "../execution/catalog-antigravity.js";
 import { installCodexPlugin } from "../execution/catalog-codex.js";
 import { installClaudePlugin } from "../execution/catalog-claude.js";
 import { PluginHold } from "../execution/catalog-marketplace.js";
@@ -195,7 +196,7 @@ export async function executeCatalogImport(
       !item ||
       item.revision ||
       (item.kind === "plugin" &&
-        (!["claude-code", "codex"].includes(rows[0]!.target) ||
+        (!["claude-code", "codex", "antigravity"].includes(rows[0]!.target) ||
           !execution.pluginSource))
     ) {
       block("unsupported-route");
@@ -258,9 +259,11 @@ export async function executeCatalogImport(
         pluginSources.set(itemId, source);
         attempted = true;
         const install =
-          rows[0]!.target === "codex"
-            ? installCodexPlugin
-            : installClaudePlugin;
+          rows[0]!.target === "antigravity"
+            ? installAntigravityPlugin
+            : rows[0]!.target === "codex"
+              ? installCodexPlugin
+              : installClaudePlugin;
         success = await install(
           item,
           rows[0]!,

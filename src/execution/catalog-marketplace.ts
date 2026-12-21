@@ -58,7 +58,7 @@ export async function ensureMarketplaceEntry(
   manifestless: boolean,
   main: boolean,
   runner: InventoryCommandRunner,
-  agent: "claude-code" | "codex" = "claude-code",
+  agent: "claude-code" | "codex" | "antigravity" = "claude-code",
 ) {
   const name = item.source.marketplace!;
   const existing = await marketplaceDocument(path);
@@ -88,7 +88,7 @@ export async function ensureMarketplaceEntry(
       "version-review-required",
     );
     checkPlugin(
-      agent === "codex" || !manifestless || entry.strict === false,
+      agent !== "claude-code" || !manifestless || entry.strict === false,
       "unsupported-source",
     );
     return manifest;

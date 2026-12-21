@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   mkdir,
+  cp,
   readFile,
   writeFile,
   appendFile,
@@ -33,7 +34,7 @@ async function write(file: string, content: unknown) {
   );
 }
 
-async function fixture(mixed = false, layout = "codex") {
+async function fixture(mixed = false, layout = "codex", agy = false) {
   const env = await profile();
   const codex = join(env.home, ".codex");
   const config = join(codex, "config.toml");
@@ -83,7 +84,11 @@ async function fixture(mixed = false, layout = "codex") {
         kind: "plugin",
         name: "review",
         source: { repository: "org/review", marketplace: "team" },
-        targets: { user: mixed ? ["codex", "claude-code"] : ["codex"] },
+        targets: {
+          user: mixed
+            ? ["codex", "claude-code", ...(agy ? ["antigravity"] : [])]
+            : ["codex"],
+        },
       },
     ],
   });
@@ -113,7 +118,7 @@ async function fixture(mixed = false, layout = "codex") {
     }),
     addAgent: vi.fn(),
     process: {
-      async run({ command, environment }) {
+      async run({ command, environment, cwd, isolatedEnvironment }) {
         const args = command.arguments;
         const result = (reply: unknown) => ({
           exitCode: 0,
@@ -121,6 +126,35 @@ async function fixture(mixed = false, layout = "codex") {
           stderr: "",
         });
         commands.push([command.executable, ...args].join(" "));
+        if (command.executable === "git") {
+          if (args[0] === "clone")
+            await cp(source, join(cwd!, "repository"), { recursive: true });
+          return {
+            ...result({}),
+            stdout: args.includes("rev-parse") ? sha : url,
+          };
+        }
+        if (command.executable === "agy") {
+          const base = join(
+            isolatedEnvironment ? environment!.HOME! : env.home,
+            ".gemini",
+            "config",
+          );
+          const destination = join(base, "plugins", "review");
+          await cp(args[2]!, destination, { recursive: true });
+          await write(join(destination, "plugin.json"), manifest);
+          await write(join(base, "import_manifest.json"), {
+            imports: [
+              {
+                name: "review",
+                source: "claude-code",
+                components: ["skills"],
+                importedAt: new Date(0).toISOString(),
+              },
+            ],
+          });
+          return result({});
+        }
         if (command.executable === "claude") {
           const settings = join(env.home, ".claude", "settings.json");
           const source = { source: "directory", path: market };
@@ -230,9 +264,12 @@ async function fixture(mixed = false, layout = "codex") {
   const environment = {
     homeDirectory: env.home,
     workspaceDirectory: env.workspace,
+    configDirectory: env.config,
+    stateDirectory: env.state,
+    lampwrightConfigDirectory: join(env.config, "lampwright"),
   };
   const executablePresent = async (name: string) =>
-    name === "codex" || name === "claude";
+    name === "codex" || name === "claude" || (agy && name === "agy");
   const deps: CatalogPreviewDependencies & { execution: CatalogExecution } = {
     execution,
     environment,
@@ -432,3 +469,27 @@ it.each(["root", "claude"])(
   },
   30000,
 );
+
+it("shares an Antigravity-first definition with Claude and Codex and performs no repeat operations", async () => {
+  const t = await fixture(true, "codex", true);
+  const result = await t.apply();
+  expect(result.output).toMatchObject({
+    verified: true,
+    results: [
+      { target: "antigravity", status: "completed" },
+      { target: "claude-code", status: "completed" },
+      { target: "codex", status: "completed" },
+    ],
+  });
+  expect(
+    t.commands
+      .filter((command) => command.includes("marketplace add"))
+      .map((command) => command.split(" ")[0]),
+  ).toEqual(["claude", "codex"]);
+  const calls = [...t.commands];
+  expect((await t.apply()).output).toMatchObject({
+    actions: [],
+    verified: true,
+  });
+  expect(t.commands).toEqual(calls);
+}, 30000);
