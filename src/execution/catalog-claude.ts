@@ -1,7 +1,5 @@
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { join, dirname } from "node:path";
-import { lstat } from "node:fs/promises";
 import { CLAUDE_CODE_EXECUTABLE } from "../adapter/built-ins.js";
 import type { CatalogImportAssignment } from "../catalog/import.js";
 import { claudeConfigRoot } from "../inventory/claude-code-plugins.js";
@@ -10,13 +8,14 @@ import {
   marketplaceDocument as read,
   declaredDependencies,
 } from "../inventory/catalog-marketplace.js";
-import { pathKey, readStableRegularFile } from "../inventory/evidence.js";
+import { pathKey } from "../inventory/evidence.js";
 import type { CatalogDestinationOptions } from "../inventory/catalog-destination.js";
 import { isRecord } from "../model/json.js";
 import type { ExecutionProcessRunner } from "./types.js";
-import type { claudeSource } from "./catalog-github.js";
+import type { pluginSource } from "./catalog-github.js";
 import {
   checkPlugin,
+  verifyPluginResources,
   ensureMarketplaceEntry,
   type CatalogPlugin,
 } from "./catalog-marketplace.js";
@@ -35,7 +34,7 @@ export async function installClaudePlugin(
   item: CatalogPlugin,
   assignment: CatalogImportAssignment,
   commit: string,
-  source: Awaited<ReturnType<typeof claudeSource>>,
+  source: Awaited<ReturnType<typeof pluginSource>>,
   context: CatalogDestinationOptions,
   processRunner: ExecutionProcessRunner,
   recheck: (checkpoint?: boolean) => Promise<void>,
@@ -75,6 +74,11 @@ export async function installClaudePlugin(
       !declaredDependencies(source.root?.dependencies),
     "plugin-dependencies",
   );
+  if (!source.manifest)
+    checkPlugin(
+      source.resources.some((r) => r.path.endsWith("/SKILL.md")),
+      "unsupported-source",
+    );
   if (source.manifest)
     checkPlugin(source.manifest.name === item.name, "unsupported-source");
   const registrations = (await read(known)) ?? {};
@@ -219,20 +223,6 @@ export async function installClaudePlugin(
       "verification-failed",
     );
   }
-  for (const resource of source.resources) {
-    const path = join(cache, resource.path);
-    const file = await lstat(path)
-      .then((stats) => readStableRegularFile(path, stats))
-      .catch(() => null);
-    checkPlugin(
-      file && pathKey(file.canonicalPath) === pathKey(path),
-      "verification-failed",
-    );
-    const hash = createHash("sha1")
-      .update("blob " + file.bytes.length + "\0")
-      .update(file.bytes)
-      .digest("hex");
-    checkPlugin(hash === resource.sha, "verification-failed");
-  }
+  await verifyPluginResources(cache, source.resources);
   return true;
 }

@@ -75,14 +75,31 @@ export function inspectCatalogMarketplace(
     const registry = join(claude, "plugins", "known_marketplaces.json");
     try {
       const isCodex = target === "codex";
-      const records = isCodex
-        ? (await read(join(codex, "config.toml")))?.marketplaces
-        : await read(registry);
+      const config = isCodex ? await read(join(codex, "config.toml")) : null;
+      if (
+        config?.plugins !== undefined &&
+        (!isRecord(config.plugins) ||
+          Object.hasOwn(config.plugins, name + "@" + market))
+      )
+        return "destination-conflict";
+      // A Codex registration describes a local path even when Claude owns
+      // that directory as a remote checkout. Only a local owner can extend it.
+      const claudeRecords = await read(registry);
+      if (
+        isCodex &&
+        claudeRecords &&
+        Object.hasOwn(claudeRecords, market) &&
+        !localRegistration(claudeRecords[market], claudeRoot)
+      )
+        return "remote-marketplace";
+      const records = isCodex ? config?.marketplaces : claudeRecords;
       if (records != null && !isRecord(records)) return "marketplace-conflict";
       const entry =
         records && Object.hasOwn(records, market) ? records[market] : undefined;
       if (entry !== undefined && !isRecord(entry))
         return "marketplace-conflict";
+      if (isCodex && entry && entry.source_type !== "local")
+        return "remote-marketplace";
       const root =
         isCodex && entry
           ? codexMarketplaceRoot(codex, market, entry)
@@ -96,16 +113,18 @@ export function inspectCatalogMarketplace(
             pathKey(entry.installLocation) !== pathKey(root)))
       )
         return "marketplace-conflict";
-      let path = join(root, ".claude-plugin", "marketplace.json");
+      if (isCodex && pathKey(root) !== pathKey(claudeRoot))
+        return "marketplace-conflict";
+      const path = join(root, ".claude-plugin", "marketplace.json");
       if (isCodex) {
         const native = join(root, ".agents", "plugins", "marketplace.json");
-        if (await read(native)) path = native;
+        if (await read(native)) return "marketplace-conflict";
       }
       const manifest = await read(path);
       if (!manifest && entry) return "marketplace-conflict";
       if (
         !entry &&
-        target === "claude-code" &&
+        (target === "claude-code" || isCodex) &&
         manifest &&
         !(await safeDocument(path))
       )
@@ -135,7 +154,7 @@ export function inspectCatalogMarketplace(
           return "marketplace-conflict";
         if (matches.length === 1) {
           if (
-            target === "claude-code" &&
+            (target === "claude-code" || isCodex) &&
             declaredDependencies(matches[0].dependencies)
           )
             return "plugin-dependencies";
@@ -152,7 +171,7 @@ export function inspectCatalogMarketplace(
       if (!(await safeDocument(path))) return "protected-destination";
       return manifest
         ? [...(!entry ? ["register-marketplace"] : []), "add-marketplace-entry"]
-        : target === "claude-code"
+        : target === "claude-code" || isCodex
           ? ["create-marketplace", "register-marketplace"]
           : ["create-marketplace"];
     } catch {

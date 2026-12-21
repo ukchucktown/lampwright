@@ -203,7 +203,13 @@ it("distinguishes a missing agent, a missing manager, unavailable routes, pins a
   expect(preview.actions).toMatchObject([
     {
       operation: "install-plugin",
-      prerequisites: ["create-marketplace", "resolve-revision"],
+      prerequisites: [
+        "create-marketplace",
+        "register-marketplace",
+        "verify-plugin-dependencies",
+        "activate-plugin",
+        "resolve-revision",
+      ],
     },
   ]);
 });
@@ -304,6 +310,8 @@ it("checks the actual marketplace manifest, including when registration is still
       prerequisites: [
         "register-marketplace",
         "add-marketplace-entry",
+        "verify-plugin-dependencies",
+        "activate-plugin",
         "resolve-revision",
       ],
     },
@@ -324,7 +332,14 @@ it("checks the actual marketplace manifest, including when registration is still
       "\n",
   );
   expect((await plan("--target", "codex")).results).toMatchObject([
-    { status: "eligible", prerequisites: ["resolve-revision"] },
+    {
+      status: "eligible",
+      prerequisites: [
+        "verify-plugin-dependencies",
+        "activate-plugin",
+        "resolve-revision",
+      ],
+    },
   ]);
 });
 
