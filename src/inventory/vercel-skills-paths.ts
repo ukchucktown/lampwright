@@ -350,6 +350,8 @@ function detectionPaths(
 ): readonly string[] {
   const home = environment.homeDirectory;
   const config = configDirectory(environment);
+  const withSystemPath = (user: string, system: string | undefined) =>
+    system ? [user, system] : [user];
   switch (agentId) {
     case "amp":
       return [join(config, "amp")];
@@ -360,7 +362,10 @@ function detectionPaths(
     case "cline":
       return [join(home, ".cline")];
     case "codex":
-      return [agentHomeDirectory(environment, "codex"), "/etc/codex"];
+      return withSystemPath(
+        agentHomeDirectory(environment, "codex"),
+        environment.vercelSystemPaths?.codex,
+      );
     case "cursor":
       return [join(home, ".cursor")];
     case "deepagents":
@@ -422,11 +427,17 @@ function detectionPaths(
     case "kimchi":
       return [join(home, ".config", "kimchi")];
     case "minimax-code":
-      return [join(home, ".minimax"), "/Applications/MiniMax Code.app"];
+      return withSystemPath(
+        join(home, ".minimax"),
+        environment.vercelSystemPaths?.minimax,
+      );
     case "tabnine-cli":
       return [join(home, ".tabnine")];
     case "zcode":
-      return [join(home, ".zcode"), "/Applications/ZCode.app"];
+      return withSystemPath(
+        join(home, ".zcode"),
+        environment.vercelSystemPaths?.zcode,
+      );
     default:
       return candidatePath === null ? [] : [dirname(dirname(candidatePath))];
   }
@@ -464,7 +475,8 @@ async function selectedProcessAgent(
     values.COPILOT_GITHUB_TOKEN
   )
     return "github-copilot";
-  return (await pathMayExist("/opt/.devin")) ? "universal" : null;
+  const devin = environment.vercelSystemPaths?.devin;
+  return devin && (await pathMayExist(devin)) ? "universal" : null;
 }
 
 function mappedAgentId(agentName: string): string | null {

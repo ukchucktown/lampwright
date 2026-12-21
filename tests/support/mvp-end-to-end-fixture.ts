@@ -16,7 +16,7 @@ import {
   type InventoryCommandRunner,
   type InventoryScanEnvironment,
   type InventoryScanner,
-} from "../../src/index.js";
+} from "../../src/inventory/index.js";
 import type { IsolatedTestEnvironment } from "./isolated-test-environment.js";
 
 const fixedTime = new Date("2026-08-07T12:00:00.000Z");
