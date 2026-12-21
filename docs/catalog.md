@@ -5,8 +5,8 @@ once and lists the requested targets by scope. The [approved specification](http
 and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
 **Delivery status.** The integration branch supports the document API,
-export and read-only import previews in the terminal UI and CLI. Installation
-remains future work.
+export and import previews in the CLI and terminal UI. The CLI can install
+standalone Skills. Plugin installation and interactive changes remain future work.
 
 ## Catalog v1
 
@@ -175,6 +175,40 @@ requests, writes no files and saves no approvals.
   revision checks. `network` describes a future installation. A missing
   Manager can require a pinned `npx` package. The preview skips a pin
   that it cannot verify.
+
+### Install a standalone Skill from the CLI
+
+Preview the selected assignments first. For example, the following request
+limits the plan to a shared user Skill. Replace the item ID with the exact
+value from your preview.
+
+```console
+lampwright import team.yaml --select '<item-id>' --target universal --scope user --dry-run --json
+lampwright import team.yaml --select '<item-id>' --target universal --scope user --approve '<lookup-id>' --yes --json
+```
+
+Each new Skill has a `lookup-` ID in the action's `approvals` list.
+Repeat `--approve` for each allowed lookup. The grant lets Lampwright ask
+GitHub for the repository's default commit. It sends the repository name
+to GitHub. This route requires a public repository and Git.
+
+- `--yes` confirms the changes. Without it, the CLI stays offline and returns
+  the plan. A lookup grant alone cannot start an installation.
+- Lampwright prefers an installed `skills` CLI. It supports versions
+  `1.9.0` and `1.11.0`. An unsupported installed version stops the operation.
+- When the plan lists `package-trust:npx:…`, pass the exact part after
+  `package-trust:` to `--trust-package`. This authorizes a temporary npm
+  download and cache for the approved package version and Adapter.
+- A `reuse-skill` action uses Add agent with the existing content. It needs
+  confirmation but no network access. A replacement, upgrade or
+  unverifiable pin stays on hold.
+
+The [Owner process boundary](./adr/0005-treat-owner-processes-as-declared-mutation-boundaries.md)
+explains how Lampwright verifies the Manager's result. The JSON report
+includes the resolved `commit` for a new installation. If a write fails,
+inspect the destination before you retry. Lampwright reports any changes
+it cannot verify as `unresolved`. It never deletes an occupied destination
+to retry. Repeat the preview after you add an agent or change a source.
 
 ### Interactive import
 

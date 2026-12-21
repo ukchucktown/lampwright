@@ -40,3 +40,30 @@ that the Vercel Manager owns, an explicit Add agent plan authorizes a link at
 each selected Manager destination and the missing directories that contain it.
 Lampwright keeps the Manager record and the Skill content intact. A direct
 link avoids the source refresh and collateral writes of a Manager reinstall.
+
+## Catalog Skill installation
+
+Vercel’s `skills add` can replace an occupied directory or a lock record.
+For a new Skill, Lampwright runs the Manager in a private temporary
+workspace with its own home, state and cache. The invocation names the
+approved GitHub repository, directory, resolved commit, Skill and agents.
+It uses copy mode and disables telemetry. On Windows, Lampwright can run
+the known npm entry point through Node instead of a command shell.
+
+Lampwright accepts installed versions `1.9.0` and `1.11.0`. The latter
+needs explicit configuration isolation and project scope. The temporary
+package uses the built-in Adapter version. Other versions need separate
+verification before they can join the supported list.
+
+The Manager must produce the requested content and one matching lock
+record. Lampwright checks the name, directory and checkout commit, rejects
+links and special files, and compares copies. Each tree has a budget of
+4,096 entries, 32 path components and 64 MiB. Lampwright then rechecks
+the plan and creates only missing destinations. It preserves unrelated
+lock records and checks Git protection for the replacement file and
+temporary path. A final scan must confirm ownership, scope and readers.
+
+These checks limit the changes Lampwright makes. They cannot confine a
+malicious Manager. Publication across directories and the lock is not one
+atomic operation. A failure can leave files behind. Report the partial
+result and rescan before further work.

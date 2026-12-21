@@ -1,9 +1,11 @@
 # Non-interactive CLI
 
 The [Catalog CLI contract](./catalog.md#cli-and-tui-contract) describes
-`lampwright export` and `lampwright import --dry-run`. Existing commands keep
-their output formats. In an interactive terminal, `lampwright import team.yaml`
-opens the [Catalog browser](./catalog.md#interactive-import).
+`lampwright export` and `lampwright import`. Use `--all` or repeat `--select`
+to preview assignments. Omit `--yes` for a read-only plan. To install a
+standalone Skill, follow the [approval steps](./catalog.md#install-a-standalone-skill-from-the-cli).
+In an interactive terminal, `lampwright import team.yaml` opens the
+[Catalog browser](./catalog.md#interactive-import).
 
 `lampwright scan`, `disable`, `enable`, `add-agent`, `update`, `remove`, `restore`, and
 `purge` are thin callers of Inventory, Disabled Storage, Planning, Execution, and

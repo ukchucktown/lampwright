@@ -143,19 +143,21 @@ describe("release readiness", () => {
     expect(JSON.stringify(smoke)).not.toContain("secrets.");
   });
 
-  it("contains no runtime network client", async () => {
-    const source = (
-      await Promise.all(
-        (await sourceFiles(join(repositoryRoot, "src"))).map((path) =>
-          readFile(path, "utf8"),
-        ),
-      )
-    ).join("\n");
-
+  it("confines runtime network access to the approved Catalog revision lookup", async () => {
+    const files = await sourceFiles(join(repositoryRoot, "src"));
+    const sources = await Promise.all(
+      files.map((path) => readFile(path, "utf8")),
+    );
+    const source = sources.join("\n");
+    const fetchSites = sources.flatMap((text, index) =>
+      [...text.matchAll(/\bfetch\s*\(/gu)].map(() => files[index]),
+    );
+    expect(fetchSites).toEqual([
+      join(repositoryRoot, "src", "execution", "catalog-skill.ts"),
+    ]);
     expect(source).not.toMatch(
       /from\s+["']node:(?:http|https|http2|net|tls|dgram)["']/u,
     );
-    expect(source).not.toMatch(/\bfetch\s*\(/u);
     expect(source).not.toMatch(/\b(?:WebSocket|EventSource|XMLHttpRequest)\b/u);
   });
 

@@ -109,7 +109,8 @@
       "additionalProperties": false,
       "properties": {
         "schemaVersion": { "const": 1 },
-        "kind": { "const": "catalog-import-plan" },
+        "kind": { "enum": ["catalog-import-plan", "catalog-import-report"] },
+        "verified": { "type": "boolean" },
         "planId": { "type": "string", "minLength": 1 },
         "results": {
           "type": "array",
@@ -119,8 +120,17 @@
             "required": ["status", "readers", "reason", "prerequisites"],
             "properties": {
               "status": {
-                "enum": ["unchanged", "eligible", "blocked", "skipped"]
+                "enum": [
+                  "unchanged",
+                  "eligible",
+                  "blocked",
+                  "skipped",
+                  "completed",
+                  "failed",
+                  "unresolved"
+                ]
               },
+              "commit": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
               "reason": { "type": ["string", "null"] },
               "readers": { "type": "array", "items": { "type": "string" } },
               "prerequisites": {

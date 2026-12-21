@@ -11,6 +11,10 @@ import {
 import { executablePresent } from "./inventory/scanner.js";
 import { readCatalogFile } from "./catalog/import.js";
 import { createCatalogPreview } from "./catalog/preview.js";
+import {
+  resolveSkillRevision,
+  windowsManagerCommand,
+} from "./execution/catalog-skill.js";
 import { importCommand } from "./catalog-import-cli.js";
 import { exportCommand } from "./catalog-cli.js";
 import { terminalText } from "./terminal-text.js";
@@ -157,7 +161,7 @@ Usage:
   lampwright [--theme <name>]
   lampwright scan [--json] [--adapter <path>]
   lampwright import <file>
-  lampwright import <file> (--all | --select <item-id>...) --dry-run [--scope user|project|both] [--target <agent>...] [--workspace <directory>] [--json]
+  lampwright import <file> (--all | --select <item-id>...) [--dry-run | --yes] [--approve <id>...] [--trust-package <tuple>] [--scope user|project|both] [--target <agent>...] [--workspace <directory>] [--json]
   lampwright export (--all | --select <selector>...) --out <file|-> [--scope user|project|both] [--workspace <directory>] [--dry-run] [--yes] [--approve <id>] [--json]
   lampwright disable <selector...> [--dry-run] [--yes] [--force] [--json] [--adapter <path>]
   lampwright enable <selector...> [--dry-run] [--yes] [--json] [--adapter <path>]
@@ -210,6 +214,28 @@ export async function runCli(
     const environment = defaultInventoryScanEnvironment();
     if (argv[0] === "import")
       return importCommand(argv, {
+        ...(!dependencies.scan
+          ? {
+              execution: {
+                process:
+                  process.platform !== "win32"
+                    ? systemExecutionProcessRunner
+                    : {
+                        async run(request) {
+                          return systemExecutionProcessRunner.run({
+                            ...request,
+                            command: await windowsManagerCommand(
+                              request.command.executable,
+                              request.command.arguments,
+                            ),
+                          });
+                        },
+                      },
+                resolve: resolveSkillRevision,
+                addAgent: productionAddAgent,
+              },
+            }
+          : {}),
         scan,
         listDisabled,
         environment,
@@ -1439,7 +1465,10 @@ export function formatCliOutput(output: unknown, json: boolean): string {
 function human(output: unknown): string {
   if (typeof output === "string") return output;
   if (!isRecord(output)) return `${String(output)}\n`;
-  if (output.kind === "catalog-import-plan") {
+  if (
+    output.kind === "catalog-import-plan" ||
+    output.kind === "catalog-import-report"
+  ) {
     const lines = recordList(output.results).map((row) =>
       [
         row.status,
@@ -1447,6 +1476,7 @@ function human(output: unknown): string {
         row.scope,
         row.target,
         row.reason,
+        row.commit,
         Array.isArray(row.readers) && row.readers.length
           ? "readers " + row.readers.join(", ")
           : "",
@@ -1458,6 +1488,33 @@ function human(output: unknown): string {
         .join(" "),
     );
     if (!lines.length) lines.push("No assignments selected.");
+    if (output.kind === "catalog-import-report")
+      return lines.map(terminalText).join("\n") + "\n";
+    const disclosed = new Set<string>();
+    for (const a of recordList(output.actions))
+      for (const grant of a.approvals as string[]) {
+        if (disclosed.has(grant)) continue;
+        disclosed.add(grant);
+        if (grant.startsWith("lookup-")) {
+          const [, repository, directory, name] = JSON.parse(
+            String(recordList(a.assignments)[0]!.itemId),
+          ) as string[];
+          lines.push(
+            "Allow GitHub revision lookup for " +
+              name +
+              " from " +
+              repository +
+              (directory ? "/" + directory : "") +
+              ": --approve " +
+              grant,
+          );
+        }
+        if (grant.startsWith("package-trust:"))
+          lines.push(
+            "Allow temporary npm download and cache: --trust-package " +
+              grant.slice("package-trust:".length),
+          );
+      }
     if (recordList(output.actions).some((a) => a.network))
       lines.push("Installation would require network access and approval.");
     lines.push("Preview only. Nothing changed.");

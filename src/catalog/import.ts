@@ -308,25 +308,32 @@ export async function previewCatalogImport(
       network: !reuse,
     });
   }
+  const planId = stableId(
+    "catalog-import",
+    yaml,
+    inventory.id,
+    environment.workspaceDirectory,
+    stringifyModel(
+      [
+        results,
+        plans,
+        [...destinations.keys()],
+        [...local.evidence],
+        local.skills,
+      ],
+      0,
+    ),
+  );
+  for (const action of plans)
+    if (action.operation === "install-skill")
+      action.approvals = [
+        ...action.approvals,
+        stableId("lookup", planId, action.assignments[0]!.itemId),
+      ];
   return deepFreeze({
     kind: "catalog-import-plan" as const,
     schemaVersion: 1 as const,
-    planId: stableId(
-      "catalog-import",
-      yaml,
-      inventory.id,
-      environment.workspaceDirectory,
-      stringifyModel(
-        [
-          results,
-          plans,
-          [...destinations.keys()],
-          [...local.evidence],
-          local.skills,
-        ],
-        0,
-      ),
-    ),
+    planId,
     results,
     actions: plans,
   });
