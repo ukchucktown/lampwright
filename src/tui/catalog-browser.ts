@@ -27,6 +27,8 @@ type Review = {
   selected: CatalogImportAssignment[];
   plan: Plan;
   lookups: string[];
+  activations: string[];
+  activated: boolean;
   approved: boolean;
   packageTrust: string | undefined;
   trusted: boolean;
@@ -66,6 +68,15 @@ const reasons: Record<string, string> = {
   "partial-write": "Some files may have changed. Check the destination.",
   "verification-failed": "Could not verify the installation.",
   cancelled: "Cancelled before any destination write for this assignment.",
+  "activation-approval-required": "Approve the Plugin activation first.",
+  "plugin-dependencies":
+    "The Plugin requests dependencies outside this selection.",
+  "remote-marketplace":
+    "The publisher must add this entry to the remote marketplace.",
+  "registration-failed": "The Manager could not register the marketplace.",
+  "registration-unverified":
+    "Could not verify marketplace registration. Check the native settings.",
+  "definition-failed": "Could not safely save the marketplace definition.",
   "already-installed": "Already installed.",
   "missing-agent": "The agent is unavailable.",
   "missing-manager": "No supported installer is available.",
@@ -86,6 +97,9 @@ const reasons: Record<string, string> = {
   "suspended-source": "The suspended Skill cannot supply active content.",
 };
 const prerequisites: Record<string, string> = {
+  "verify-plugin-dependencies":
+    "Check for dependencies and block any additional installations",
+  "activate-plugin": "Install and activate the complete Plugin",
   "create-marketplace": "Create the marketplace",
   "register-marketplace": "Register the marketplace",
   "add-marketplace-entry": "Add the marketplace entry",
@@ -254,15 +268,20 @@ export async function reviewCatalog(
       browser.catalog.items.map((item) => [catalogItemId(item), item]),
     );
     const lines = ["Review Catalog import", "Nothing has changed."];
-    const skills = plan.actions.filter((a) => a.operation !== "install-plugin");
-    const grants = new Set(skills.flatMap((a) => a.approvals));
+    const supported = plan.actions.filter(
+      (a) =>
+        a.operation !== "install-plugin" ||
+        a.assignments[0]?.target === "claude-code",
+    );
+    const grants = new Set(supported.flatMap((a) => a.approvals));
+    const activations = [...grants].filter((g) => g.startsWith("activate-"));
     const lookups = [...grants].filter((g) => g.startsWith("lookup-"));
     const packageTrust = [...grants]
       .find((g) => g.startsWith("package-trust:"))
       ?.slice("package-trust:".length);
     if (lookups.length)
       lines.push(
-        "GitHub lookup for each new Skill repository and network access for installation.",
+        "GitHub lookup for each new repository and network access for installation.",
       );
     if (packageTrust)
       lines.push(
@@ -270,9 +289,13 @@ export async function reviewCatalog(
           packageTrust.split(":")[1] +
           ".",
       );
-    if (plan.actions.some((a) => a.operation === "install-plugin"))
+    if (activations.length)
       lines.push(
-        "Plugin installation is unavailable. These assignments will be skipped.",
+        "Claude Code may activate the listed Plugins, including hooks. Dependencies stop installation.",
+      );
+    if (supported.length < plan.actions.length)
+      lines.push(
+        "Other Plugin installers are unavailable. Those assignments will be skipped.",
       );
     if (selected.some((a) => a.scope === "project"))
       lines.push("Workspace: " + terminalText(browser.workspace));
@@ -286,21 +309,20 @@ export async function reviewCatalog(
     for (const row of plan.results) {
       const item = items.get(row.itemId)!;
       const action = operations.get(catalogAssignmentKey(row));
-      const operation =
-        action?.operation === "install-plugin"
-          ? "Unavailable"
-          : action?.operation === "reuse-skill"
-            ? "Reuse installed Skill"
-            : action
-              ? "Install"
-              : status[row.status];
+      const unavailable =
+        action?.operation === "install-plugin" && !supported.includes(action);
+      const operation = unavailable
+        ? "Unavailable"
+        : action?.operation === "reuse-skill"
+          ? "Reuse installed Skill"
+          : action
+            ? "Install"
+            : status[row.status];
       lines.push(
         "",
         title(item) + " · " + source(item),
         operation + " · " + assignmentName(row),
-        action?.operation === "install-plugin"
-          ? describe(row, "Plugin preview only.")
-          : describe(row),
+        unavailable ? describe(row, "Plugin preview only.") : describe(row),
       );
     }
     return {
@@ -312,10 +334,12 @@ export async function reviewCatalog(
       selected,
       plan,
       lookups,
+      activations,
+      activated: !activations.length,
       packageTrust,
       approved: !lookups.length,
       trusted: !packageTrust,
-      available: !!skills.length && !!browse.model.session,
+      available: !!supported.length && !!browse.model.session,
     };
   } catch {
     return notice("Could not refresh the destination. No changes were made.");
@@ -379,11 +403,12 @@ export function importControls(state: TuiImportReview) {
   if (state.stage === "executing") return "Esc stop import";
   if (state.stage === "report" || !state.available) return "Esc back · q quit";
   if (!state.approved) return "l allow GitHub lookups · Esc back";
+  if (!state.activated) return "a allow Plugin activation · Esc back";
   if (!state.trusted)
     return (
       "p trust " + state.packageTrust!.split(":")[1] + " download · Esc back"
     );
-  return "y install checked Skills · Esc back";
+  return "y install checked items · Esc back";
 }
 
 async function refresh(browse: TuiBrowseState, session: CatalogSession) {
@@ -455,9 +480,21 @@ export async function importAction(
   if (state.stage !== "review" || !state.available) return state;
   if (action.kind === "import-lookup" && !state.approved)
     return { ...state, approved: true };
-  if (action.kind === "import-trust" && state.approved && !state.trusted)
+  if (action.kind === "import-activate" && state.approved && !state.activated)
+    return { ...state, activated: true };
+  if (
+    action.kind === "import-trust" &&
+    state.approved &&
+    state.activated &&
+    !state.trusted
+  )
     return { ...state, trusted: true };
-  if (action.kind !== "confirm" || !state.approved || !state.trusted)
+  if (
+    action.kind !== "confirm" ||
+    !state.approved ||
+    !state.activated ||
+    !state.trusted
+  )
     return state;
   return {
     screen: "catalog-review",
@@ -466,7 +503,7 @@ export async function importAction(
     review: state,
     cancel: new AbortController(),
     scrollOffset: 0,
-    lines: ["Importing checked Skills…"],
+    lines: ["Importing checked items…"],
   };
 }
 
@@ -484,7 +521,7 @@ export async function finishImport(
       review.plan,
       {
         confirmed: true,
-        approvals: review.lookups,
+        approvals: [...review.lookups, ...review.activations],
         packageTrust: review.packageTrust,
       },
       state.cancel.signal,

@@ -36,21 +36,7 @@ import {
 import type { ExecutionProcessRunner } from "./types.js";
 
 export type Skill = Extract<CatalogItem, { kind: "skill" }>;
-export async function resolveSkillRevision(repository: string) {
-  const response = await fetch(
-    "https://api.github.com/repos/" + repository + "/commits/HEAD",
-    { redirect: "error", signal: AbortSignal.timeout(15000) },
-  );
-  if (!response.ok) throw new Error("Revision unavailable");
-  const data: unknown = await response.json();
-  if (
-    !isRecord(data) ||
-    typeof data.sha !== "string" ||
-    !/^[a-f0-9]{40}$/.test(data.sha)
-  )
-    throw new Error("Invalid commit");
-  return data.sha;
-}
+export { resolveGithubRevision as resolveSkillRevision } from "./catalog-github.js";
 function requireSafe(value: unknown): asserts value {
   if (!value) throw new Error("Cannot verify the Skill transfer");
 }

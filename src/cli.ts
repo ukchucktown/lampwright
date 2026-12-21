@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { claudeSource } from "./execution/catalog-github.js";
 import { createCatalogExporter } from "./catalog/save.js";
 import {
   describeTarget,
@@ -486,6 +487,8 @@ function productionCatalogExecution(): CatalogExecution {
         ? systemExecutionProcessRunner
         : {
             async run(request) {
+              if (request.command.executable === "claude")
+                return systemExecutionProcessRunner.run(request);
               return systemExecutionProcessRunner.run({
                 ...request,
                 command: await windowsManagerCommand(
@@ -496,6 +499,7 @@ function productionCatalogExecution(): CatalogExecution {
             },
           },
     resolve: resolveSkillRevision,
+    claudeSource,
     addAgent: productionAddAgent,
   };
 }
@@ -1505,8 +1509,21 @@ function human(output: unknown): string {
       for (const grant of a.approvals as string[]) {
         if (disclosed.has(grant)) continue;
         disclosed.add(grant);
+        if (grant.startsWith("activate-")) {
+          const [, , market, name] = JSON.parse(
+            String(recordList(a.assignments)[0]!.itemId),
+          ) as string[];
+          lines.push(
+            "Allow activation of " +
+              name +
+              "@" +
+              market +
+              " after dependency checks: --approve " +
+              grant,
+          );
+        }
         if (grant.startsWith("lookup-")) {
-          const [, repository, directory, name] = JSON.parse(
+          const [kind, repository, directory, name] = JSON.parse(
             String(recordList(a.assignments)[0]!.itemId),
           ) as string[];
           lines.push(
@@ -1514,7 +1531,7 @@ function human(output: unknown): string {
               name +
               " from " +
               repository +
-              (directory ? "/" + directory : "") +
+              (directory && kind === "skill" ? "/" + directory : "") +
               ": --approve " +
               grant,
           );

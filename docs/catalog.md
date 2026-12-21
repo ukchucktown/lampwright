@@ -6,7 +6,7 @@ and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
 **Delivery status.** The integration branch supports the document API,
 export and import previews in the CLI and terminal UI. Both interfaces can install
-standalone Skills. Plugin installation remains future work.
+standalone Skills and Claude Code Plugins. Other Plugin routes remain previews.
 
 ## Catalog v1
 
@@ -210,6 +210,36 @@ inspect the destination before you retry. Lampwright reports any changes
 it cannot verify as `unresolved`. It never deletes an occupied destination
 to retry. Repeat the preview after you add an agent or change a source.
 
+### Install a Claude Code Plugin
+
+Choose the Claude Code assignment in the browser or preview it from the CLI.
+Use the exact item ID from your plan.
+
+```console
+lampwright import team.yaml --select '<item-id>' --target claude-code --scope user --dry-run --json
+lampwright import team.yaml --select '<item-id>' --target claude-code --scope user --approve '<lookup-id>' --approve '<activation-id>' --yes --json
+```
+
+Each Plugin needs its own `lookup-` and `activate-` approvals. The first
+allows Lampwright to read the public GitHub repository’s revision, Plugin
+manifest and file tree. The second permits Claude Code to activate that
+Plugin, including hooks. Lampwright blocks declared dependencies that can
+install or activate another Plugin. Neither approval replaces `--yes`.
+
+A new local marketplace contains only the approved entries. Lampwright
+preserves unrelated definitions and registrations. It never adds an entry
+to a remote marketplace checkout. The publisher must add the entry there.
+A generated GitHub source uses `ref: main` only when `main` matches the
+default commit. Existing definitions keep their original policy.
+
+Lampwright checks the local definition before registration and checks the
+registration before installation. It calls Claude Code in the selected
+scope. Use `--workspace` with project assignments. A fresh scan checks the
+installed Plugin. Lampwright also verifies the source commit and resource
+files, including nested Skills. A missing or changed resource leaves the
+result unresolved. If installation fails after registration, preview again.
+The next plan reuses the completed registration.
+
 ### Interactive import
 
 In an interactive terminal, run `lampwright import team.yaml`. The browser
@@ -245,10 +275,11 @@ Add `universal` only if you want those readers to have access. Check the
 shared assignment and review the new list of readers.
 
 During review, press `l` to allow the listed GitHub revision lookups.
+Press `a` to permit activation of the listed Claude Code Plugins.
 If the plan needs a temporary package, `p` approves the displayed version,
-download and cache. Press `y` to confirm the Skill changes. Lampwright
+download and cache. Press `y` to confirm the changes. Lampwright
 checks the Catalog and destination again. A changed file or stale plan
-requires a new review. Plugin assignments remain unavailable for installation.
+requires a new review. Other Plugin assignments remain previews.
 
 Press Esc during execution to stop before the next operation. The report
 lists results and reasons for each assignment. Esc returns to a fresh

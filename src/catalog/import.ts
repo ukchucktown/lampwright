@@ -155,6 +155,7 @@ export async function previewCatalogImport(
     const skill =
       item.kind === "skill" ? local.skill(item.name, project, target) : null;
     if (skill) readers = skill.readers;
+    else if (target === "claude-code") readers = [target];
     if (
       previous?.has(target) ||
       (skill &&
@@ -225,15 +226,13 @@ export async function previewCatalogImport(
           item.name,
           item.source.repository,
         );
-        if (
-          state === "marketplace-conflict" ||
-          state === "protected-destination"
-        )
-          return block(state);
+        if (typeof state === "string") return block(state);
         prerequisites.push(...state);
         if (target === "antigravity")
           prerequisites.push("associate-marketplace");
       }
+      if (target === "claude-code")
+        prerequisites.push("verify-plugin-dependencies", "activate-plugin");
       const sharedCache =
         target === "claude-code" &&
         known.get(itemId + (project ? "user" : "project"))?.has(target) ===
@@ -336,10 +335,17 @@ export async function previewCatalogImport(
     ),
   );
   for (const action of plans)
-    if (action.operation === "install-skill")
+    if (
+      action.operation === "install-skill" ||
+      (action.assignments.some((a) => a.target === "claude-code") &&
+        action.operation === "install-plugin")
+    )
       action.approvals = [
         ...action.approvals,
         stableId("lookup", planId, action.assignments[0]!.itemId),
+        ...(action.operation === "install-plugin"
+          ? [stableId("activate", planId, action.assignments[0]!.itemId)]
+          : []),
       ];
   return deepFreeze({
     kind: "catalog-import-plan" as const,

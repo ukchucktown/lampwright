@@ -24,7 +24,7 @@ type Output = {
   evidence: string;
 };
 
-async function inspectOutput(
+export async function inspectOutput(
   destination: string,
   runner: InventoryCommandRunner,
 ): Promise<Output> {
@@ -72,6 +72,41 @@ async function inspectOutput(
   }
 }
 
+export async function writeReviewedDocument(
+  output: Output,
+  yaml: string,
+  runner: InventoryCommandRunner,
+) {
+  if (output.mode !== "replace" && output.mode !== "create")
+    return "stale-output";
+  const path = output.path;
+  const temp = join(dirname(path), "." + randomUUID() + "-" + basename(path));
+  let staged = false;
+  try {
+    if (output.mode === "replace") {
+      const staging = await inspectOutput(temp, runner);
+      if (staging.mode !== "create") return "unsafe-staging-path";
+      await writeFile(temp, yaml, { flag: "wx", mode: 0o600 });
+      staged = true;
+    }
+    const current = await inspectOutput(path, runner);
+    if (current.mode !== output.mode || current.evidence !== output.evidence)
+      return "stale-output";
+    if (staged) {
+      await rename(temp, path);
+      staged = false;
+    } else await writeFile(path, yaml, { flag: "wx", mode: 0o600 });
+    const after = await lstat(path);
+    const file = await readStableRegularFile(path, after);
+    return file && file.bytes.equals(Buffer.from(yaml))
+      ? "completed"
+      : "unresolved";
+  } catch {
+    return "failed";
+  } finally {
+    if (staged) await unlink(temp).catch(() => {});
+  }
+}
 export type CatalogExportRequest = CatalogSelection & { out: string };
 export function createCatalogExporter(deps: {
   scan: () => Promise<Inventory>;
@@ -151,36 +186,10 @@ export function createCatalogExporter(deps: {
       verified: status === "completed",
     });
     if (output.mode === "stdout") return { ...report("completed"), yaml };
-    const path = output.path;
-    const temp = join(dirname(path), "." + randomUUID() + "-" + basename(path));
-    let staged = false;
-    try {
-      if (output.mode === "replace") {
-        const staging = await inspectOutput(temp, deps.runner);
-        if (staging.mode !== "create")
-          return { ...plan, blocked: "unsafe-staging-path" };
-        await writeFile(temp, yaml, { flag: "wx", mode: 0o600 });
-        staged = true;
-      }
-      const current = await inspectOutput(path, deps.runner);
-      if (current.mode !== output.mode || current.evidence !== output.evidence)
-        return { ...plan, blocked: "stale-output" };
-      if (staged) {
-        await rename(temp, path);
-        staged = false;
-      } else await writeFile(path, yaml, { flag: "wx", mode: 0o600 });
-      const after = await lstat(path);
-      const file = await readStableRegularFile(path, after);
-      return report(
-        file && file.bytes.equals(Buffer.from(yaml))
-          ? "completed"
-          : "unresolved",
-      );
-    } catch {
-      return report("failed");
-    } finally {
-      if (staged) await unlink(temp).catch(() => {});
-    }
+    const status = await writeReviewedDocument(output, yaml, deps.runner);
+    return status === "stale-output" || status === "unsafe-staging-path"
+      ? { ...plan, blocked: status }
+      : report(status);
   }
   return { preview, save };
 }
