@@ -86,7 +86,7 @@ export function inspectCatalogMarketplace(
       // that directory as a remote checkout. Only a local owner can extend it.
       const claudeRecords = await read(registry);
       if (
-        isCodex &&
+        (isCodex || target === "antigravity") &&
         claudeRecords &&
         Object.hasOwn(claudeRecords, market) &&
         !localRegistration(claudeRecords[market], claudeRoot)
@@ -137,7 +137,7 @@ export function inspectCatalogMarketplace(
         !localRegistration(entry, root)
       )
         return "marketplace-conflict";
-      if (!entry && !isCodex && !(await safeDocument(registry)))
+      if (!entry && target === "claude-code" && !(await safeDocument(registry)))
         return "protected-destination";
       if (manifest) {
         if (manifest.name !== market || !Array.isArray(manifest.plugins))
@@ -153,12 +153,11 @@ export function inspectCatalogMarketplace(
         )
           return "marketplace-conflict";
         if (matches.length === 1) {
-          if (
-            (target === "claude-code" || isCodex) &&
-            declaredDependencies(matches[0].dependencies)
-          )
+          if (declaredDependencies(matches[0].dependencies))
             return "plugin-dependencies";
-          return entry ? [] : ["register-marketplace"];
+          return entry || target === "antigravity"
+            ? []
+            : ["register-marketplace"];
         }
         if (
           entry &&
@@ -170,7 +169,12 @@ export function inspectCatalogMarketplace(
       }
       if (!(await safeDocument(path))) return "protected-destination";
       return manifest
-        ? [...(!entry ? ["register-marketplace"] : []), "add-marketplace-entry"]
+        ? [
+            ...(!entry && target !== "antigravity"
+              ? ["register-marketplace"]
+              : []),
+            "add-marketplace-entry",
+          ]
         : target === "claude-code" || isCodex
           ? ["create-marketplace", "register-marketplace"]
           : ["create-marketplace"];

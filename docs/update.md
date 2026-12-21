@@ -400,6 +400,13 @@ Otherwise it uses `%APPDATA%/lampwright` on Windows and `~/.config/lampwright`
 on macOS and Linux. Keep the file under your control because it authorizes
 the source of an Update.
 
+[Catalog import](./catalog.md#install-an-antigravity-plugin) can create
+this file for you. A new association with a local marketplace also records
+`marketplace.name`. Lampwright checks the name, marketplace ID, Plugin key
+and original repository against the current definition on each scan.
+An older association without that name still needs a verified Claude Code
+or Codex copy.
+
 This example associates pstack with a marketplace entry and sets a separate
 source for Matt Pocock’s Claude Code import. Keep only the entries you need.
 Replace each hash placeholder with `antigravity.treeHash` from the corresponding

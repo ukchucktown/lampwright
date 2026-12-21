@@ -6,7 +6,7 @@ and [implementation plan](./catalog-implementation-plan.md) define the feature.
 
 **Delivery status.** The integration branch supports the document API,
 export and import previews in the CLI and terminal UI. Both interfaces can install
-standalone Skills, Claude Code Plugins and Codex Plugins.
+standalone Skills and Plugins for Claude Code, Codex and Antigravity.
 
 ## Catalog v1
 
@@ -261,6 +261,26 @@ approved commit, resources and Codex settings. The marketplace revision
 cannot prove the installed Plugin revision. After a failed installation,
 preview again to reuse any completed registration.
 
+### Install an Antigravity Plugin
+
+Select `antigravity` in user scope. The App and CLI can read the same copy.
+Lampwright shows the detected readers and installs the Plugin once on the
+destination. It skips project assignments and pins that it cannot verify.
+
+Approve the GitHub lookup and Plugin activation before you confirm.
+Lampwright checks the original repository and commit in a private checkout.
+It passes a snapshot to `agy plugin install` for a native root manifest
+or `agy plugin import` for a Claude Code manifest. Lampwright runs the
+conversion in a temporary home first. It checks the resulting files and
+native import record against the actual installation.
+
+For a named marketplace, Lampwright creates or reuses the local definition.
+Antigravity needs no marketplace registration or installed copy on another
+agent. Lampwright records the GitHub source and verified content hash in
+[`antigravity-updates.json`](./update.md). Later scans check the local
+definition before they trust the association. If the definition disappears
+or changes source, Lampwright stops and leaves the Plugin untouched.
+
 ### Interactive import
 
 In an interactive terminal, run `lampwright import team.yaml`. The browser
@@ -296,11 +316,11 @@ Add `universal` only if you want those readers to have access. Check the
 shared assignment and review the new list of readers.
 
 During review, press `l` to allow the listed GitHub revision lookups.
-Press `a` to permit activation of the listed Claude Code and Codex Plugins.
+Press `a` to permit activation of the listed Plugins.
 If the plan needs a temporary package, `p` approves the displayed version,
 download and cache. Press `y` to confirm the changes. Lampwright
 checks the Catalog and destination again. A changed file or stale plan
-requires a new review. Other Plugin assignments remain previews.
+requires a new review.
 
 Press Esc during execution to stop before the next operation. The report
 lists results and reasons for each assignment. Esc returns to a fresh

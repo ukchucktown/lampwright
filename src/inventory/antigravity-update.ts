@@ -14,7 +14,10 @@ import type {
   UpdateEvidence,
 } from "../model/types.js";
 import { defaultLocalStateRoot } from "../state/root.js";
-import { lampwrightConfigDirectory } from "../preferences/themes.js";
+import {
+  associationEvidence,
+  antigravityBindingsPath,
+} from "./catalog-association.js";
 import {
   bindingsSchema,
   inspectSource,
@@ -310,19 +313,12 @@ export async function associateAntigravityUpdates(
     XDG_CONFIG_HOME: environment.configDirectory,
     XDG_STATE_HOME: environment.stateDirectory ?? undefined,
   };
-  const directory =
-    environment.lampwrightConfigDirectory ??
-    lampwrightConfigDirectory({
-      homeDirectory,
-      platform: process.platform,
-      environment: vars,
-    });
   const stateRoot = defaultLocalStateRoot({
     homeDirectory,
     platform: process.platform,
     variables: vars,
   });
-  const path = join(directory, "antigravity-updates.json");
+  const path = antigravityBindingsPath(environment);
   const file = await regularFile(path).catch(() => undefined);
   if (file === null) return plugins;
   const bindings = file
@@ -387,17 +383,30 @@ export async function associateAntigravityUpdates(
       );
       if (!entry) return plugin;
       const key = entry.marketplace;
-      const anchor = key
-        ? plugins.find(
-            (candidate) =>
-              (candidate.adapterId === CLAUDE_CODE_PLUGIN_ADAPTER_ID ||
-                candidate.adapterId === CODEX_PLUGIN_ADAPTER_ID) &&
-              !candidate.runtimeDefault &&
-              candidate.pluginId.split("@")[0] === entry.name &&
-              candidate.marketplace?.id === key.id &&
-              candidate.marketplace.pluginKey === key.pluginKey,
-          )?.marketplace
-        : null;
+      const local =
+        key?.name && "github" in entry.source && !entry.source.subdirectory
+          ? await associationEvidence(
+              environment,
+              key.name,
+              entry.name,
+              entry.source.github,
+            ).catch(() => null)
+          : null;
+      const anchor = key?.name
+        ? local?.id === key.id && local.pluginKey === key.pluginKey
+          ? local
+          : null
+        : key
+          ? plugins.find(
+              (candidate) =>
+                (candidate.adapterId === CLAUDE_CODE_PLUGIN_ADAPTER_ID ||
+                  candidate.adapterId === CODEX_PLUGIN_ADAPTER_ID) &&
+                !candidate.runtimeDefault &&
+                candidate.pluginId.split("@")[0] === entry.name &&
+                candidate.marketplace?.id === key.id &&
+                candidate.marketplace.pluginKey === key.pluginKey,
+            )?.marketplace
+          : null;
       if (
         key &&
         bindings.plugins.filter(
@@ -416,7 +425,9 @@ export async function associateAntigravityUpdates(
         return {
           ...plugin,
           update: unresolved(
-            "The selected marketplace entry has no verified installed copy",
+            key.name
+              ? "The selected local marketplace entry is missing or no longer matches"
+              : "The selected marketplace entry has no verified installed copy",
           ),
         };
       const facts = evidence.get(plugin.id);

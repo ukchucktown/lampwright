@@ -155,7 +155,7 @@ export async function previewCatalogImport(
     const skill =
       item.kind === "skill" ? local.skill(item.name, project, target) : null;
     if (skill) readers = skill.readers;
-    else if (target === "claude-code" || target === "codex") readers = [target];
+    else readers = local.pluginReaders(target);
     if (
       previous?.has(target) ||
       (skill &&
@@ -231,8 +231,7 @@ export async function previewCatalogImport(
         if (target === "antigravity")
           prerequisites.push("associate-marketplace");
       }
-      if (target === "claude-code" || target === "codex")
-        prerequisites.push("verify-plugin-dependencies", "activate-plugin");
+      prerequisites.push("verify-plugin-dependencies", "activate-plugin");
       const sharedCache =
         target === "claude-code" &&
         known.get(itemId + (project ? "user" : "project"))?.has(target) ===
@@ -337,10 +336,7 @@ export async function previewCatalogImport(
   for (const action of plans)
     if (
       action.operation === "install-skill" ||
-      (action.assignments.some(
-        (a) => a.target === "claude-code" || a.target === "codex",
-      ) &&
-        action.operation === "install-plugin")
+      action.operation === "install-plugin"
     )
       action.approvals = [
         ...action.approvals,

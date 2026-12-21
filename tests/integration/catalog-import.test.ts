@@ -300,9 +300,10 @@ it("checks the actual marketplace manifest, including when registration is still
   expect(first.results).toMatchObject([
     {
       prerequisites: [
-        "register-marketplace",
         "add-marketplace-entry",
         "associate-marketplace",
+        "verify-plugin-dependencies",
+        "activate-plugin",
         "resolve-revision",
       ],
     },

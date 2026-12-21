@@ -1,3 +1,7 @@
+import {
+  antigravityBindingsPath,
+  antigravityDestinationIssue,
+} from "./catalog-association.js";
 import { dirname, join } from "node:path";
 import { access, lstat, realpath } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -145,6 +149,10 @@ export async function catalogDestinations({
       : globalLockCandidates(environment)[0]!.path;
     return { path, shared, lock, readers };
   }
+  const pluginReaders = (target: string) =>
+    target === "antigravity"
+      ? ["antigravity", "antigravity-cli"].filter((a) => detected.has(a))
+      : [target];
   async function plugin(
     name: string,
     market: string | undefined,
@@ -157,10 +165,7 @@ export async function catalogDestinations({
       target === "antigravity"
         ? join(agy, "plugins", name)
         : join(base, "plugins", "cache", market!, name);
-    const readers =
-      target === "antigravity"
-        ? ["antigravity", "antigravity-cli"].filter((a) => detected.has(a))
-        : [target];
+    const readers = pluginReaders(target);
     const controls =
       target === "codex"
         ? [join(codex, "config.toml")]
@@ -176,14 +181,13 @@ export async function catalogDestinations({
                   )
                 : join(claude, "settings.json"),
             ];
-    if (
-      target === "antigravity" &&
-      market &&
-      environment.lampwrightConfigDirectory
-    )
-      controls.push(
-        join(environment.lampwrightConfigDirectory, "antigravity-updates.json"),
+    if (target === "antigravity") {
+      controls.push(antigravityBindingsPath(environment));
+      const issue = await antigravityDestinationIssue(environment, name).catch(
+        () => "protected-destination" as const,
       );
+      if (issue) return { path, readers, reason: issue };
+    }
     for (const document of controls)
       if (!(await safeDocument(document)))
         return { path, readers, reason: "protected-destination" as const };
@@ -201,6 +205,7 @@ export async function catalogDestinations({
     evidence,
     skill,
     plugin,
+    pluginReaders,
     directory,
     lockIssue,
     marketplace: inspectCatalogMarketplace(
