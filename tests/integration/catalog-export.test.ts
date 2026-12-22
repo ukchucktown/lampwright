@@ -288,6 +288,89 @@ it("rejects invalid selection and output combinations before a scan", async () =
   expect(scan).not.toHaveBeenCalled();
 });
 
+it("reviews the current Inventory without extra scans or Disabled Storage reads", async () => {
+  const fixtureData = await fixture();
+  const { env, record } = fixtureData;
+  const scan = vi.fn(fixtureData.scan);
+  const listDisabled = vi.fn(async () => []);
+  const environment = {
+    homeDirectory: env.home,
+    workspaceDirectory: env.workspace,
+  };
+  const exporter = createCatalogExporter({
+    scan,
+    runner,
+    environment,
+    suspended: async () => ({ environment, entries: await listDisabled() }),
+  });
+  const controller = new TuiController({
+    scan,
+    listDisabled,
+    plan: vi.fn(),
+    execute: vi.fn(),
+    exporter,
+  });
+  await controller.start();
+  const review = async () => {
+    await controller.dispatch({ kind: "export-review" });
+    await controller.dispatch({ kind: "export-mode" });
+    await controller.dispatch({ kind: "export-scope" });
+    const state = controller.state;
+    if (state.screen !== "catalog-export")
+      throw new Error("expected export review");
+    await controller.dispatch({ kind: "cancel" });
+    return state.preview.yaml;
+  };
+  const before = await review();
+  expect(scan).toHaveBeenCalledTimes(1);
+  expect(listDisabled).toHaveBeenCalledTimes(1);
+  expect(before).toContain("example/tools");
+  await record("SKILL.md", "changed/tools");
+  expect(await review()).toEqual(before);
+  expect(scan).toHaveBeenCalledTimes(1);
+  expect(listDisabled).toHaveBeenCalledTimes(1);
+  await controller.start();
+  expect(await review()).toContain("changed/tools");
+  expect(scan).toHaveBeenCalledTimes(2);
+  expect(listDisabled).toHaveBeenCalledTimes(2);
+});
+
+it("requires a new review after a source changes and rejects a second change before save", async () => {
+  const { scan, out, env, record } = await fixture();
+  const controller = new TuiController({
+    scan,
+    plan: vi.fn(),
+    execute: vi.fn(),
+    exporter: createCatalogExporter({ scan, runner }),
+  });
+  await controller.start();
+  await controller.dispatch({ kind: "export-review" });
+  await controller.dispatch({ kind: "export-mode" });
+  const submitPath = async () => {
+    await controller.dispatch({ kind: "select" });
+    await controller.dispatch({ kind: "clear-query" });
+    await controller.dispatch({ kind: "append-query", value: out });
+    await controller.dispatch({ kind: "select" });
+  };
+  await record("SKILL.md", "updated/tools");
+  await submitPath();
+  expect(controller.state).toMatchObject({
+    stage: "review",
+    preview: { yaml: expect.stringContaining("updated/tools") },
+  });
+  await controller.dispatch({ kind: "confirm" });
+  expect(await readdir(env.workspace)).toEqual([]);
+  await submitPath();
+  expect(controller.state).toMatchObject({ stage: "confirm" });
+  await record("SKILL.md", "changed-again/tools");
+  await controller.dispatch({ kind: "confirm" });
+  expect(controller.state).toMatchObject({
+    screen: "browse",
+    model: { notice: expect.stringContaining("changed") },
+  });
+  expect(await readdir(env.workspace)).toEqual([]);
+});
+
 it("exports a partial group as the CLI does and preserves checks, scope and focus on cancel or failure", async () => {
   const { scan, env, out, command } = await fixture();
   const other = join(env.home, ".agents", "skills", "other");
@@ -450,16 +533,18 @@ it("keeps a suspended Skill selected in Disabled and explains why a stale lock a
   await rename(linked, join(env.root, "stored-link"));
   await rename(folder, join(env.root, "stored-skill"));
   const entries = [entry];
-  const listDisabled = async () => entries;
+  const listDisabled = vi.fn(async () => entries);
+  const environment = {
+    homeDirectory: env.home,
+    workspaceDirectory: env.workspace,
+  };
   const exporter = createCatalogExporter({
     scan,
     runner,
+    environment,
     suspended: async () => ({
-      entries,
-      environment: {
-        homeDirectory: env.home,
-        workspaceDirectory: env.workspace,
-      },
+      entries: await listDisabled(),
+      environment,
     }),
   });
   const controller = new TuiController({
@@ -484,4 +569,5 @@ it("keeps a suspended Skill selected in Disabled and explains why a stale lock a
   const frame = renderTui(controller.state, plainTuiTheme);
   expect(frame).toContain("lint · user · The installed files are missing.");
   expect(frame).not.toContain(row.id);
+  expect(listDisabled).toHaveBeenCalledTimes(1);
 });

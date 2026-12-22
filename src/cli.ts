@@ -1416,6 +1416,7 @@ async function main(): Promise<void> {
         return;
       }
     }
+    const exportEnvironment = defaultInventoryScanEnvironment();
     const outcome = await runTui(
       {
         themes: {
@@ -1429,8 +1430,9 @@ async function main(): Promise<void> {
         exporter: createCatalogExporter({
           scan: scanInventory,
           runner: systemCommandRunner,
+          environment: exportEnvironment,
           suspended: async () => ({
-            environment: defaultInventoryScanEnvironment(),
+            environment: exportEnvironment,
             entries: await disabledStorage.list(),
           }),
         }),
