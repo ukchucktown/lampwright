@@ -10,7 +10,7 @@ standalone Skills and Plugins for Claude Code, Codex and Antigravity.
 
 ## Catalog v1
 
-The [shared example](../tests/fixtures/catalog/team.yaml) contains a Skill
+This example contains a Skill
 with both shared and named targets, and a Plugin with three agent copies.
 
 ```yaml
@@ -51,8 +51,7 @@ items:
 - Omit `revision` for the latest version. For an exact pin use
   `revision: {version: "1.2.3"}` or `revision: {commit: "<full commit>"}`.
   A version must be an exact semantic version. A commit needs 40 hexadecimal
-  digits. The [pin examples](../tests/fixtures/catalog/pins.yaml) illustrate
-  both forms. The Manager package version is independent of the item pin.
+  digits. The Manager package version is independent of the item pin.
 - The reader accepts up to 1,000 items and 128 targets per list. Both the
   input and the canonical output must fit in 1 MiB. The YAML tree limit is
   50,000 nodes and 16 levels of ancestry, including mapping pairs.

@@ -167,6 +167,12 @@ Preparation (safe before publication):
 - [ ] Install that exact tarball in a clean temporary location. Run
       `lampwright --version`, `lampwright --help`, and representative read-only
       commands, then accept or reject the candidate without rebuilding it.
+- [ ] For a candidate with Catalog support, verify the installed CLI in
+      isolated profiles. Check the import and export options in `--help`.
+      Validate the exported YAML and JSON results against the schemas from
+      that package. Confirm that a repeated import creates no changes.
+- [ ] Match the [Catalog acceptance evidence](./catalog-implementation-plan.md#integrated-acceptance)
+      to the integrated commit. Repeat verification after a change.
 - [ ] Review npm's public-transparency-log notice linked by the provenance
       documentation.
 
