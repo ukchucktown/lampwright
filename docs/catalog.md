@@ -121,6 +121,9 @@ selection because the writer does not run.
 ### Export in the terminal UI
 
 Press Ctrl+E in Inventory or Disabled to review the checks in the current view.
+The review uses the Inventory and Disabled Storage entries already on screen.
+A change to the scope or selection mode needs no scan. Lampwright checks
+Inventory again when you submit a file path and before it writes the file.
 A checked Plugin includes all its copies in scope, even disabled copies.
 A checked copy includes only that assignment. The review shows each source,
 its targets and the reasons for any exclusions.

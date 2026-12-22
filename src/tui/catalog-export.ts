@@ -9,16 +9,27 @@ import { selection } from "./selection.js";
 import type { TuiAction, TuiBrowseState } from "./types.js";
 
 export type TuiExporter = ReturnType<typeof createCatalogExporter>;
-export interface TuiExportState {
+export type TuiExportState = {
   readonly screen: "catalog-export";
   readonly browse: TuiBrowseState;
-  readonly stage: "review" | "path" | "confirm";
   readonly request: CatalogSelection;
-  readonly preview: Awaited<ReturnType<TuiExporter["preview"]>>;
   readonly path: string;
   readonly notice: string | null;
   readonly scrollOffset: number;
-}
+} & (
+  | {
+      readonly stage: "review";
+      readonly preview: ReturnType<TuiExporter["review"]>;
+    }
+  | {
+      readonly stage: "path";
+      readonly preview: ReturnType<TuiExporter["review"]>;
+    }
+  | {
+      readonly stage: "confirm";
+      readonly preview: Awaited<ReturnType<TuiExporter["preview"]>>;
+    }
+);
 
 // The Update intents preserve an explicit parent even when a single enabled
 // copy would draw the same checks. Never feed these selectors to Removal.
@@ -66,7 +77,11 @@ export async function exportAction(
                 ? "project"
                 : "both",
       };
-      const preview = await exporter.preview({ ...request, out: "-" });
+      const preview = exporter.review(
+        request,
+        browse.inventory,
+        browse.disabledEntries,
+      );
       return {
         screen: "catalog-export",
         stage: "review",
@@ -106,20 +121,10 @@ export async function exportAction(
         ...state.request,
         out: state.path,
       });
-      if (preview.plan.blocked)
-        return {
-          ...state,
-          notice:
-            preview.plan.blocked === "git-protected"
-              ? "Git protects this path. Choose another file."
-              : preview.plan.blocked === "empty-selection"
-                ? "Nothing remains eligible. Cancel and review again."
-                : "Choose a regular file in an existing, unlinked directory.",
-        };
       if (
         preview.yaml !== state.preview.yaml ||
-        JSON.stringify(preview.plan.results) !==
-          JSON.stringify(state.preview.plan.results)
+        JSON.stringify(preview.results) !==
+          JSON.stringify(state.preview.results)
       )
         return {
           ...state,
@@ -127,6 +132,14 @@ export async function exportAction(
           preview,
           notice: "Inventory changed. Review the selection again.",
           scrollOffset: 0,
+        };
+      if (preview.plan.blocked)
+        return {
+          ...state,
+          notice:
+            preview.plan.blocked === "git-protected"
+              ? "Git protects this path. Choose another file."
+              : "Choose a regular file in an existing, unlinked directory.",
         };
       return {
         ...state,
@@ -216,7 +229,7 @@ export function exportLines({ browse, preview, request }: TuiExportState) {
         ? "Nothing checked. Check items first or choose All."
         : "Nothing can be exported in this scope.",
     );
-  const excluded = preview.plan.results.filter((r) => r.status === "excluded");
+  const excluded = preview.results.filter((r) => r.status === "excluded");
   if (excluded.length) {
     const names = new Map<string, string>();
     for (const row of inventory.installations)

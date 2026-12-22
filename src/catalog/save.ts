@@ -111,16 +111,44 @@ export type CatalogExportRequest = CatalogSelection & { out: string };
 export function createCatalogExporter(deps: {
   scan: () => Promise<Inventory>;
   runner: InventoryCommandRunner;
+  environment?: SuspendedCatalogEvidence["environment"];
   suspended?: () => Promise<SuspendedCatalogEvidence>;
 }) {
+  function project(
+    inventory: Inventory,
+    selection: CatalogSelection,
+    suspended?: SuspendedCatalogEvidence,
+  ) {
+    const { catalog, results } = projectCatalogExport(
+      inventory,
+      selection,
+      suspended,
+    );
+    return {
+      catalog,
+      results,
+      yaml: catalog ? serializeCatalog(catalog) : null,
+    };
+  }
+  // Display only. A snapshot never produces a plan ID that could authorize a save.
+  function review(
+    selection: CatalogSelection,
+    inventory: Inventory,
+    entries: SuspendedCatalogEvidence["entries"] = [],
+  ) {
+    return project(
+      inventory,
+      selection,
+      deps.environment ? { environment: deps.environment, entries } : undefined,
+    );
+  }
   async function preview(request: CatalogExportRequest) {
     const inventory = await deps.scan();
-    const { catalog, results } = projectCatalogExport(
+    const { catalog, results, yaml } = project(
       inventory,
       request,
       await deps.suspended?.(),
     );
-    const yaml = catalog ? serializeCatalog(catalog) : null;
     const output = await inspectOutput(request.out, deps.runner);
     const planId = stableId(
       "catalog-export",
@@ -161,7 +189,7 @@ export function createCatalogExporter(deps: {
       actions,
       blocked,
     };
-    return deepFreeze({ plan, approvalId, yaml, output, catalog });
+    return deepFreeze({ plan, approvalId, yaml, output, catalog, results });
   }
   async function save(
     request: CatalogExportRequest,
@@ -191,7 +219,7 @@ export function createCatalogExporter(deps: {
       ? { ...plan, blocked: status }
       : report(status);
   }
-  return { preview, save };
+  return { review, preview, save };
 }
 
 export type CatalogExportPlan = Awaited<
