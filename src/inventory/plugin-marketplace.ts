@@ -15,9 +15,13 @@ export function pluginMarketplace(
 ): PluginMarketplace {
   const identity = repositoryIdentity(source);
   const id = stableId("marketplace", identity);
+  const repository = /^repo:github:([a-z0-9-]+\/[a-z0-9_][a-z0-9_.-]*)$/u.exec(
+    locator ?? "",
+  )?.[1];
   return {
     id,
     name,
+    ...(repository ? { repository } : {}),
     scope,
     ...(ownerScope ? { ownerScope } : {}),
     pluginKey:

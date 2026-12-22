@@ -1,3 +1,5 @@
+import { importControls } from "./catalog-browser.js";
+import { exportLines, type TuiExportState } from "./catalog-export.js";
 import {
   describeTarget as describeUpdateTarget,
   describeOwner,
@@ -123,6 +125,24 @@ export function resizeOnlyViewport(
   if (!("browse" in state)) return null;
   const viewport = override ?? state.browse.model.viewport;
   switch (state.screen) {
+    case "catalog-review":
+      return compactReview(viewport) ||
+        !reviewBodyFits(
+          viewport,
+          wrapPlanLine(importControls(state), viewport.columns - 1, "words")
+            .length,
+        )
+        ? viewport
+        : null;
+    case "catalog-export":
+      return compactReview(viewport) ||
+        !reviewBodyFits(
+          viewport,
+          exportControls(state, viewport.columns - 1).length +
+            (state.stage === "path" ? 1 : 0),
+        )
+        ? viewport
+        : null;
     case "add-agent": {
       if (state.stage === "execution") return null;
       if (state.stage === "selection")
@@ -753,9 +773,65 @@ function renderThemePicker(
   return `${lines.join("\n")}\n`;
 }
 
+function exportControls(state: TuiExportState, width: number) {
+  const action =
+    state.stage === "path"
+      ? "Enter review"
+      : state.stage === "confirm"
+        ? state.preview.approvalId
+          ? "r replace file"
+          : "y save file"
+        : "a " +
+          (state.request.select === "all" ? "Checked" : "All") +
+          " · s scope" +
+          (state.preview.yaml ? " · Enter path" : "");
+  return wrapPlanLine(action + " · Esc cancel", width, "words");
+}
+
+function exportReview(state: TuiExportState, style: TuiPaint) {
+  const width = state.browse.model.viewport.columns - 1;
+  const { stage, preview } = state;
+  const lines =
+    stage === "path"
+      ? ["Export Catalog", "Enter the YAML file path."]
+      : exportLines(state);
+  if (stage === "confirm")
+    lines.unshift(
+      preview.approvalId ? "Replace existing file?" : "Save Catalog?",
+      terminalText(preview.output.path),
+      "",
+    );
+  if (state.notice) lines.splice(1, 0, state.notice);
+  const body = lines.flatMap((line, i) =>
+    wrapPlanLine(line, width).map(
+      i === 0 ? style.title : line === state.notice ? style.error : style.info,
+    ),
+  );
+  const footer = exportControls(state, width).map(style.muted);
+  if (stage === "path")
+    footer.unshift(style.title([...(state.path + "▏")].slice(-width).join("")));
+  return { body, footer, label: "export" };
+}
+
 /** Only content and range labels vary between the review and result screens. */
 function reviewContent(state: ReviewState, style: TuiPaint) {
   switch (state.screen) {
+    case "catalog-review":
+      return {
+        body: state.lines.flatMap((line, i) =>
+          wrapPlanLine(line, state.browse.model.viewport.columns - 1).map(
+            i === 0 ? style.title : plain,
+          ),
+        ),
+        footer: wrapPlanLine(
+          importControls(state),
+          state.browse.model.viewport.columns - 1,
+          "words",
+        ).map(style.muted),
+        label: state.stage,
+      };
+    case "catalog-export":
+      return exportReview(state, style);
     case "plan":
       return {
         body: planBodyLines(state, style),
@@ -2287,23 +2363,26 @@ function renderSearchSurface(
 
 function renderSearch(state: TuiSearchState, theme: TuiTheme): string {
   const { model } = state;
+  const catalog = state.browse.model.catalog;
   const grid = searchLayout(model.viewport);
   const focused = model.results[model.index];
   return renderSearchSurface(
     grid,
     {
       title: "Lampwright",
-      context: " search  ",
-      selectedCount: model.staged.size,
-      selectionLabel: model.staged.size
-        ? `${model.staged.size} staged`
-        : "nothing staged",
+      context: catalog ? " Catalog search  " : " search  ",
+      selectedCount: catalog ? model.existing.size : model.staged.size,
+      selectionLabel: catalog
+        ? model.existing.size + " checked"
+        : model.staged.size
+          ? `${model.staged.size} staged`
+          : "nothing staged",
       hints: [
         ["↑↓", "move"],
-        ["space", "stage"],
+        ["space", catalog ? "check" : "stage"],
         ["ctrl+a", "all"],
         ["enter", "done"],
-        ["esc", "cancel"],
+        ["esc", catalog ? "close" : "cancel"],
         ["ctrl+u", "clear"],
         ["ctrl+c", "quit"],
       ],
@@ -2314,7 +2393,9 @@ function renderSearch(state: TuiSearchState, theme: TuiTheme): string {
       result(index) {
         const result = model.results[index];
         if (!result) return undefined;
-        const selected = model.staged.has(result.entry.key);
+        const selected = catalog
+          ? result.existing
+          : model.staged.has(result.entry.key);
         return {
           label: result.entry.name,
           selected,
@@ -2328,25 +2409,34 @@ function renderSearch(state: TuiSearchState, theme: TuiTheme): string {
         };
       },
       previewTitle: focused?.entry.name,
-      preview: focused
-        ? [
-            `Owner: ${focused.entry.owner}`,
-            `Category: ${focused.category}`,
-            `Exposure: ${focused.entry.exposedTo.map(agentLabel).join(", ") || "none"}`,
-            "",
-            ...wrapPlanLine(
-              focused.entry.description ?? "No description.",
-              grid.rightWidth,
-            ),
-            "",
-            ...focused.entry.paths.flatMap((path) =>
-              wrapPlanLine(`Path: ${path}`, grid.rightWidth),
-            ),
-          ]
-        : [],
+      preview:
+        focused && catalog
+          ? [
+              ...wrapPlanLine(focused.entry.description ?? "", grid.rightWidth),
+              ...wrapPlanLine(focused.entry.owner, grid.rightWidth),
+            ]
+          : focused
+            ? [
+                `Owner: ${focused.entry.owner}`,
+                `Category: ${focused.category}`,
+                `Exposure: ${focused.entry.exposedTo.map(agentLabel).join(", ") || "none"}`,
+                "",
+                ...wrapPlanLine(
+                  focused.entry.description ?? "No description.",
+                  grid.rightWidth,
+                ),
+                "",
+                ...focused.entry.paths.flatMap((path) =>
+                  wrapPlanLine(`Path: ${path}`, grid.rightWidth),
+                ),
+              ]
+            : [],
       status:
         model.matchError ??
         model.notice ??
+        (catalog
+          ? countLabel(model.results.length, "matching assignment")
+          : null) ??
         `matching ${model.results.length} ${model.results.length === 1 ? "Skill" : "Skills"}${model.query === "" ? " · all Skills" : ""} · result=${model.results.length === 0 ? 0 : model.index + 1}/${model.results.length}`,
       warning: model.matchError !== null,
     },
@@ -2500,7 +2590,9 @@ export function renderBrowseLines(
   const { checked, hasCopies, updateOnlyCount } = selection(model);
   const selected = checked.size;
   const trashCount = state.operations?.size ?? 0;
-  const views = `${style.title("Lampwright")} ${state.view === "inventory" || state.view === undefined ? style.selected("Inventory") : style.muted("Inventory")} ${style.muted("|")} ${isDisabled ? style.selected(`Disabled (${String(disabledCount(state))})`) : style.muted(`Disabled (${String(disabledCount(state))})`)} ${style.muted("|")} ${state.view === "trash" ? style.selected(`Trash (${String(trashCount)})`) : style.muted(`Trash (${String(trashCount)})`)}`;
+  const views = model.catalog
+    ? style.title("Lampwright") + " " + style.selected("Catalog")
+    : `${style.title("Lampwright")} ${state.view === "inventory" || state.view === undefined ? style.selected("Inventory") : style.muted("Inventory")} ${style.muted("|")} ${isDisabled ? style.selected(`Disabled (${String(disabledCount(state))})`) : style.muted(`Disabled (${String(disabledCount(state))})`)} ${style.muted("|")} ${state.view === "trash" ? style.selected(`Trash (${String(trashCount)})`) : style.muted(`Trash (${String(trashCount)})`)}`;
   // The status sits at the right edge so the views keep their click targets.
   // A narrow terminal gets a shorter status instead of a clipped one.
   const statusRoom = usable - visibleLength(views) - 2;
@@ -2640,6 +2732,19 @@ interface KeyHint {
 export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
   const model = state.model;
   const selected = model.selected.size;
+  if (model.catalog)
+    return [
+      { key: "space", label: "check" },
+      ...(model.session && currentEntry(model)?.rowNote === "installed"
+        ? [{ key: "r", label: "replace" }]
+        : []),
+      ...(model.session ? [{ key: "t", label: "targets" }] : []),
+      { key: "ctrl+a", label: "all" },
+      { key: "ctrl+u", label: "clear" },
+      { key: "enter", label: "review" },
+      { key: "/", label: "search" },
+      { key: "←→", label: "tree" },
+    ];
   if (state.view === "trash")
     return [
       { key: "enter", label: "restore" },
@@ -2667,6 +2772,7 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
   }
 
   if (actions.selectable) hints.push({ key: "space", label: "select" });
+  if (model.canExport) hints.push({ key: "ctrl+e", label: "export" });
   if (state.view === "disabled") {
     if (actions.availability.length) hints.push({ key: "e", label: "enable" });
   } else {
@@ -2726,7 +2832,7 @@ function browseHints(
       pinnedKeyHints,
     ].find(
       (group, index) =>
-        (index === 1 || width >= 100) &&
+        (index === 1 || (!state.model.catalog && width >= 100)) &&
         rowLength(group) + 2 + rowLength(required) <= width,
     ) ?? [];
   const room = width - rowLength(pinned) - (pinned.length > 0 ? 2 : 0);
@@ -2765,7 +2871,11 @@ function sectionCell(
   if (item === undefined) return " ".repeat(width);
   const index = view.offset + row;
   const focused = index === model.sectionIndex;
-  const counted = rootRows(item);
+  const counted = model.catalog
+    ? model.sections[index]!.entries.filter(
+        (e) => e.rowKind === "catalog-assignment",
+      )
+    : rootRows(item);
   const selectable = counted.filter(canSelect);
   const checks = selectable.map((entry) => checkState(entry, checked));
   const taken = checks.filter((value) => value !== "none").length;
@@ -2780,7 +2890,7 @@ function sectionCell(
             : "some",
       );
   const count =
-    taken > 0 && !isMarketplace(item)
+    model.catalog || (taken > 0 && !isMarketplace(item))
       ? `${String(taken)}/${String(selectable.length)}`
       : String(counted.length);
   const text =
@@ -2813,12 +2923,14 @@ function inventoryRows(
       ? (row.skillCount ?? 0)
       : 1;
   const skills = roots.reduce((sum, row) => sum + skillCount(row), 0);
-  const summary = [
-    plugins.length ? countLabel(plugins.length, "plugin") : null,
-    countLabel(skills, "skill"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const summary = model.catalog
+    ? section.detail
+    : [
+        plugins.length ? countLabel(plugins.length, "plugin") : null,
+        countLabel(skills, "skill"),
+      ]
+        .filter(Boolean)
+        .join(" · ");
   const title = section.label + " · " + summary;
   const header = style.title(
     fit(title.length > width ? summary : title, width),
@@ -2850,13 +2962,15 @@ function inventoryRows(
   // Measure the complete sibling set, including copies hidden by collapse or scrolling.
   const copyWidths = new Map<string, { agent: number; version: number }>();
   for (const row of section.entries) {
-    if (row.rowKind !== "plugin-copy") continue;
+    if (row.rowKind !== "plugin-copy" && row.rowKind !== "catalog-assignment")
+      continue;
     const widths = copyWidths.get(row.parentKey) ?? { agent: 0, version: 0 };
     widths.agent = Math.max(
       widths.agent,
       visibleLength(label(row)) + copyPrefixWidth,
     );
-    widths.version = Math.max(widths.version, visibleLength(row.version));
+    if (row.rowKind === "plugin-copy")
+      widths.version = Math.max(widths.version, visibleLength(row.version));
     copyWidths.set(row.parentKey, widths);
   }
   function rowText(row: TuiEntry, check: ReturnType<typeof checkState>) {
@@ -2869,6 +2983,11 @@ function inventoryRows(
           ? " │   "
           : "     ";
       return stem + branch + row.name;
+    }
+    if (row.rowKind === "catalog-assignment") {
+      const name = " " + branch + marker + " " + label(row);
+      const length = copyWidths.get(row.parentKey)!.agent;
+      return fit(name, length) + "  " + row.rowNote;
     }
     if (row.rowKind === "plugin-copy") {
       const copyLabel = " " + branch + marker + " " + label(row);

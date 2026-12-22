@@ -179,6 +179,8 @@ export function mouseAction(
     return { kind: "point-search-result", index: hit.index };
   }
   if (
+    state.screen === "catalog-review" ||
+    state.screen === "catalog-export" ||
     state.screen === "plan" ||
     state.screen === "report" ||
     state.screen === "add-agent-installation" ||
@@ -201,7 +203,12 @@ export function mouseAction(
       ? { kind: "move", delta: (report.button & 1) === 0 ? -1 : 1 }
       : { kind: "noop" };
   if (state.screen !== "browse") return { kind: "noop" };
-  if (report.pressed && report.row === 1 && (report.button & 3) === 0) {
+  if (
+    !state.model.catalog &&
+    report.pressed &&
+    report.row === 1 &&
+    (report.button & 3) === 0
+  ) {
     const tabs = browseTabHitboxes(state);
     if (inColumns(report.column, tabs.inventory))
       return { kind: "switch-view", view: "inventory" };
@@ -399,6 +406,10 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     return { kind: "noop" };
   }
   if (state.screen === "browse") {
+    if (state.model.session && value === "r") return { kind: "import-replace" };
+    if (state.model.session && value === "t") return { kind: "edit-targets" };
+    if (state.model.catalog && value === "all")
+      return { kind: "select-all-eligible" };
     if (value === "") return { kind: "select" };
     if (value === "up" || value === "k") return { kind: "move", delta: -1 };
     if (value === "down" || value === "j") return { kind: "move", delta: 1 };
@@ -427,6 +438,8 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     if (value === "backspace") return { kind: "delete-query" };
     if (value === "quit" || value === "q") return { kind: "quit" };
     if (state.view === "trash") return { kind: "noop" };
+    if (value === "export" || value === "ctrl+e")
+      return state.model.catalog ? { kind: "noop" } : { kind: "export-review" };
     if (value === "add-agent" || value === "+") return { kind: "add-agent" };
     if (value === "update" || value === "u") return { kind: "update-review" };
     if (value === "disable" || value === "d")
@@ -442,6 +455,25 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     if (value.startsWith("/"))
       return { kind: "append-query", value: value.slice(1) };
     return { kind: "append-query", value };
+  }
+  if (state.screen === "catalog-review") {
+    if (value === "quit" || value === "q") return { kind: "quit" };
+    if (value === "cancel" || value === "back") return { kind: "cancel" };
+    if (value === "up" || value === "down")
+      return { kind: "move", delta: value === "up" ? -1 : 1 };
+    if (value === "pageup" || value === "pagedown")
+      return { kind: "page", delta: value === "pageup" ? -1 : 1 };
+    return value ? importKey(value) : { kind: "select" };
+  }
+  if (state.screen === "catalog-export") {
+    if (value === "cancel" || value === "back") return { kind: "cancel" };
+    if (!value) return { kind: "select" };
+    if (state.stage === "path") return { kind: "append-query", value: line };
+    if (value === "up" || value === "down")
+      return { kind: "move", delta: value === "up" ? -1 : 1 };
+    if (value === "pageup" || value === "pagedown")
+      return { kind: "page", delta: value === "pageup" ? -1 : 1 };
+    return exportKey(value);
   }
   if (state.screen === "help") {
     if (value === "up" || value === "down")
@@ -592,6 +624,18 @@ class RawTuiTerminal implements TuiTerminal {
   private resized: TuiViewport | null = null;
   private waiter: (() => void) | null = null;
   private readonly onKeypress = (text: string, key: Key): void => {
+    if (
+      this.lastDrawn?.screen === "catalog-review" &&
+      this.lastDrawn.stage === "executing"
+    ) {
+      if (
+        key.name === "escape" ||
+        (key.ctrl && key.name === "c") ||
+        text === "q"
+      )
+        this.lastDrawn.cancel.abort();
+      return;
+    }
     if (this.ignoringKeys) return;
     const safeAction =
       this.awaitingVisibleFrame && this.lastDrawn
@@ -677,6 +721,26 @@ class RawTuiTerminal implements TuiTerminal {
   }
 
   render(state: TuiState): void {
+    // Typeahead from the path field must not approve a file the user has not seen.
+    if (
+      state.screen === "catalog-export" &&
+      state.stage === "confirm" &&
+      (this.lastDrawn?.screen !== "catalog-export" ||
+        this.lastDrawn.stage !== "confirm")
+    )
+      this.hideInput(state);
+    if (
+      state.screen === "catalog-review" &&
+      (this.lastDrawn?.screen !== "catalog-review" ||
+        this.lastDrawn.stage !== state.stage ||
+        (state.stage === "review" &&
+          this.lastDrawn.stage === "review" &&
+          (state.pending.length !== this.lastDrawn.pending.length ||
+            state.approved !== this.lastDrawn.approved ||
+            state.activated !== this.lastDrawn.activated ||
+            state.trusted !== this.lastDrawn.trusted)))
+    )
+      this.hideInput(state);
     this.lastDrawn = state;
     if (
       resizeOnlyViewport(state) ||
@@ -810,6 +874,36 @@ function paneResizeKey(key: Key): TuiAction | null {
   return null;
 }
 
+function importKey(text: string): TuiAction {
+  if (text === "u") return { kind: "import-upgrade" };
+  if (text === "r") return { kind: "import-replace" };
+  if (text === "n") return { kind: "import-decline" };
+  if (/^[1-4]$/.test(text))
+    return { kind: "import-target", index: Number(text) - 1 };
+  if (text === "s") return { kind: "import-scope" };
+  if (text === "a") return { kind: "import-activate" };
+  if (text === "l") return { kind: "import-lookup" };
+  if (text === "p") return { kind: "import-trust" };
+  if (text === "y") return { kind: "confirm" };
+  return { kind: "noop" };
+}
+function exportKey(text: string): TuiAction {
+  switch (text) {
+    case "a":
+      return { kind: "export-mode" };
+    case "s":
+      return { kind: "export-scope" };
+    case "y":
+      return { kind: "confirm" };
+    case "r":
+      return { kind: "export-replace" };
+    case "q":
+      return { kind: "quit" };
+    default:
+      return { kind: "noop" };
+  }
+}
+
 /** Maps a decoded raw-terminal key into a semantic action. */
 export function parseRawTuiAction(
   state: TuiState,
@@ -818,6 +912,34 @@ export function parseRawTuiAction(
 ): TuiAction {
   if (resizeOnlyViewport(state)) return hiddenKey(state, text, key);
   if (key.ctrl && key.name === "c") return { kind: "quit" };
+  if (state.screen === "catalog-review") {
+    if (key.name === "escape") return { kind: "cancel" };
+    if (text === "q") return { kind: "quit" };
+    if (key.name === "up" || key.name === "down")
+      return { kind: "move", delta: key.name === "up" ? -1 : 1 };
+    if (key.name === "pageup" || key.name === "pagedown")
+      return { kind: "page", delta: key.name === "pageup" ? -1 : 1 };
+    if (key.name === "return" || key.name === "enter")
+      return { kind: "select" };
+    return importKey(text);
+  }
+  if (state.screen === "catalog-export") {
+    if (key.name === "escape") return { kind: "cancel" };
+    if (key.name === "return" || key.name === "enter")
+      return { kind: "select" };
+    if (state.stage === "path") {
+      if (key.name === "backspace") return { kind: "delete-query" };
+      if (key.ctrl && key.name === "u") return { kind: "clear-query" };
+      return !key.ctrl && !key.meta && text
+        ? { kind: "append-query", value: text }
+        : { kind: "noop" };
+    }
+    if (key.name === "up" || key.name === "down")
+      return { kind: "move", delta: key.name === "up" ? -1 : 1 };
+    if (key.name === "pageup" || key.name === "pagedown")
+      return { kind: "page", delta: key.name === "pageup" ? -1 : 1 };
+    return exportKey(text);
+  }
   if (state.screen === "help") {
     const resize = paneResizeKey(key);
     if (resize) return resize;
@@ -858,6 +980,20 @@ export function parseRawTuiAction(
   if (key.name === "down" && !key.shift) return { kind: "move", delta: 1 };
   if (state.screen === "browse") {
     if (key.name === "escape") return { kind: "cancel" };
+    if (state.model.session && text === "r" && !key.ctrl)
+      return { kind: "import-replace" };
+    if (state.model.session && text === "t" && !key.ctrl)
+      return { kind: "edit-targets" };
+    if (state.model.catalog && key.ctrl && key.name === "a")
+      return { kind: "select-all-eligible" };
+    if (
+      state.model.catalog &&
+      key.ctrl &&
+      (key.name === "t" || key.name === "e")
+    )
+      return { kind: "noop" };
+    if (key.ctrl && key.name === "e" && state.view !== "trash")
+      return { kind: "export-review" };
     if (key.ctrl && key.name === "p") return { kind: "open-theme-picker" };
     if (key.ctrl && key.name === "t")
       return {

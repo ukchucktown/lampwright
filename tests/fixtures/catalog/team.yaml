@@ -1,0 +1,17 @@
+schemaVersion: 1
+items:
+  - kind: skill
+    name: lint
+    source:
+      repository: example/engineering
+      directory: skills/lint
+    targets:
+      project: [universal, claude-code]
+
+  - kind: plugin
+    name: review
+    source:
+      repository: example/review
+      marketplace: team-tools
+    targets:
+      user: [claude-code, codex, antigravity]

@@ -125,6 +125,12 @@ export function defaultInventoryScanEnvironment(): InventoryScanEnvironment {
     }),
     stateDirectory: process.env.XDG_STATE_HOME || null,
     cacheDirectory: process.env.XDG_CACHE_HOME || join(homeDirectory, ".cache"),
+    vercelSystemPaths: {
+      codex: "/etc/codex",
+      minimax: "/Applications/MiniMax Code.app",
+      zcode: "/Applications/ZCode.app",
+      devin: "/opt/.devin",
+    },
     codexSystemConfigDirectory:
       process.platform === "win32"
         ? join(process.env.ProgramData || "C:\\ProgramData", "OpenAI", "Codex")
@@ -1009,7 +1015,7 @@ async function canonicallyWithinAdapterBase(
   }
 }
 
-async function executablePresent(executable: string): Promise<boolean> {
+export async function executablePresent(executable: string): Promise<boolean> {
   const pathValue = process.env.PATH ?? process.env.Path ?? "";
   const extensions =
     process.platform === "win32"

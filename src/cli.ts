@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { pluginSource } from "./execution/catalog-github.js";
+import { createCatalogExporter } from "./catalog/save.js";
 import {
   describeTarget,
   describeOwner,
@@ -7,6 +9,17 @@ import {
   updateCounts,
 } from "./display.js";
 
+import { executablePresent } from "./inventory/scanner.js";
+import {
+  openCatalogSession,
+  type CatalogExecution,
+} from "./catalog/execute.js";
+import {
+  resolveSkillRevision,
+  windowsManagerCommand,
+} from "./execution/catalog-skill.js";
+import { importCommand } from "./catalog-import-cli.js";
+import { exportCommand } from "./catalog-cli.js";
 import { terminalText } from "./terminal-text.js";
 import { reviewedCommands } from "./update/marketplace.js";
 import { parseUpdatePlan } from "./update/validation.js";
@@ -124,6 +137,7 @@ export interface CliDependencies {
   ) => Promise<UpdateReport>;
 }
 export interface CliResult {
+  readonly diagnostics?: string;
   readonly exitCode: number;
   readonly output: unknown;
 }
@@ -149,6 +163,9 @@ Discover and safely manage AI agent skills.
 Usage:
   lampwright [--theme <name>]
   lampwright scan [--json] [--adapter <path>]
+  lampwright import <file>
+  lampwright import <file> (--all | --select <item-id>...) [--dry-run | --resolve | --yes] [--replace] [--approve <id>...] [--trust-package <tuple>] [--scope user|project|both] [--target <agent>...] [--workspace <directory>] [--json]
+  lampwright export (--all | --select <selector>...) --out <file|-> [--scope user|project|both] [--workspace <directory>] [--dry-run] [--yes] [--approve <id>] [--json]
   lampwright disable <selector...> [--dry-run] [--yes] [--force] [--json] [--adapter <path>]
   lampwright enable <selector...> [--dry-run] [--yes] [--json] [--adapter <path>]
   lampwright add-agent <selector> <agent-id> [--dry-run] [--yes] [--json] [--adapter <path>]
@@ -188,6 +205,37 @@ export async function runCli(
   argv: readonly string[],
   dependencies: CliDependencies = {},
 ): Promise<CliResult> {
+  if (argv[0] === "export" || argv[0] === "import") {
+    const listDisabled =
+      dependencies.listDisabled ??
+      (dependencies.scan
+        ? async () => []
+        : () => createProductionDisabledStorage().list());
+    const scan = async (workspace?: string, runner = systemCommandRunner) =>
+      (await scanWithContext([], [], dependencies, workspace, runner))
+        .inventory;
+    const environment = defaultInventoryScanEnvironment();
+    if (argv[0] === "import")
+      return importCommand(argv, {
+        ...(!dependencies.scan
+          ? {
+              execution: productionCatalogExecution(),
+            }
+          : {}),
+        scan,
+        listDisabled,
+        environment,
+        executablePresent,
+        runner: systemCommandRunner,
+      });
+    return exportCommand(argv, scan, async (workspace) => ({
+      environment: {
+        ...environment,
+        workspaceDirectory: workspace ?? process.cwd(),
+      },
+      entries: await listDisabled(),
+    }));
+  }
   let parsed: Parsed;
   try {
     parsed = parseArguments(argv);
@@ -429,6 +477,39 @@ function parseArguments(argv: readonly string[]): Parsed {
     adapterTrusts,
     packageTrusts,
     values,
+  };
+}
+
+function productionCatalogExecution(): CatalogExecution {
+  return {
+    process:
+      process.platform !== "win32"
+        ? systemExecutionProcessRunner
+        : {
+            async run(request) {
+              if (!["skills", "npx"].includes(request.command.executable))
+                return systemExecutionProcessRunner.run(request);
+              return systemExecutionProcessRunner.run({
+                ...request,
+                command: await windowsManagerCommand(
+                  request.command.executable,
+                  request.command.arguments,
+                ),
+              });
+            },
+          },
+    resolve: resolveSkillRevision,
+    update: (plan, workspace) =>
+      productionExecuteUpdate(
+        plan,
+        [],
+        [],
+        [],
+        [{ kind: "confirmation" }],
+        workspace,
+      ),
+    pluginSource,
+    addAgent: productionAddAgent,
   };
 }
 
@@ -905,6 +986,8 @@ async function scanWithContext(
   adapterPaths: readonly string[],
   adapterTrusts: readonly AdapterTrustApproval[],
   dependencies: CliDependencies,
+  workspace = process.cwd(),
+  commandRunner = systemCommandRunner,
 ): Promise<ScanContext> {
   if (dependencies.scan !== undefined)
     return {
@@ -912,7 +995,6 @@ async function scanWithContext(
       newAdapterTrusts: [],
     };
   const home = homedir();
-  const workspace = process.cwd();
   const request = {
     localAdapterPaths: adapterPaths,
     pathBases: {
@@ -950,8 +1032,11 @@ async function scanWithContext(
   }
   const inventory = await createInventoryScanner({
     now: () => new Date(),
-    environment: defaultInventoryScanEnvironment(),
-    commandRunner: systemCommandRunner,
+    environment: {
+      ...defaultInventoryScanEnvironment(),
+      workspaceDirectory: workspace,
+    },
+    commandRunner,
     adapterCatalog: catalog,
   }).scan({});
   return {
@@ -1065,13 +1150,16 @@ async function productionExecuteUpdate(
   adapterTrusts: readonly AdapterTrustApproval[],
   newAdapterTrusts: readonly AdapterTrustApproval[],
   approvals: readonly ApprovalRequirement[],
+  workspace = process.cwd(),
 ): Promise<UpdateReport> {
   const stateRoot = defaultLocalStateRoot();
   const adapterTrustStore = createFileAdapterTrustStore(stateRoot);
   for (const approval of newAdapterTrusts)
     await adapterTrustStore.trust(approval);
   return createExecutionModule({
-    scan: () => scan(adapterPaths, adapterTrusts),
+    scan: async () =>
+      (await scanWithContext(adapterPaths, adapterTrusts, {}, workspace))
+        .inventory,
     replan: plan,
     replanUpdate: planUpdate,
     quarantine: createQuarantineModule(),
@@ -1273,7 +1361,16 @@ export async function resolveStartTheme(input: {
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
-  const tuiLaunch = parseTuiLaunch(argv);
+  const catalogPath =
+    argv[0] === "import" &&
+    argv.length === 2 &&
+    argv[1]?.trim() &&
+    !argv[1].startsWith("-") &&
+    process.stdin.isTTY &&
+    process.stdout.isTTY
+      ? argv[1]
+      : undefined;
+  const tuiLaunch = catalogPath ? { theme: null } : parseTuiLaunch(argv);
   if (tuiLaunch !== null) {
     const preferences = createThemePreferences({
       configDirectory: lampwrightConfigDirectory({
@@ -1294,6 +1391,31 @@ async function main(): Promise<void> {
     }
     const quarantine = createQuarantineModule();
     const disabledStorage = createProductionDisabledStorage();
+    const scanInventory = async () =>
+      (await scanWithContext([], [], {})).inventory;
+    let catalog;
+    if (catalogPath) {
+      try {
+        catalog = await openCatalogSession(
+          catalogPath,
+          {
+            environment: defaultInventoryScanEnvironment(),
+            executablePresent,
+            runner: systemCommandRunner,
+            scan: async (workspace, runner) =>
+              (await scanWithContext([], [], {}, workspace, runner)).inventory,
+            listDisabled: () => disabledStorage.list(),
+          },
+          productionCatalogExecution(),
+        );
+      } catch {
+        process.stderr.write(
+          "lampwright: Could not read a valid Catalog. Check the file and its format.\n",
+        );
+        process.exitCode = 2;
+        return;
+      }
+    }
     const outcome = await runTui(
       {
         themes: {
@@ -1302,7 +1424,16 @@ async function main(): Promise<void> {
           list: () => preferences.list(),
           select: (name) => preferences.select(name),
         },
-        scan: async () => (await scanWithContext([], [], {})).inventory,
+        ...(catalog ? { catalog } : {}),
+        scan: scanInventory,
+        exporter: createCatalogExporter({
+          scan: scanInventory,
+          runner: systemCommandRunner,
+          suspended: async () => ({
+            environment: defaultInventoryScanEnvironment(),
+            entries: await disabledStorage.list(),
+          }),
+        }),
         plan,
         execute: (removalPlan, approvals) =>
           productionExecute(removalPlan, [], [], [], approvals),
@@ -1338,9 +1469,19 @@ async function main(): Promise<void> {
   const result = await runCli(argv);
   const json = argv.includes("--json");
   const output = formatCliOutput(result.output, json);
-  (json || result.exitCode === 0 ? process.stdout : process.stderr).write(
-    output,
-  );
+  const yamlStream =
+    argv[0] === "export" &&
+    (argv.includes("--out=-") ||
+      argv.some(
+        (value, index) => value === "--out" && argv[index + 1] === "-",
+      ));
+  (!json && yamlStream && typeof result.output !== "string"
+    ? process.stderr
+    : json || result.exitCode === 0
+      ? process.stdout
+      : process.stderr
+  ).write(output);
+  if (result.diagnostics) process.stderr.write(result.diagnostics);
   process.exitCode = result.exitCode;
 }
 export function formatCliOutput(output: unknown, json: boolean): string {
@@ -1350,6 +1491,148 @@ export function formatCliOutput(output: unknown, json: boolean): string {
 function human(output: unknown): string {
   if (typeof output === "string") return output;
   if (!isRecord(output)) return `${String(output)}\n`;
+  if (
+    output.kind === "catalog-import-plan" ||
+    output.kind === "catalog-import-report"
+  ) {
+    const lines = recordList(output.results).map((row) =>
+      [
+        row.status,
+        row.itemId,
+        row.scope,
+        row.target,
+        row.reason,
+        row.commit,
+        Array.isArray(row.readers) && row.readers.length
+          ? "readers " + row.readers.join(", ")
+          : "",
+        Array.isArray(row.prerequisites) && row.prerequisites.length
+          ? "requires " + row.prerequisites.join(", ")
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+    if (Array.isArray(output.current))
+      for (const row of recordList(output.current))
+        lines.push(
+          "Installed " +
+            row.itemId +
+            " " +
+            row.target +
+            " " +
+            row.scope +
+            " " +
+            (row.commit ?? "unknown commit"),
+        );
+    if (Array.isArray(output.revisions))
+      for (const row of recordList(output.revisions)) {
+        lines.push(
+          "Proposed " +
+            row.itemId +
+            " " +
+            (row.proposed ?? "unavailable") +
+            " " +
+            (row.reason ?? row.operation),
+        );
+        if (Array.isArray(row.observed))
+          for (const copy of recordList(row.observed))
+            lines.push(
+              "Observed " +
+                copy.target +
+                " " +
+                copy.scope +
+                " " +
+                (copy.commit ?? "unknown commit"),
+            );
+        if (row.approvalId)
+          lines.push(
+            "Allow " + row.operation + ": --approve " + row.approvalId,
+          );
+      }
+    if (!lines.length) lines.push("No assignments selected.");
+    if (
+      recordList(output.results).some(
+        (r) =>
+          r.reason === "upgrade-failed" || r.reason === "upgrade-unverified",
+      )
+    )
+      lines.push(
+        "An existing copy may have changed. Check observed commits and preview again before retrying missing assignments.",
+      );
+    if (output.kind === "catalog-import-report")
+      return lines.map(terminalText).join("\n") + "\n";
+    const disclosed = new Set<string>();
+    for (const a of recordList(output.actions))
+      for (const grant of a.approvals as string[]) {
+        if (disclosed.has(grant)) continue;
+        disclosed.add(grant);
+        if (grant.startsWith("activate-")) {
+          const [, , market, name] = JSON.parse(
+            String(recordList(a.assignments)[0]!.itemId),
+          ) as string[];
+          lines.push(
+            "Allow activation of " +
+              name +
+              "@" +
+              market +
+              " after dependency checks: --approve " +
+              grant,
+          );
+        }
+        if (grant.startsWith("lookup-")) {
+          const [kind, repository, directory, name] = JSON.parse(
+            String(recordList(a.assignments)[0]!.itemId),
+          ) as string[];
+          lines.push(
+            "Allow GitHub revision lookup for " +
+              name +
+              " from " +
+              repository +
+              (directory && kind === "skill" ? "/" + directory : "") +
+              ": --approve " +
+              grant,
+          );
+        }
+        if (grant.startsWith("package-trust:"))
+          lines.push(
+            "Allow temporary npm download and cache: --trust-package " +
+              grant.slice("package-trust:".length),
+          );
+      }
+    if (recordList(output.actions).some((a) => a.network))
+      lines.push("Installation would require network access and approval.");
+    if (
+      Array.isArray(output.current) &&
+      output.current.length &&
+      !output.revisions
+    )
+      lines.push(
+        "Use --resolve with lookup approvals to review version changes.",
+      );
+    lines.push("Preview only. Nothing changed.");
+    return lines.map(terminalText).join("\n") + "\n";
+  }
+  if (
+    output.kind === "catalog-export-plan" ||
+    output.kind === "catalog-export-report"
+  ) {
+    const lines = recordList(output.results).map((row) =>
+      [row.status, row.itemId, row.scope, row.target, row.reason]
+        .filter(Boolean)
+        .map(String)
+        .join(" "),
+    );
+    if (output.blocked) lines.push("Blocked: " + String(output.blocked));
+    else if (output.kind === "catalog-export-plan") {
+      lines.push("Review the export. Use --yes to save.");
+      for (const approval of (recordList(output.actions)[0]
+        ?.approvals as string[]) ?? [])
+        if (approval !== "confirmation")
+          lines.push("Replace existing file only with --approve " + approval);
+    }
+    return lines.map(terminalText).join("\n") + "\n";
+  }
   if (isInventory(output)) {
     const details = output.plugins.flatMap((plugin) =>
       plugin.antigravity

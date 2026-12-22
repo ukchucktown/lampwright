@@ -35,8 +35,20 @@ const binding = z.strictObject({
     }),
   ]),
   treeHash: z.string().regex(/^[a-f0-9]{64}$/),
+  commit: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
   marketplace: z
-    .strictObject({ id: z.string().min(1), pluginKey: z.string().min(1) })
+    .strictObject({
+      id: z.string().min(1),
+      pluginKey: z.string().min(1),
+      name: z
+        .string()
+        .max(128)
+        .regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)
+        .optional(),
+    })
     .optional(),
 });
 export type AntigravityBinding = z.infer<typeof binding>;
@@ -103,6 +115,15 @@ export async function inspectSource(
       entry.bytes.toString("utf8"),
       z.looseObject({ name: pluginName }),
     );
+    // A native root manifest can coexist with metadata for the same
+    // Plugin in another agent. Only the native manifest controls install.
+    if (
+      method === "install" &&
+      found.includes("plugin.json") &&
+      file === ".claude-plugin/plugin.json" &&
+      manifest?.name === name
+    )
+      continue;
     if (!manifest || manifest.name !== name || !allowed.includes(file))
       throw new Error(
         "The source manifest does not match the selected Antigravity Plugin and method",

@@ -10,7 +10,10 @@ export function isPlugin(row: TuiEntry): boolean {
 }
 export function rootRows(section: TuiSection): TuiEntry[] {
   return section.entries.filter(
-    (row) => row.rowKind !== "plugin-skill" && row.rowKind !== "plugin-copy",
+    (row) =>
+      row.rowKind !== "catalog-assignment" &&
+      row.rowKind !== "plugin-skill" &&
+      row.rowKind !== "plugin-copy",
   );
 }
 export function selectable(row: TuiEntry) {
@@ -133,8 +136,10 @@ export function selection(
 
 export function checkState(row: TuiEntry, checked: ReadonlySet<string>) {
   if (checked.has(row.key)) return "all";
-  if (row.rowKind !== "marketplace-plugin") return "none";
-  const keys = row.copyKeys;
+  if (row.rowKind !== "marketplace-plugin" && row.rowKind !== "catalog-item")
+    return "none";
+  const keys =
+    row.rowKind === "catalog-item" ? row.assignmentKeys : row.copyKeys;
   const taken = keys.filter((key) => checked.has(key)).length;
   return !taken ? "none" : taken === keys.length ? "all" : "some";
 }
@@ -151,6 +156,7 @@ export function toggleRows(
       ? [focused]
       : [];
   if (!rows.length) return model;
+  if (model.catalog) return toggleCatalog(model, rows);
   const { checked } = selection(model);
   const selected = new Set(model.selected);
   const clear = rows.every((row) => checkState(row, checked) === "all");
@@ -176,5 +182,20 @@ export function toggleRows(
     else selected.add(row.key);
   }
   if (whole && !clear) selected.add(section.key);
+  return { ...model, selected, notice: null };
+}
+
+export function toggleCatalog(
+  model: TuiBrowseModel,
+  rows: readonly TuiEntry[],
+) {
+  const keys = rows.flatMap((row) =>
+    row.rowKind === "catalog-item" ? row.assignmentKeys : [row.key],
+  );
+  const selected = new Set(model.selected);
+  const clear = keys.every((key) => selected.has(key));
+  for (const key of keys)
+    if (clear) selected.delete(key);
+    else if (model.catalog?.has(key)) selected.add(key);
   return { ...model, selected, notice: null };
 }

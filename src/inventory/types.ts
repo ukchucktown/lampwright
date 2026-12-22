@@ -96,6 +96,10 @@ export interface InventoryScanEnvironment {
   >;
   /** Durable Gemini folder-trust evidence for this workspace, when available. */
   readonly geminiWorkspaceTrusted?: boolean | null;
+  /** Machine-wide Vercel detection paths. Omit them for an isolated scan. */
+  readonly vercelSystemPaths?: Partial<
+    Record<"codex" | "minimax" | "zcode" | "devin", string>
+  >;
   /** Machine-level Codex configuration that can supply additional Plugin records. */
   readonly codexSystemConfigDirectory?: string;
   readonly codexManagedPreferences?: readonly string[];

@@ -1,7 +1,7 @@
 # Lampwright v1 specification
 
 Status: Accepted product direction; implementation under active refinement
-Last updated: 2026-09-19
+Last updated: 2026-12-20
 
 ## 1. Summary
 
@@ -48,7 +48,7 @@ automation and agent sessions.
 11. **Owner-controlled Update.** Update uses the current Owner operation and
     never uses a filesystem or remove-and-install substitute.
 12. **Small command surface.** The interface stays focused on scan, update,
-    disable, enable, remove, restore, and purge.
+    disable, enable, remove, restore, purge, and Catalog export and import.
 13. **Explicit setup scope.** Session setup selects one harness through native
     controls and discloses any effect beyond the selected workspace.
 
@@ -71,9 +71,25 @@ automation and agent sessions.
 - Prepare native capability availability for a future Codex, Claude Code, or
   Gemini CLI session through the shared TUI and CLI modules.
 
+### Catalog installation boundary
+
+The [Catalog contract](./catalog.md) extends the product to reproduce selected
+Skills and complete Plugins on another machine. This is the only new authority
+to install a missing capability. It applies to a reviewed Catalog import
+through a supported Owner. The document describes desired assignments and
+cannot supply executable instructions or grant approval.
+
+Inventory provides the source, destination, Owner and protection evidence.
+Planning stays offline. After approval, Execution may create a missing
+marketplace definition or registration and invoke the supported native
+operation for the selected assignments. It must disclose and verify every
+effect. An existing source conflict blocks that item. A replacement or
+upgrade needs its own explicit approval. Existing ownership, trust and Git
+protections still apply. No existing command gains installation authority.
+
 ## 4. Non-goals for v1
 
-- Installing skill managers, agent runtimes, or plugins globally or into a project.
+- Installation of Managers or agent runtimes, or general Plugin installation outside the approved Catalog boundary.
 - Executable adapter plugins or remote adapter downloads.
 - A public adapter registry.
 - Telemetry or transmission of local inventory data.
@@ -598,6 +614,12 @@ uses no network access. An explicitly approved ephemeral package runner may
 access the network as described in its plan. A reviewed Managed Update may also
 let the Owner process access the network. Lampwright discloses that access
 before execution and does not perform a hidden remote Update check.
+
+Catalog validation, export, destination scans, selection and dry runs stay
+offline. Only after explicit approval may Execution resolve a declared source
+or run a native installation that needs network access. The plan identifies
+each such operation. New effects or a change of revision invalidate the
+previous approval. No operation may upload the Catalog or Inventory.
 
 For Codex Plugins, a scan reads the Codex configuration file and the Codex
 plugin cache. A scan does not run `codex plugin list`, because that command

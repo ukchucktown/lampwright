@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/issue-*-integration"]
   pull_request:
   workflow_dispatch:
 
@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -41,11 +43,15 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        run: npm test
+      - name: Test affected modules and end-to-end workflows
+        if: github.event_name == 'pull_request' && !endsWith(github.head_ref, '-integration')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: npm run test:affected -- --base "${{ env.BASE_SHA }}" --ci
 
-      - name: Build
-        run: npm run build
+      - name: Test the complete feature or release
+        if: github.event_name != 'pull_request' || endsWith(github.head_ref, '-integration')
+        run: npm test
 
       - name: Audit npm package contents
         run: npm run pack:check

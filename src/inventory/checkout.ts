@@ -14,6 +14,8 @@ export async function checkoutIssue(
     sparsePaths: readonly string[];
     metadataFile: string | null;
     verifyPublishedTags?: boolean;
+    /** Read-only Catalog proof. Never grants checkout replacement authority. */
+    detachedCatalog?: boolean;
   },
   runner: InventoryCommandRunner,
   block: (reason: string) => string,
@@ -218,9 +220,19 @@ export async function checkoutIssue(
     .split("\0")
     .find((line) => line.startsWith("branch "))
     ?.slice(7);
+  const published =
+    policy.detachedCatalog && !branch
+      ? await git("rev-parse", "refs/remotes/origin/main")
+      : null;
   if (
     !heads ||
-    heads.some((line) => line !== `${branch} ${head}`) ||
+    heads.some(
+      (line) =>
+        line !==
+        (published
+          ? `refs/heads/main ${published.trim()}`
+          : `${branch} ${head}`),
+    ) ||
     localCommits !== ""
   )
     return block("contains local references or commits");

@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": { "type": "number", "const": 1 },
+    "items": {
+      "minItems": 1,
+      "maxItems": 1000,
+      "type": "array",
+      "items": { "$ref": "#/$defs/__schema0" }
+    }
+  },
+  "required": ["schemaVersion", "items"],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "type": "string", "const": "skill" },
+            "name": { "$ref": "#/$defs/__schema1" },
+            "source": {
+              "type": "object",
+              "properties": {
+                "repository": { "$ref": "#/$defs/__schema2" },
+                "directory": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^(?![.][gG][iI][tT](\\/|$))[.]?(?!(?:[cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][1-9]|[lL][pP][tT][1-9])([./]|$))[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?<![.])(?:\\/(?![.][gG][iI][tT](\\/|$))[.]?(?!(?:[cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][1-9]|[lL][pP][tT][1-9])([./]|$))[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?<![.]))*$"
+                }
+              },
+              "required": ["repository"],
+              "additionalProperties": false
+            },
+            "revision": { "$ref": "#/$defs/__schema3" },
+            "targets": {
+              "type": "object",
+              "properties": {
+                "user": { "$ref": "#/$defs/__schema4" },
+                "project": { "$ref": "#/$defs/__schema7" }
+              },
+              "additionalProperties": false,
+              "minProperties": 1
+            }
+          },
+          "required": ["kind", "name", "source", "targets"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "type": "string", "const": "plugin" },
+            "name": { "$ref": "#/$defs/__schema1" },
+            "source": {
+              "type": "object",
+              "properties": {
+                "repository": { "$ref": "#/$defs/__schema2" },
+                "marketplace": { "$ref": "#/$defs/__schema1" }
+              },
+              "required": ["repository"],
+              "additionalProperties": false
+            },
+            "revision": { "$ref": "#/$defs/__schema3" },
+            "targets": {
+              "type": "object",
+              "properties": {
+                "user": { "$ref": "#/$defs/__schema8" },
+                "project": { "$ref": "#/$defs/__schema11" }
+              },
+              "additionalProperties": false,
+              "minProperties": 1
+            }
+          },
+          "required": ["kind", "name", "source", "targets"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "__schema1": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^(?!(?:[cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][1-9]|[lL][pP][tT][1-9])([./]|$))[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?<![.])$"
+    },
+    "__schema2": {
+      "type": "string",
+      "maxLength": 140,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\\/(?!.*[.][gG][iI][tT]$)(?!(?:[cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][1-9]|[lL][pP][tT][1-9])([./]|$))[a-zA-Z0-9_][a-zA-Z0-9_.-]*(?<![.])$"
+    },
+    "__schema3": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-(?:(?:0|[1-9]\\d*)|(?:\\d*[A-Za-z-][0-9A-Za-z-]*))(?:\\.(?:(?:0|[1-9]\\d*)|(?:\\d*[A-Za-z-][0-9A-Za-z-]*)))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+            }
+          },
+          "required": ["version"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commit": { "type": "string", "pattern": "^[a-fA-F0-9]{40}$" }
+          },
+          "required": ["commit"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "__schema4": { "$ref": "#/$defs/__schema5" },
+    "__schema5": {
+      "minItems": 1,
+      "maxItems": 128,
+      "type": "array",
+      "items": { "$ref": "#/$defs/__schema6" },
+      "uniqueItems": true
+    },
+    "__schema6": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "__schema7": { "$ref": "#/$defs/__schema5" },
+    "__schema8": { "$ref": "#/$defs/__schema9" },
+    "__schema9": {
+      "minItems": 1,
+      "maxItems": 128,
+      "type": "array",
+      "items": { "$ref": "#/$defs/__schema10" },
+      "uniqueItems": true
+    },
+    "__schema10": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(?!universal$)[a-z][a-z0-9-]*$"
+    },
+    "__schema11": { "$ref": "#/$defs/__schema9" }
+  }
+}

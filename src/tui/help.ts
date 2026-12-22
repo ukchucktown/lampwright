@@ -29,8 +29,37 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
     label: "Review update",
     note: "Choose one eligible target to see its update plan.",
   };
-  const current: HelpSection =
-    view === "trash"
+  const catalog = {
+    key: "ctrl+e",
+    label: "Export Catalog",
+    note: "Review the checked items or choose All. Select a scope before you save.",
+  };
+  const current: HelpSection = browse.model.catalog
+    ? {
+        label: "Catalog",
+        shortcuts: [
+          {
+            key: "enter",
+            label: "Review import",
+            note: "Review only the checked assignments. Esc returns without changing checks.",
+          },
+          ...(browse.model.session
+            ? [
+                {
+                  key: "t",
+                  label: "Edit targets",
+                  note: "Adjust a Skill within its declared scopes for this run. Enter replans. The file stays unchanged.",
+                },
+              ]
+            : []),
+          {
+            key: "ctrl+a",
+            label: "Select all eligible",
+            note: "Include every eligible assignment, even outside search results and collapsed groups.",
+          },
+        ],
+      }
+    : view === "trash"
       ? {
           label: "Trash",
           shortcuts: [
@@ -58,6 +87,7 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
                 note: "See how to enable the checked items or the focused entry.",
               },
               update,
+              ...(browse.model.canExport ? [catalog] : []),
             ],
           }
         : {
@@ -85,6 +115,7 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
                   ]
                 : []),
               update,
+              ...(browse.model.canExport ? [catalog] : []),
               {
                 key: "d",
                 label: "Review disable",
@@ -117,8 +148,9 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
         {
           key: "←→",
           label: "Focus a list",
-          note:
-            view === "inventory"
+          note: browse.model.catalog
+            ? "Right enters a list or expands an item. Left returns to a parent or collapses the item."
+            : view === "inventory"
               ? "Right enters the list or opens a marketplace Plugin or copy. Left closes it or returns to its parent."
               : "Left focuses sections. Right focuses entries.",
         },
@@ -142,12 +174,16 @@ function helpSections({ browse }: TuiHelpState): readonly HelpSection[] {
                 note: "Search the current view. Typing a name also opens search.",
               },
             ]),
-        {
-          key: "ctrl+t",
-          label: "Switch views",
-          note: "Cycle through Inventory, Disabled and Trash.",
-          mouse: "Click a view tab.",
-        },
+        ...(browse.model.catalog
+          ? []
+          : [
+              {
+                key: "ctrl+t",
+                label: "Switch views",
+                note: "Cycle through Inventory, Disabled and Trash.",
+                mouse: "Click a view tab.",
+              },
+            ]),
       ],
     },
     {

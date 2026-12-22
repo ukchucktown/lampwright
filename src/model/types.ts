@@ -836,6 +836,8 @@ export interface GeminiExtensionUpdatePolicy {
 
 /** Local owner evidence for grouping installed Plugins across harnesses. */
 export interface PluginMarketplace {
+  /** External whole-repository GitHub Plugin source from the entry, independent of the marketplace origin. */
+  readonly repository?: string;
   readonly antigravityIssue?: string;
   readonly ownerScope?: string;
   readonly id: string;

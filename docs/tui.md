@@ -6,6 +6,24 @@ and Disabled Storage. Browsing reads immutable Inventory/Disabled values.
 Reviews request complete Removal, Availability, or Update Plans. Confirmation
 passes the exact action approval requirements to Execution.
 
+## Catalog browser
+
+In an interactive terminal, `lampwright import team.yaml` opens the
+[Catalog browser](./catalog.md#interactive-import). It uses the same panes,
+navigation, themes and search as Inventory. The Catalog supplies the rows.
+Local Inventory supplies only the installation evidence.
+
+Space toggles eligible assignments. Ctrl+A selects every eligible assignment
+and Ctrl+U clears all checks, even in search. Enter with checks opens a
+review of the selected assignments. Use `u` to accept a proposed upgrade
+or `n` to skip the item. On an installed Plugin assignment, `r` requests a
+[same-source refresh](./catalog.md#pins-and-replacement). Press `t` in the browser to adjust a
+Skill’s targets for this run. Esc returns from review without approval.
+The [import controls](./catalog.md#interactive-import) separate network and
+package trust decisions from final confirmation. Plugins also
+require explicit activation approval. Local management actions and
+view switching remain available only in the regular Inventory session.
+
 ## Layout
 
 The accepted [Session setup extension](./session-setup.md#tui-integration)
@@ -232,9 +250,9 @@ The second row shows the key hints that apply in the current context. Each key
 is in the title style and its description is muted. The view, the focused pane,
 and the selection decide the hints:
 
-- Inventory: `space select`, `+ add agent` for an eligible Skill row,
+- Inventory: `space select`, `ctrl+e export`, `+ add agent` for an eligible Skill row,
   `enter remove`, `u update`, `d disable`, `/ search`, and `ctrl+u clear`.
-- Disabled: `space select`, `e enable`, `u update`, `/ search`, and
+- Disabled: `space select`, `ctrl+e export`, `e enable`, `u update`, `/ search`, and
   `ctrl+u clear`.
 - Trash: `enter restore`, `p purge`, and `esc inventory`.
 - A focused detail pane: `↑↓ scroll`, `PgUp PgDn page`, and `tab pane`.
@@ -491,9 +509,9 @@ section, so a bundle of twenty-two is one keystroke; the left pane shows `[ ]`,
 Skills from several bundles can be reviewed together.
 
 A check on a marketplace section or Plugin selects that scope for Update
-only. The checks on its eligible copies remain visible when you reopen the
+and Catalog export. It grants no removal or Disable authority. The checks on its eligible copies remain visible when you reopen the
 branch. The footer counts all copies that you checked for Update only.
-If you clear one copy, the other checks still apply only to Update.
+If you clear one copy, the remaining checks still apply to Update and export.
 Press Ctrl+U to clear all checks. To select a copy for removal or Disable,
 press Space on the unchecked copy itself. Checks on individual copies
 never expand the action to a whole Plugin or marketplace.

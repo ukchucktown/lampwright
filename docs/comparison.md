@@ -1,11 +1,9 @@
 # Lampwright and similar tools
 
-Lampwright manages the Skills and the Plugins that are already on your
-computer. It does not install a Skill, and it does not search a registry. If
-you need an installer, use one of the other tools on this page. Lampwright can
-then manage a Skill that the installer put in a directory that Lampwright
-scans, when the evidence on disk identifies the Owner of the Skill.
-[Inventory scanning](./inventory.md) lists those directories.
+Lampwright manages installed Skills and Plugins. With a
+[Catalog](./catalog.md), you can reproduce selected assignments on another
+machine. Lampwright uses native tools to install missing copies from their
+original sources. For public registry search, use a tool that supports it.
 
 The other tools here are
 [`asm`](https://github.com/luongnv89/asm) (agent-skill-manager), the Vercel
@@ -22,7 +20,7 @@ it.
 
 | Tool | Version reviewed | Sources |
 | --- | --- | --- |
-| Lampwright | 0.8.1 | This repository |
+| Lampwright | Current source tree | This repository. The 0.8.1 release predates Catalog transfer. |
 | `asm` | 2.24.0 | [README](https://github.com/luongnv89/asm#readme), [`src/skill-state.ts`](https://github.com/luongnv89/asm/blob/main/src/skill-state.ts), [`src/uninstaller.ts`](https://github.com/luongnv89/asm/blob/main/src/uninstaller.ts), [`src/auditor.ts`](https://github.com/luongnv89/asm/blob/v2.24.0/src/auditor.ts), [CI workflows](https://github.com/luongnv89/asm/tree/main/.github/workflows) |
 | `skills` | 1.9.0 | [README](https://github.com/vercel-labs/skills#readme), [CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md), [`src/cli.ts`](https://github.com/vercel-labs/skills/blob/v1.9.0/src/cli.ts), [`src/add.ts`](https://github.com/vercel-labs/skills/blob/v1.9.0/src/add.ts), [CI workflow](https://github.com/vercel-labs/skills/blob/main/.github/workflows/ci.yml) |
 | `skill-cli` | 0.7.2 | [README](https://github.com/VictorTomaili/skill-cli/blob/v0.7.2/README.md) |
@@ -32,7 +30,8 @@ Each project changes often. If a cell is out of date, open an issue.
 ## What each tool is for
 
 - Lampwright finds installed Skills and Plugins, identifies the Owner of each
-  one, and changes them safely: disable, enable, update, and remove.
+  one, and can disable, enable, update or remove them. It also transfers
+  supported assignments through a Catalog.
 - `asm` installs Skills from GitHub or its registry and then searches, audits,
   and organizes them. It also has commands for authors of Skills.
 - `skills` installs Skills from a repository into the directories of your
@@ -49,9 +48,9 @@ and the platform.
 
 | Feature | Lampwright | `asm` | `skills` | `skill-cli` |
 | --- | --- | --- | --- | --- |
-| Install a Skill from a source | No | Yes, from GitHub or its registry | Yes, from a repository, a URL, or a local path | Yes, into its own store, through `npx skills` |
-| Search a catalog of Skills | No | Yes | Yes, `skills find` | Yes, `skill search` |
-| Security scan before an installation | Does not install | Yes, `asm audit security` | For a public GitHub source that has audit data, the interactive `skills add` shows risk ratings from partners before you confirm | Not described |
+| Install a Skill from a source | From a Catalog through Vercel’s `skills` CLI | Yes, from GitHub or its registry | Yes, from a repository, a URL, or a local path | Yes, into its own store, through `npx skills` |
+| Search a public registry | No | Yes | Yes, `skills find` | Yes, `skill search` |
+| Security scan before an installation | No | Yes, `asm audit security` | For a public GitHub source that has audit data, the interactive `skills add` shows risk ratings from partners before you confirm | Not described |
 | List Skills that another tool installed | Yes, in the directories that it scans: standalone, Manager-owned, and Plugin-owned Skills | Yes, `asm list` across 21 providers | Yes, `skills list` marks them `untracked` | No, it lists its own store |
 | Show which Manager or Plugin owns a Skill | Yes, before each plan | Not described | A lock file records the source of the Skills that it installed | Not applicable |
 | Disable a Skill and keep it installed | Yes. Lampwright uses the native control of the harness when one exists. If none exists, it moves the complete artifact set to Disabled Storage. | Yes. `asm disable` renames `SKILL.md` to `SKILL.md.disabled`. | No command | Yes, for Skills in its store, with a setting for each project |
@@ -67,7 +66,7 @@ and the platform.
 | Remove duplicate copies | No. Lampwright removes only the targets that you select. | Yes. `asm audit --yes` keeps one copy and deletes the others. It skips copies with different content unless you add `--force`. `asm audit overlap` also finds Skills with different names that do the same work. | Not described | Not applicable, one store |
 | Tools for authors of Skills | No | Yes: `init`, `link`, `eval`, `publish` | `skills init` | No |
 | Full-screen terminal UI | Yes, the primary interface | Yes, optional | Interactive prompts | Yes |
-| JSON output | Yes, on each command, with a published schema | Yes, `--json` and `--machine` | `--json` on `add` and `list` | Not described |
+| JSON output | Yes, with a published schema. Use a file for Catalog export with JSON reports | Yes, `--json` and `--machine` | `--json` on `add` and `list` | Not described |
 | Harnesses | Native Skill and Plugin controls for Codex, Claude Code, and Gemini CLI. Antigravity also supports native controls for eligible user Plugins. Inventory, Disabled Storage, and removal also cover each harness that reads the shared `.agents/skills` directories. For a Skill that the Vercel `skills` Manager owns, Lampwright covers the directories of the 76 agents in the path registry of `skills@1.9.0`. | 21 providers | 4 named agents and 75 more | Claude Code, Codex, Gemini, and pi. A Cursor adapter is planned. |
 | Telemetry | None | None | Anonymous usage data by default. Two environment variables stop it. | Not described |
 | Operating systems | macOS, Linux, and Windows, each in CI | Not stated in the README. CI runs on Linux. | Not stated in the README. CI runs on Linux and Windows. | Windows, macOS, and Linux |
@@ -126,9 +125,10 @@ Inventory.
 
 ## What Lampwright does not do
 
-- It does not install a Skill.
-- It does not search a registry or a catalog.
-- It does not check for new remote releases before an update.
+- It does not install agent runtimes or global Managers.
+- It does not search a public registry. You can search an open Catalog.
+- The Update command does not check remote releases first. Catalog
+  import can resolve a GitHub revision after your approval.
 - It does not scan a Skill for security problems.
 - It does not report the token cost of a Skill.
 - It does not find or remove duplicate copies of a Skill. A Skill that is in
