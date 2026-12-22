@@ -228,10 +228,14 @@ export class TuiController {
               notice: null,
             },
           };
-        } else if (action.kind === "select") {
+        } else if (
+          action.kind === "select" ||
+          action.kind === "import-replace"
+        ) {
           this.stateValue = await reviewCatalog(
             state.model.session ?? this.dependencies.catalog!,
             state,
+            action.kind === "import-replace",
           );
         } else if (
           browseCommand(action) ||

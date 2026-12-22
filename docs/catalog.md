@@ -176,6 +176,58 @@ requests, writes no files and saves no approvals.
   Manager can require a pinned `npx` package. The preview skips a pin
   that it cannot verify.
 
+### Review versions across agents
+
+Lampwright leaves matching copies alone by default. When another agent
+needs the same item, preview the current copies with `--dry-run`. To
+compare those copies with the proposed commit, repeat the same selection
+with `--resolve` and the approved lookup IDs. This step writes nothing.
+
+```console
+lampwright import team.yaml --all --workspace . --dry-run --json
+lampwright import team.yaml --all --workspace . --resolve --approve '<lookup-id>' --json
+```
+
+Read `revisions` for the current commit on each agent, the proposed commit
+and any required `approvalId`. To approve an upgrade, repeat the original
+selection with `--yes`, the lookup approval and `--approve '<upgrade-id>'`.
+Include any separate Plugin activation or package approvals. Omit an
+upgrade ID to skip that item and continue with independent work.
+
+The terminal UI shows version decisions after you press `l`. Press `u`
+to accept the displayed upgrade or `n` to skip that item. These keys
+grant no activation or package trust. Return with Esc to revise your
+selection. A change to the proposed commit invalidates the decision.
+
+Lampwright checks each affected copy before it starts a dependent
+installation. Only a supported, single-Plugin Owner Update can upgrade
+an existing Claude Code or Codex copy. Lampwright refuses a marketplace
+refresh, a disabled target, a protected checkout or a change that needs
+force. An existing Skill or Antigravity Plugin can participate at the
+same verified commit. The importer holds an item that would need an
+upgrade through either of those routes.
+
+If an Owner changes files and then fails, check `revisions[].observed`.
+Run a fresh preview. The next import leaves verified copies in place
+and plans only the work that remains.
+
+### Pins and replacement
+
+A full commit pin can select a new standalone Skill. Vercel must record
+the actual checkout commit. A new Claude Code or Codex definition can
+specify an exact external GitHub `sha`. An existing entry must already
+specify that commit without a moving reference. Lampwright never rewrites
+a branch to satisfy a pin. A clean detached Codex checkout can prove
+a Catalog pin. It grants no Update authority. The importer skips new
+semantic version pins, Antigravity pins and unverifiable commits.
+
+To request a same-source refresh, focus one installed Plugin assignment
+and press `r`. In the CLI, use `--replace` with one explicit `--select`,
+scope and target throughout preview, resolution and confirmation. A
+`replace-` approval permits a safe Owner Update at the same commit.
+The Owner may leave the copy unchanged. A replacement cannot change
+the revision, force a reinstall or replace a conflicting source.
+
 ### Install a standalone Skill from the CLI
 
 Preview the selected assignments first. For example, the following request
@@ -192,16 +244,16 @@ Repeat `--approve` for each allowed lookup. The grant lets Lampwright ask
 GitHub for the repository's default commit. It sends the repository name
 to GitHub. This route requires a public repository and Git.
 
-- `--yes` confirms the changes. Without it, the CLI stays offline and returns
-  the plan. A lookup grant alone cannot start an installation.
+- `--yes` confirms ordinary changes. Without it, the CLI returns a plan.
+  Only `--resolve` with a lookup grant can contact GitHub during review.
 - Lampwright prefers an installed `skills` CLI. It supports versions
   `1.9.0` and `1.11.0`. An unsupported installed version stops the operation.
 - When the plan lists `package-trust:npx:…`, pass the exact part after
   `package-trust:` to `--trust-package`. This authorizes a temporary npm
   download and cache for the approved package version and Adapter.
 - A `reuse-skill` action uses Add agent with the existing content. It needs
-  confirmation but no network access. A replacement, upgrade or
-  unverifiable pin stays on hold.
+  confirmation but no network access. The same item can still need a
+  lookup if another scope requires a new installation.
 
 The [Owner process boundary](./adr/0005-treat-owner-processes-as-declared-mutation-boundaries.md)
 explains how Lampwright verifies the Manager's result. The JSON report
@@ -229,7 +281,7 @@ install or activate another Plugin. Neither approval replaces `--yes`.
 A new local marketplace contains only the approved entries. Lampwright
 preserves unrelated definitions and registrations. It never adds an entry
 to a remote marketplace checkout. The publisher must add the entry there.
-A generated GitHub source uses `ref: main` only when `main` matches the
+A generated unpinned GitHub source uses `ref: main` only when `main` matches the
 default commit. Existing definitions keep their original policy.
 
 Lampwright checks the local definition before registration and checks the
@@ -386,6 +438,8 @@ diagnostics off that stream. Existing commands retain their current formats.
 | `kind` | `catalog-export-plan`, `catalog-import-plan`, `catalog-export-report` or `catalog-import-report`. Invalid input uses the CLI error envelope. |
 | `planId` | Stable identity of the reviewed input, choices, destination evidence and effects. |
 | `results` | Ordered records per assignment with `itemId`, `scope`, `target`, `status` and a reason code for exclusions, skips, blocks and failures. An export exclusion without an item identity uses its Inventory selector. |
+| `current` | Installed assignments with their verifiable commits and versions. |
+| `revisions` | Per-item decisions after resolution, including the proposed commit, approval ID and the observed copies after execution when available. |
 | `actions` | Ordered operations with affected assignments, prerequisites, network disclosure and approval requirements. Reports also include verification outcomes. |
 
 Preview statuses are `eligible`, `unchanged`, `excluded`, `skipped` and

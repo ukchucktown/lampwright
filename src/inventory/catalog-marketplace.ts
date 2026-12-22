@@ -70,6 +70,7 @@ export function inspectCatalogMarketplace(
     market: string,
     name: string,
     repository: string,
+    pin: string | null = null,
   ) {
     const claudeRoot = join(claude, "plugins", "marketplaces", market);
     const registry = join(claude, "plugins", "known_marketplaces.json");
@@ -153,6 +154,12 @@ export function inspectCatalogMarketplace(
         )
           return "marketplace-conflict";
         if (matches.length === 1) {
+          if (
+            pin &&
+            (matches[0].source?.sha !== pin ||
+              matches[0].source?.ref !== undefined)
+          )
+            return "pin-conflict";
           if (declaredDependencies(matches[0].dependencies))
             return "plugin-dependencies";
           return entry || target === "antigravity"

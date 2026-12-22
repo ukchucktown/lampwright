@@ -8,3 +8,4 @@ export {
 export * from "./import.js";
 export * from "./preview.js";
 export * from "./execute.js";
+export * from "./revisions.js";

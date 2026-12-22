@@ -164,7 +164,7 @@ Usage:
   lampwright [--theme <name>]
   lampwright scan [--json] [--adapter <path>]
   lampwright import <file>
-  lampwright import <file> (--all | --select <item-id>...) [--dry-run | --yes] [--approve <id>...] [--trust-package <tuple>] [--scope user|project|both] [--target <agent>...] [--workspace <directory>] [--json]
+  lampwright import <file> (--all | --select <item-id>...) [--dry-run | --resolve | --yes] [--replace] [--approve <id>...] [--trust-package <tuple>] [--scope user|project|both] [--target <agent>...] [--workspace <directory>] [--json]
   lampwright export (--all | --select <selector>...) --out <file|-> [--scope user|project|both] [--workspace <directory>] [--dry-run] [--yes] [--approve <id>] [--json]
   lampwright disable <selector...> [--dry-run] [--yes] [--force] [--json] [--adapter <path>]
   lampwright enable <selector...> [--dry-run] [--yes] [--json] [--adapter <path>]
@@ -499,6 +499,15 @@ function productionCatalogExecution(): CatalogExecution {
             },
           },
     resolve: resolveSkillRevision,
+    update: (plan, workspace) =>
+      productionExecuteUpdate(
+        plan,
+        [],
+        [],
+        [],
+        [{ kind: "confirmation" }],
+        workspace,
+      ),
     pluginSource,
     addAgent: productionAddAgent,
   };
@@ -1141,13 +1150,16 @@ async function productionExecuteUpdate(
   adapterTrusts: readonly AdapterTrustApproval[],
   newAdapterTrusts: readonly AdapterTrustApproval[],
   approvals: readonly ApprovalRequirement[],
+  workspace = process.cwd(),
 ): Promise<UpdateReport> {
   const stateRoot = defaultLocalStateRoot();
   const adapterTrustStore = createFileAdapterTrustStore(stateRoot);
   for (const approval of newAdapterTrusts)
     await adapterTrustStore.trust(approval);
   return createExecutionModule({
-    scan: () => scan(adapterPaths, adapterTrusts),
+    scan: async () =>
+      (await scanWithContext(adapterPaths, adapterTrusts, {}, workspace))
+        .inventory,
     replan: plan,
     replanUpdate: planUpdate,
     quarantine: createQuarantineModule(),
@@ -1501,7 +1513,53 @@ function human(output: unknown): string {
         .filter(Boolean)
         .join(" "),
     );
+    if (Array.isArray(output.current))
+      for (const row of recordList(output.current))
+        lines.push(
+          "Installed " +
+            row.itemId +
+            " " +
+            row.target +
+            " " +
+            row.scope +
+            " " +
+            (row.commit ?? "unknown commit"),
+        );
+    if (Array.isArray(output.revisions))
+      for (const row of recordList(output.revisions)) {
+        lines.push(
+          "Proposed " +
+            row.itemId +
+            " " +
+            (row.proposed ?? "unavailable") +
+            " " +
+            (row.reason ?? row.operation),
+        );
+        if (Array.isArray(row.observed))
+          for (const copy of recordList(row.observed))
+            lines.push(
+              "Observed " +
+                copy.target +
+                " " +
+                copy.scope +
+                " " +
+                (copy.commit ?? "unknown commit"),
+            );
+        if (row.approvalId)
+          lines.push(
+            "Allow " + row.operation + ": --approve " + row.approvalId,
+          );
+      }
     if (!lines.length) lines.push("No assignments selected.");
+    if (
+      recordList(output.results).some(
+        (r) =>
+          r.reason === "upgrade-failed" || r.reason === "upgrade-unverified",
+      )
+    )
+      lines.push(
+        "An existing copy may have changed. Check observed commits and preview again before retrying missing assignments.",
+      );
     if (output.kind === "catalog-import-report")
       return lines.map(terminalText).join("\n") + "\n";
     const disclosed = new Set<string>();
@@ -1544,6 +1602,14 @@ function human(output: unknown): string {
       }
     if (recordList(output.actions).some((a) => a.network))
       lines.push("Installation would require network access and approval.");
+    if (
+      Array.isArray(output.current) &&
+      output.current.length &&
+      !output.revisions
+    )
+      lines.push(
+        "Use --resolve with lookup approvals to review version changes.",
+      );
     lines.push("Preview only. Nothing changed.");
     return lines.map(terminalText).join("\n") + "\n";
   }

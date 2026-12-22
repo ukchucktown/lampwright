@@ -406,6 +406,7 @@ export function parseLineTuiAction(state: TuiState, line: string): TuiAction {
     return { kind: "noop" };
   }
   if (state.screen === "browse") {
+    if (state.model.session && value === "r") return { kind: "import-replace" };
     if (state.model.session && value === "t") return { kind: "edit-targets" };
     if (state.model.catalog && value === "all")
       return { kind: "select-all-eligible" };
@@ -734,7 +735,8 @@ class RawTuiTerminal implements TuiTerminal {
         this.lastDrawn.stage !== state.stage ||
         (state.stage === "review" &&
           this.lastDrawn.stage === "review" &&
-          (state.approved !== this.lastDrawn.approved ||
+          (state.pending.length !== this.lastDrawn.pending.length ||
+            state.approved !== this.lastDrawn.approved ||
             state.activated !== this.lastDrawn.activated ||
             state.trusted !== this.lastDrawn.trusted)))
     )
@@ -873,6 +875,9 @@ function paneResizeKey(key: Key): TuiAction | null {
 }
 
 function importKey(text: string): TuiAction {
+  if (text === "u") return { kind: "import-upgrade" };
+  if (text === "r") return { kind: "import-replace" };
+  if (text === "n") return { kind: "import-decline" };
   if (/^[1-4]$/.test(text))
     return { kind: "import-target", index: Number(text) - 1 };
   if (text === "s") return { kind: "import-scope" };
@@ -975,6 +980,8 @@ export function parseRawTuiAction(
   if (key.name === "down" && !key.shift) return { kind: "move", delta: 1 };
   if (state.screen === "browse") {
     if (key.name === "escape") return { kind: "cancel" };
+    if (state.model.session && text === "r" && !key.ctrl)
+      return { kind: "import-replace" };
     if (state.model.session && text === "t" && !key.ctrl)
       return { kind: "edit-targets" };
     if (state.model.catalog && key.ctrl && key.name === "a")

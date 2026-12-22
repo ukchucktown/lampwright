@@ -109,3 +109,43 @@ export async function directClone(
     network: "required",
   };
 }
+
+/** A detached Catalog pin is read-only evidence, never a CodexClone for Update. */
+export async function catalogCheckoutCommit(
+  path: string,
+  origin: string,
+  runner: InventoryCommandRunner,
+) {
+  const canonical = await realpath(path);
+  const dir = join(path, ".git");
+  if (
+    pathKey(canonical) !== pathKey(path) ||
+    !(await lstat(dir)).isDirectory() ||
+    !(await safeMetadata(dir, true)) ||
+    (await readdir(dirname(path))).length !== 1
+  )
+    return null;
+  const isolated = isolatedGitRunner(runner);
+  const result = await isolated.run({
+    executable: "git",
+    arguments: ["--no-optional-locks", "-C", path, "rev-parse", "HEAD"],
+  });
+  const revision = result.stdout.trim();
+  if (result.exitCode !== 0 || !/^[a-f0-9]{40}$/.test(revision)) return null;
+  const issue = await checkoutIssue(
+    path,
+    {
+      canonical,
+      source: origin,
+      revision,
+      sparsePaths: [],
+      metadataFile: null,
+      verifyPublishedTags: true,
+      detachedCatalog: true,
+    },
+    isolated,
+    (reason) => reason,
+    runner,
+  );
+  return issue ? null : revision;
+}

@@ -1,3 +1,4 @@
+import type { RevisionDecision } from "../catalog/revisions.js";
 import type { CatalogSession } from "../catalog/execute.js";
 import type { TuiAction } from "./types.js";
 import { currentEntry, reduceBrowse } from "./browse.js";
@@ -29,6 +30,9 @@ type Review = {
   lookups: string[];
   activations: string[];
   activated: boolean;
+  decisions: RevisionDecision[];
+  accepted: string[];
+  pending: RevisionDecision[];
   approved: boolean;
   packageTrust: string | undefined;
   trusted: boolean;
@@ -59,6 +63,18 @@ const reasons: Record<string, string> = {
   "lookup-failed":
     "GitHub revision lookup failed. Check the repository and network.",
   "unsupported-route": "This installation is not available yet.",
+  "unsupported-replacement":
+    "This Owner cannot refresh the same revision safely.",
+  "unverified-existing-revision": "The installed commit cannot be verified.",
+  "unsupported-upgrade": "The Owner cannot safely update all existing copies.",
+  "upgrade-failed":
+    "An existing copy may have changed. Check the observed revision and preview again to retry missing assignments.",
+  "upgrade-unverified":
+    "The updated commit could not be verified. New assignments stopped.",
+  "upgrade-approval-required": "Upgrade not approved. The item was skipped.",
+  "replace-approval-required": "Replacement not approved.",
+  "revision-changed": "The proposed revision changed. Review the item again.",
+  "owner-refreshed": "Owner refresh verified.",
   "version-review-required":
     "Existing copies require a separate version review.",
   "unverified-revision": "Could not verify the commit.",
@@ -97,6 +113,7 @@ const reasons: Record<string, string> = {
   "marketplace-conflict":
     "The marketplace source conflicts or cannot be verified.",
   "protected-destination": "The destination is protected.",
+  "pin-conflict": "The marketplace entry does not already specify this commit.",
   "unverified-pin": "The installer cannot verify this revision.",
   "invalid-lock": "The Manager lock is malformed.",
   "unsupported-lock": "The Manager cannot use this lock.",
@@ -258,10 +275,16 @@ export async function openCatalog(
 export async function reviewCatalog(
   browser: CatalogBrowser,
   browse: TuiBrowseState,
+  replace = false,
 ): Promise<TuiBrowseState | TuiImportReview> {
-  const selected = [...browse.model.catalog!]
-    .filter(([key]) => browse.model.selected.has(key))
-    .map(([, assignment]) => assignment);
+  const row = currentEntry(browse.model);
+  const selected = replace
+    ? row?.rowKind === "catalog-assignment" && row.rowNote === "installed"
+      ? [{ itemId: row.parentKey, target: row.exposedTo[0]!, scope: row.scope }]
+      : []
+    : [...browse.model.catalog!]
+        .filter(([key]) => browse.model.selected.has(key))
+        .map(([, assignment]) => assignment);
   const notice = (text: string) => ({
     ...browse,
     model: { ...browse.model, notice: text },
@@ -269,56 +292,13 @@ export async function reviewCatalog(
   if (!selected.length)
     return notice("Check eligible assignments with Space or Ctrl+A.");
   try {
-    const { plan } = await browser.preview(selected);
-    const items = new Map(
-      browser.catalog.items.map((item) => [catalogItemId(item), item]),
+    const { plan } = await browser.preview(selected, replace);
+    const { lines, lookups, activations, packageTrust } = reviewDetails(
+      browser,
+      plan,
+      selected,
+      new Set(),
     );
-    const lines = ["Review Catalog import", "Nothing has changed."];
-    const grants = new Set(plan.actions.flatMap((a) => a.approvals));
-    const activations = [...grants].filter((g) => g.startsWith("activate-"));
-    const lookups = [...grants].filter((g) => g.startsWith("lookup-"));
-    const packageTrust = [...grants]
-      .find((g) => g.startsWith("package-trust:"))
-      ?.slice("package-trust:".length);
-    if (lookups.length)
-      lines.push(
-        "GitHub lookup for each new repository and network access for installation.",
-      );
-    if (packageTrust)
-      lines.push(
-        "Temporary npm download and private cache via npx for " +
-          packageTrust.split(":")[1] +
-          ".",
-      );
-    if (activations.length)
-      lines.push(
-        "The selected agents may activate the listed Plugins, including hooks. Dependencies stop installation.",
-      );
-    if (selected.some((a) => a.scope === "project"))
-      lines.push("Workspace: " + terminalText(browser.workspace));
-    const operations = new Map(
-      plan.actions.flatMap((action) =>
-        action.assignments.map(
-          (a) => [catalogAssignmentKey(a), action] as const,
-        ),
-      ),
-    );
-    for (const row of plan.results) {
-      const item = items.get(row.itemId)!;
-      const action = operations.get(catalogAssignmentKey(row));
-      const operation =
-        action?.operation === "reuse-skill"
-          ? "Reuse installed Skill"
-          : action
-            ? "Install"
-            : status[row.status];
-      lines.push(
-        "",
-        title(item) + " · " + source(item),
-        operation + " · " + assignmentName(row),
-        describe(row),
-      );
-    }
     return {
       screen: "catalog-review",
       stage: "review",
@@ -326,6 +306,9 @@ export async function reviewCatalog(
       lines,
       scrollOffset: 0,
       selected,
+      decisions: [],
+      pending: [],
+      accepted: [],
       plan,
       lookups,
       activations,
@@ -397,6 +380,12 @@ export function importControls(state: TuiImportReview) {
   if (state.stage === "executing") return "Esc stop import";
   if (state.stage === "report" || !state.available) return "Esc back · q quit";
   if (!state.approved) return "l allow GitHub lookups · Esc back";
+  const choice = state.pending[0];
+  if (choice)
+    return (
+      (choice.operation === "replace" ? "r replace" : "u upgrade") +
+      " · n skip item · Esc back"
+    );
   if (!state.activated) return "a allow Plugin activation · Esc back";
   if (!state.trusted)
     return (
@@ -472,8 +461,29 @@ export async function importAction(
     return { ...next, lines: editorLines(next) };
   }
   if (state.stage !== "review" || !state.available) return state;
-  if (action.kind === "import-lookup" && !state.approved)
-    return { ...state, approved: true };
+  if (action.kind === "import-lookup" && !state.approved) {
+    const decisions = await browse.model.session!.resolve(
+      state.plan,
+      state.lookups,
+    );
+    return withDecisions(
+      { ...state, decisions, approved: true },
+      decisions.filter((d) => d.approvalId),
+      [],
+    );
+  }
+  const choice = state.pending[0];
+  if (choice) {
+    const yes =
+      choice.operation === "replace" ? "import-replace" : "import-upgrade";
+    if (action.kind !== yes && action.kind !== "import-decline") return state;
+    const pending = state.pending.slice(1);
+    const accepted =
+      action.kind === yes
+        ? [...state.accepted, choice.approvalId!]
+        : state.accepted;
+    return withDecisions(state, pending, accepted);
+  }
   if (action.kind === "import-activate" && state.approved && !state.activated)
     return { ...state, activated: true };
   if (
@@ -515,7 +525,12 @@ export async function finishImport(
       review.plan,
       {
         confirmed: true,
-        approvals: [...review.lookups, ...review.activations],
+        approvals: [
+          ...review.lookups,
+          ...review.activations,
+          ...review.accepted,
+        ],
+        decisions: review.decisions,
         packageTrust: review.packageTrust,
       },
       state.cancel.signal,
@@ -523,6 +538,17 @@ export async function finishImport(
     const items = new Map(
       session.catalog.items.map((item) => [catalogItemId(item), item]),
     );
+    for (const revision of report.revisions) {
+      if (!revision.current.length || !revision.observed) continue;
+      for (const row of revision.observed)
+        lines.push(
+          items.get(row.itemId)!.name +
+            " · " +
+            assignmentName(row) +
+            " · now " +
+            (row.commit ?? "unverified"),
+        );
+    }
     for (const row of report.results) {
       const item = items.get(row.itemId)!;
       lines.push(
@@ -550,4 +576,145 @@ export async function finishImport(
     lines,
     scrollOffset: 0,
   };
+}
+
+function withDecisions(
+  state: TuiImportReview & Review,
+  pending: RevisionDecision[],
+  accepted: string[],
+): TuiImportReview {
+  const active = pending[0];
+  const lines = active
+    ? ["Decision required", ...revisionLines(active, state.browse)]
+    : [];
+  for (const d of state.decisions)
+    if (!pending.includes(d))
+      lines.push(...revisionLines(d, state.browse, accepted));
+  const skipped = new Set(
+    state.decisions
+      .filter(
+        (d) =>
+          d.reason ||
+          (d.approvalId &&
+            !accepted.includes(d.approvalId) &&
+            !pending.includes(d)),
+      )
+      .map((d) => d.itemId),
+  );
+  const details = reviewDetails(
+    state.browse.model.session!,
+    state.plan,
+    state.selected,
+    skipped,
+  );
+  const { activations } = details;
+  return {
+    ...state,
+    pending,
+    accepted,
+    activations,
+    activated: !activations.length,
+    trusted: !details.packageTrust,
+    packageTrust: details.packageTrust,
+    available: state.plan.actions.some(
+      (a) => !skipped.has(a.assignments[0]!.itemId),
+    ),
+    scrollOffset: 0,
+    lines: [...lines, ...details.lines],
+  };
+}
+
+function revisionLines(
+  d: RevisionDecision,
+  browse: TuiBrowseState,
+  accepted?: string[],
+) {
+  const item = browse.model.session!.catalog.items.find(
+    (i) => catalogItemId(i) === d.itemId,
+  )!;
+  const action = d.reason
+    ? (reasons[d.reason] ?? d.reason)
+    : d.approvalId && accepted
+      ? accepted.includes(d.approvalId)
+        ? "Approved " + d.operation
+        : "Skipped"
+      : d.operation;
+  return [
+    title(item) + " · " + action,
+    ...d.current.map(
+      (c) =>
+        c.target +
+        " · " +
+        c.scope +
+        " · " +
+        (c.version ? "version " + c.version + " · " : "") +
+        (c.commit ?? "unknown commit"),
+    ),
+    "Proposed commit: " + (d.proposed ?? "unavailable"),
+    "",
+  ];
+}
+
+function reviewDetails(
+  browser: CatalogBrowser,
+  plan: Plan,
+  selected: CatalogImportAssignment[],
+  skipped: Set<string>,
+) {
+  const items = new Map(
+    browser.catalog.items.map((item) => [catalogItemId(item), item]),
+  );
+  const lines = ["Review Catalog import", "Nothing has changed."];
+  const grants = new Set(
+    plan.actions
+      .filter((a) => !skipped.has(a.assignments[0]!.itemId))
+      .flatMap((a) => a.approvals),
+  );
+  const activations = [...grants].filter((g) => g.startsWith("activate-"));
+  const lookups = [...grants].filter((g) => g.startsWith("lookup-"));
+  const packageTrust = [...grants]
+    .find((g) => g.startsWith("package-trust:"))
+    ?.slice("package-trust:".length);
+  if (lookups.length)
+    lines.push(
+      "GitHub lookup for each new repository and network access for installation.",
+    );
+  if (packageTrust)
+    lines.push(
+      "Temporary npm download and private cache via npx for " +
+        packageTrust.split(":")[1] +
+        ".",
+    );
+  if (activations.length)
+    lines.push(
+      "The selected agents may activate the listed Plugins, including hooks. Dependencies stop installation.",
+    );
+  if (selected.some((a) => !skipped.has(a.itemId) && a.scope === "project"))
+    lines.push("Workspace: " + terminalText(browser.workspace));
+  const operations = new Map(
+    plan.actions.flatMap((action) =>
+      action.assignments.map((a) => [catalogAssignmentKey(a), action] as const),
+    ),
+  );
+  for (const row of plan.results) {
+    if (skipped.has(row.itemId)) continue;
+    const item = items.get(row.itemId)!;
+    const action = operations.get(catalogAssignmentKey(row));
+    const operation =
+      action?.operation === "replace-plugin"
+        ? "Replace through Owner"
+        : action?.operation === "reuse-skill"
+          ? "Reuse installed Skill"
+          : action
+            ? "Install"
+            : status[row.status];
+    lines.push(
+      "",
+      title(item) + " · " + source(item),
+      operation + " · " + assignmentName(row),
+      describe(row),
+    );
+  }
+
+  return { lines, lookups, activations, packageTrust };
 }

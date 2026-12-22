@@ -1,3 +1,4 @@
+import { installedRevisions } from "./revisions.js";
 import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
@@ -38,7 +39,8 @@ type Result = CatalogImportAssignment & {
   prerequisites: readonly string[];
 };
 type Action = {
-  operation: "install-skill" | "install-plugin" | "reuse-skill";
+  operation:
+    "install-skill" | "install-plugin" | "reuse-skill" | "replace-plugin";
   assignments: CatalogImportAssignment[];
   prerequisites: readonly string[];
   approvals: readonly string[];
@@ -83,6 +85,7 @@ export function catalogRequests(catalog: Catalog) {
 }
 
 type ImportContext = CatalogDestinationOptions & {
+  replace?: boolean;
   inventory: Inventory;
   entries: SuspendedCatalogEvidence["entries"];
 };
@@ -104,6 +107,10 @@ export async function previewCatalogImport(
     throw new Error("Unknown Catalog assignment");
   const { inventory, environment } = context;
   const existing = catalogAssignments(inventory, context);
+  const selectedIds = new Set(requests.map((a) => a.itemId));
+  const current = (
+    await installedRevisions(inventory, environment, existing, context.runner)
+  ).filter((row) => selectedIds.has(row.itemId));
   const local = await catalogDestinations(context);
   const plans: Action[] = [];
   const results: Result[] = [];
@@ -162,8 +169,41 @@ export async function previewCatalogImport(
         previous?.has("universal") &&
         skill.path === skill.shared &&
         local.agents.has(target))
-    )
+    ) {
+      const copy = current.find(
+        (r) =>
+          r.itemId === itemId &&
+          r.scope === scope &&
+          (r.target === target ||
+            (skill?.path === skill?.shared && r.target === "universal")),
+      );
+      if (
+        item.revision &&
+        ("commit" in item.revision
+          ? copy?.commit !== item.revision.commit
+          : copy?.version !== item.revision.version)
+      )
+        return skip("unverified-pin");
+      if (context.replace) {
+        if (
+          item.kind !== "plugin" ||
+          item.revision ||
+          !copy?.commit ||
+          target === "antigravity"
+        )
+          return skip("unsupported-replacement");
+        plans.push({
+          operation: "replace-plugin",
+          assignments: [a],
+          network: true,
+          prerequisites: ["resolve-revision", "owner-refresh"],
+          approvals: ["confirmation"],
+        });
+        return outcome("eligible", null);
+      }
       return outcome("unchanged", "already-installed");
+    }
+    if (context.replace) return skip("no-matching-copy");
     if (item.kind === "plugin") {
       if (project && target !== "claude-code") return skip("unsupported-scope");
       if (!item.source.marketplace && target !== "antigravity")
@@ -171,7 +211,17 @@ export async function previewCatalogImport(
     }
     if (target !== "universal" && !local.agents.has(target))
       return skip("missing-agent");
-    if (item.revision) {
+    const pin =
+      item.revision && "commit" in item.revision ? item.revision.commit : null;
+    if (
+      item.revision &&
+      (!pin ||
+        (item.kind === "plugin" &&
+          requests.some(
+            (a) => a.itemId === itemId && a.target === "antigravity",
+          )) ||
+        current.some((c) => c.itemId === itemId && c.commit !== pin))
+    ) {
       prerequisites.push("verify-revision");
       return skip("unverified-pin");
     }
@@ -225,6 +275,7 @@ export async function previewCatalogImport(
           market,
           item.name,
           item.source.repository,
+          pin,
         );
         if (typeof state === "string") return block(state);
         prerequisites.push(...state);
@@ -250,7 +301,10 @@ export async function previewCatalogImport(
         ? JSON.stringify([market, item.name])
         : pathKey(destination);
     } else return skip("unsupported-target");
-    if (!skill || !previous) prerequisites.push("resolve-revision");
+    if (!skill || !previous)
+      prerequisites.push(
+        item.revision ? "verify-revision" : "resolve-revision",
+      );
     const result = outcome("eligible", null);
     const sources = owners.get(claim) ?? new Set<string>();
     sources.add(itemId);
@@ -325,6 +379,7 @@ export async function previewCatalogImport(
     stringifyModel(
       [
         results,
+        current,
         plans,
         [...destinations.keys()],
         [...local.evidence],
@@ -334,10 +389,7 @@ export async function previewCatalogImport(
     ),
   );
   for (const action of plans)
-    if (
-      action.operation === "install-skill" ||
-      action.operation === "install-plugin"
-    )
+    if (action.network)
       action.approvals = [
         ...action.approvals,
         stableId("lookup", planId, action.assignments[0]!.itemId),
@@ -350,6 +402,7 @@ export async function previewCatalogImport(
     schemaVersion: 1 as const,
     planId,
     results,
+    current,
     actions: plans,
   });
 }

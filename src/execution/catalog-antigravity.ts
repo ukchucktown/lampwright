@@ -192,6 +192,7 @@ export async function installAntigravityPlugin(
       method,
       source: { github: repository },
       treeHash: expected.antigravity.treeHash,
+      commit,
     };
     let association: (() => Promise<boolean>) | undefined;
     if (marketplace) {

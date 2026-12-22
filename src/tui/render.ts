@@ -2735,6 +2735,9 @@ export function browseKeyHints(state: TuiBrowseState): readonly KeyHint[] {
   if (model.catalog)
     return [
       { key: "space", label: "check" },
+      ...(model.session && currentEntry(model)?.rowNote === "installed"
+        ? [{ key: "r", label: "replace" }]
+        : []),
       ...(model.session ? [{ key: "t", label: "targets" }] : []),
       { key: "ctrl+a", label: "all" },
       { key: "ctrl+u", label: "clear" },

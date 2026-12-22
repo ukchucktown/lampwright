@@ -15,7 +15,9 @@ Local Inventory supplies only the installation evidence.
 
 Space toggles eligible assignments. Ctrl+A selects every eligible assignment
 and Ctrl+U clears all checks, even in search. Enter with checks opens a
-review of the selected assignments. Press `t` in the browser to adjust a
+review of the selected assignments. Use `u` to accept a proposed upgrade
+or `n` to skip the item. On an installed Plugin assignment, `r` requests a
+[same-source refresh](./catalog.md#pins-and-replacement). Press `t` in the browser to adjust a
 Skill’s targets for this run. Esc returns from review without approval.
 The [import controls](./catalog.md#interactive-import) separate network and
 package trust decisions from final confirmation. Plugins also

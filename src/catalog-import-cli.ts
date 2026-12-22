@@ -1,3 +1,4 @@
+import { resolveRevisions } from "./catalog/revisions.js";
 import {
   executeCatalogImport,
   type CatalogExecution,
@@ -36,6 +37,8 @@ function parse(argv: readonly string[]) {
       scope: { type: "string" },
       workspace: { type: "string" },
       yes: { type: "boolean" },
+      resolve: { type: "boolean" },
+      replace: { type: "boolean" },
       approve: { type: "string", multiple: true },
       "trust-package": { type: "string" },
       "dry-run": { type: "boolean" },
@@ -51,6 +54,8 @@ function parse(argv: readonly string[]) {
   const file = positionals[0];
   if (
     names.length !== new Set(names).size ||
+    (values.resolve && (values.yes || values["dry-run"])) ||
+    (values.replace && !!all) ||
     positionals.length !== 1 ||
     !file?.trim() ||
     (values["dry-run"] &&
@@ -71,6 +76,8 @@ function parse(argv: readonly string[]) {
     scope,
     workspace,
     dry: values["dry-run"],
+    resolve: values.resolve,
+    replace: values.replace,
     confirmed: values.yes === true,
     approvals: values.approve ?? [],
     packageTrust: values["trust-package"],
@@ -112,6 +119,8 @@ export async function importCommand(
       (!target.length || target.includes(a.target)) &&
       (scope === "both" || a.scope === scope),
   );
+  if (options.replace && selected.length !== 1)
+    return error("Replacement requires one selected assignment.");
   if (!workspace && selected.some((a) => a.scope === "project"))
     return error(usage);
   const environment = {
@@ -124,7 +133,26 @@ export async function importCommand(
     const { plan } = await createCatalogPreview(catalog, {
       ...deps,
       environment,
-    }).preview(selected);
+    }).preview(selected, options.replace);
+    if (options.resolve && deps.execution) {
+      const revisions = await resolveRevisions(
+        catalog,
+        plan,
+        options.approvals,
+        deps.execution,
+      );
+      return {
+        exitCode:
+          !selected.length ||
+          revisions.some((d) => d.reason) ||
+          plan.results.some(
+            (r) => r.status === "blocked" || r.status === "skipped",
+          )
+            ? 3
+            : 0,
+        output: { ...plan, revisions },
+      };
+    }
     if (options.confirmed && deps.execution) {
       const report = await executeCatalogImport(
         file,

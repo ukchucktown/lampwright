@@ -1363,6 +1363,10 @@ function vercelMetadata(input: {
   return {
     "vercel-skills": {
       lockFormat: input.input.lock.format,
+      ...(typeof input.input.entry.commit === "string" &&
+      /^[a-f0-9]{40}$/.test(input.input.entry.commit)
+        ? { commit: input.input.entry.commit }
+        : {}),
       lockVersion: numberField(input.input.lock.value.version),
       lockKey: input.lockKey,
       sanitizedName: input.sanitizedName,
