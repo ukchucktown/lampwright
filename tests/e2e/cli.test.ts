@@ -379,20 +379,27 @@ describe("the built lampwright executable", () => {
     );
     const file = join(env.root, "team.yaml");
     await writeFile(file, reference.stdout);
-    const matching = await runBuiltExecutableIn(
-      env,
-      "import",
-      file,
-      "--all",
-      "--dry-run",
-      "--json",
-    );
-    expect(matching.exitCode, matching.stderr + matching.stdout).toBe(0);
-    expect(JSON.parse(matching.stdout)).toMatchObject({
-      kind: "catalog-import-plan",
-      actions: [],
-      results: [{ status: "unchanged", target: "universal" }],
-    });
+    // A satisfied import needs no lookup or mutation, even with --resolve or --yes.
+    for (const mode of ["--dry-run", "--resolve", "--yes"]) {
+      const matching = await runBuiltExecutableIn(
+        env,
+        "import",
+        file,
+        "--all",
+        "--target",
+        "universal",
+        mode,
+        "--json",
+      );
+      expect(matching.exitCode, matching.stderr + matching.stdout).toBe(0);
+      expect(JSON.parse(matching.stdout)).toMatchObject({
+        kind:
+          mode === "--yes" ? "catalog-import-report" : "catalog-import-plan",
+        actions: [],
+        results: [{ status: "unchanged", target: "universal" }],
+      });
+    }
+    expect(await readFile(file, "utf8")).toBe(reference.stdout);
     const preview = await runBuiltExecutableIn(env, ...exportArgs, "--dry-run");
     expect(preview.stdout).toBe("");
     expect(preview.stderr).toContain("eligible");
@@ -466,6 +473,33 @@ describe("the built lampwright executable", () => {
       "Usage:\n  lampwright [--theme <name>]\n  lampwright scan",
     );
 
+    const usage = output.split("\n").map((line) => line.trim());
+    expect(usage).toContain("lampwright import <file>");
+    for (const [command, flags] of Object.entries({
+      export: ["--out", "--approve"],
+      import: [
+        "--target",
+        "--resolve",
+        "--replace",
+        "--approve",
+        "--trust-package",
+      ],
+    })) {
+      const line = usage.find(
+        (s) =>
+          s.startsWith("lampwright " + command + " ") && s.includes("--all"),
+      );
+      for (const flag of [
+        "--select",
+        "--scope",
+        "--workspace",
+        "--dry-run",
+        "--yes",
+        "--json",
+        ...flags,
+      ])
+        expect(line).toContain(flag);
+    }
     expect(output).toContain(
       "lampwright disable <selector...> [--dry-run] [--yes] [--force]",
     );

@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import process from "node:process";
+import { createRequire } from "node:module";
+import { Ajv2020 } from "ajv/dist/2020.js";
 
 import { normalizeNpmPackResult } from "./npm-pack-result.mjs";
 
@@ -94,10 +96,28 @@ for (const required of [
     throw new Error(`required package file missing: ${required}`);
 }
 
-const cliSchema = JSON.parse(
-  readFileSync("schemas/cli-v1.schema.json", "utf8"),
-);
+// Load the compiled API and schemas through the public package exports.
+const require = createRequire(import.meta.url);
+const cliSchema = require(packageJson.name + "/cli-v1.schema.json");
+const schema = require(packageJson.name + "/catalog-v1.schema.json");
+const { parseCatalog, serializeCatalog } = await import(packageJson.name);
+const example = readFileSync("docs/catalog.md", "utf8")
+  .split(/```yaml\r?\n/u)[1]
+  ?.split("```")[0];
+if (!example) throw new Error("Catalog guide has no YAML example");
+const document = parseCatalog(example);
+const validate = new Ajv2020().compile(schema);
+if (
+  !validate(document) ||
+  serializeCatalog(document) !==
+    serializeCatalog(parseCatalog(serializeCatalog(document)))
+)
+  throw new Error(
+    "The Catalog example does not round-trip through the package API and schema",
+  );
 for (const definition of [
+  "catalogExportEnvelope",
+  "catalogImportEnvelope",
   "availabilityPlan",
   "availabilityReport",
   "availabilityPlanEnvelope",

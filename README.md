@@ -33,16 +33,17 @@ This model works well for installations with hundreds of Skills. You can keep
 specialized Skills available on disk and activate only the set that fits your
 current work.
 
-Lampwright does not install Skills or search a registry. It manages the Skills
-that an installer such as the Vercel `skills` CLI put in a directory that
-Lampwright scans. See
-[Lampwright and similar tools](./docs/comparison.md) for a feature matrix.
+To reproduce a selection on another machine, export a
+[Catalog](./docs/catalog.md). Lampwright uses the original sources and
+the destination’s native tools to install missing assignments. For public
+registry search, see [Lampwright and similar tools](./docs/comparison.md).
 
 ## Features
 
 | Feature | What Lampwright does |
 | --- | --- |
 | Live Inventory | Finds standalone, Manager-owned, and Plugin-owned Skills in Codex, Claude Code, Gemini CLI, and Antigravity, in the shared `.agents/skills` directories that many harnesses read, and in the agent directories of the Vercel `skills` Manager. |
+| Catalog transfer | Exports Skills and Plugins to YAML. Import checks the destination and lets you select the missing assignments. |
 | Reversible disable and enable | Uses native harness controls when possible, or safely suspends complete supported artifact sets in Disabled Storage. |
 | Plugin availability | Disables or enables a supported Plugin as one complete boundary while its files stay installed. |
 | Add an agent | Links an existing Vercel-managed Skill to the directory of a selected agent, including Antigravity CLI. |
@@ -90,7 +91,8 @@ the row and press `u` on that copy. See the
 
 | Need | Lampwright | `asm` | `skills` | `skill-cli` |
 | --- | --- | --- | --- | --- |
-| Install a Skill or search a catalog | No | Yes | Yes | Yes |
+| Install a Skill | From a Catalog through Vercel’s `skills` CLI | Yes | Yes | Yes |
+| Search a public registry | No | Yes | Yes | Yes |
 | Disable a Skill and keep it installed | Yes, native control or Disabled Storage | Yes, renames `SKILL.md` | No command | Yes, in its own store |
 | Disable or enable a complete Plugin | Yes | No | Not described | Not applicable |
 | Removal that you can undo | Filesystem removals sent to Quarantine can be restored for 30 days by default. A Managed Removal has no undo. | Not described | Not described | Not described |
@@ -98,18 +100,15 @@ the row and press `u` on that copy. See the
 | Protection for tracked Git files and System Skills | Yes, for each path that Lampwright or a trusted Owner declares | Not described | Not described | Not applicable |
 | Token cost reports and security scans | No | Yes | Partner risk ratings before an installation from a public GitHub source | Not described |
 
-Lampwright fits best when Skills from different tools are already installed
-and you want to control them safely and reversibly. An installer fits best
-when you need to find and add Skills. You can use both when the installer
-puts Skills in a directory that Lampwright scans: install with `skills`, then
-manage with Lampwright. The
-[complete comparison](./docs/comparison.md) has the full matrix, the sources,
-the date of the review, and the features that Lampwright does not have.
+You can use `skills` to find a Skill, then use Lampwright to manage
+the installation or transfer it to another machine. The
+[complete comparison](./docs/comparison.md) lists the features, sources
+and review date.
 
 ## Run Lampwright
 
-The primary interface is an interactive terminal Inventory. The supported,
-version-pinned invocation for the current release is:
+The primary interface is an interactive terminal Inventory. To run the
+published 0.8.1 release, use this command.
 
 ```console
 npx lampwright@0.8.1
@@ -124,6 +123,39 @@ The header shows the three views, which are Inventory, Disabled, and Trash, and
 the selection status. The row below the header shows the keys that apply in the
 current context. Press `?` for the complete key reference and `ctrl+p` for the
 theme picker.
+
+## Transfer a Catalog between machines
+
+Catalog transfer is available in this source tree. The published 0.8.1
+release predates these commands. In the checkout, run `npm ci`. Then run
+`npm run build`. Repeat these steps on the other machine.
+
+In the workspace you want to use, start the built CLI with Node. Replace
+the quoted path with the absolute path to `dist/cli.js` in your checkout.
+Use a Windows drive path on Windows.
+
+```console
+node "/absolute/path/to/lampwright/dist/cli.js"
+node "/absolute/path/to/lampwright/dist/cli.js" import team.yaml
+```
+
+1. In Inventory or Disabled, check the items you want to share.
+2. Press Ctrl+E to review the selection. To export everything eligible,
+   press `a` for All.
+3. Save the YAML file. Copy it to the destination machine.
+4. In the destination workspace, use the second command to open the file.
+5. Check the assignments you want to install. Press Enter to review the
+   sources, readers, permissions and changes.
+
+The Catalog records user and project assignments, including `universal`
+and named Skill targets. It omits enabled state and installed files.
+Import skips matching copies and unavailable agents. You can repeat the
+import after you add an agent. Lampwright leaves unrelated items alone.
+
+[Catalog transfer](./docs/catalog.md) covers the supported routes for
+Vercel-managed Skills and Plugins for Claude Code, Codex and Antigravity.
+Each Plugin includes its owned Skills. Catalog support is narrower than
+Inventory discovery.
 
 ## Themes
 
@@ -183,9 +215,13 @@ disable or enable the complete Plugin and keep its files installed.
 
 Read-only scans, TUI browsing, and dry runs create no persistent state. A theme
 that you confirm in the theme picker is the one preference that Lampwright
-saves. The
-application has no telemetry and does not transmit paths, Inventory, metadata,
-or search queries.
+saves. Lampwright has no telemetry. It keeps Inventory, local paths and
+search queries on your machine.
+
+Catalog previews stay offline. With your approval, Lampwright can contact
+GitHub to check a declared source. A native installation can also download
+content. Review the [approval steps](./docs/catalog.md#review-versions-across-agents)
+before you allow a lookup, activation, package download or upgrade.
 
 ## Interfaces
 
@@ -193,6 +229,9 @@ or search queries.
 lampwright                  # interactive terminal UI
 lampwright --theme <name>   # interactive terminal UI with one theme
 lampwright scan             # print the live Inventory
+lampwright export --all --scope user --out team.yaml --dry-run
+lampwright import team.yaml # select assignments in the Catalog browser
+lampwright import team.yaml --all --workspace . --dry-run --json
 lampwright add-agent <target> antigravity-cli --dry-run  # preview the agent link
 lampwright update <target>  # ask the current Owner to update one target
 lampwright disable <target> # natively disable or safely suspend targets
@@ -215,6 +254,7 @@ the format of a theme file, and the order in which Lampwright selects a theme.
 
 ## Documentation
 
+- [Catalog export and import](./docs/catalog.md)
 - [Product specification](./docs/spec.md)
 - [Domain language](./CONTEXT.md)
 - [Module design](./docs/module-design.md)

@@ -4,8 +4,11 @@ Status: Accepted product direction
 
 This specification defines targeted Update for capabilities that already exist
 in Inventory. Update asks the current Owner to refresh an existing lifecycle
-boundary. Lampwright does not install a new capability, synchronize arbitrary
-files, or replace Update with Remove followed by Install.
+boundary. Update never installs a missing capability or substitutes removal
+and reinstallation. Use [Catalog import](./catalog.md) to add assignments.
+If a new assignment needs an upgrade, Lampwright requires a separate
+[version decision](./catalog.md#review-versions-across-agents) before it
+asks the Owner to update the installed copies.
 
 ## Outcome
 

@@ -2,7 +2,7 @@
 
 The [Catalog CLI contract](./catalog.md#cli-and-tui-contract) describes
 `lampwright export` and `lampwright import`. Use `--all` or repeat `--select`
-to preview assignments. Omit `--yes` for a read-only plan. Use `--resolve`
+to preview assignments. Use `--dry-run` for an offline plan. Use `--resolve`
 with approved lookup IDs to [review versions](./catalog.md#review-versions-across-agents).
 [Claude Code](./catalog.md#install-a-claude-code-plugin),
 [Codex](./catalog.md#install-a-codex-plugin) and
