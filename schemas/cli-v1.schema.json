@@ -103,6 +103,19 @@
         }
       }
     },
+    "catalogCurrent": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/catalogAssignment",
+        "type": "object",
+        "required": ["commit", "version"],
+        "properties": {
+          "commit": { "type": ["string", "null"], "pattern": "^[a-f0-9]{40}$" },
+          "version": { "type": ["string", "null"] }
+        },
+        "unevaluatedProperties": false
+      }
+    },
     "catalogImportEnvelope": {
       "type": "object",
       "required": ["schemaVersion", "kind", "planId", "results", "actions"],
@@ -111,6 +124,36 @@
         "schemaVersion": { "const": 1 },
         "kind": { "enum": ["catalog-import-plan", "catalog-import-report"] },
         "cancelled": { "const": true },
+        "current": { "$ref": "#/$defs/catalogCurrent" },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "itemId",
+              "current",
+              "proposed",
+              "operation",
+              "approvalId",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "itemId": { "type": "string" },
+              "observed": { "$ref": "#/$defs/catalogCurrent" },
+              "current": { "$ref": "#/$defs/catalogCurrent" },
+              "proposed": {
+                "type": ["string", "null"],
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              "operation": {
+                "enum": ["install", "hold", "upgrade", "replace"]
+              },
+              "approvalId": { "type": ["string", "null"] },
+              "reason": { "type": ["string", "null"] }
+            }
+          }
+        },
         "verified": { "type": "boolean" },
         "planId": { "type": "string", "minLength": 1 },
         "results": {
@@ -158,7 +201,12 @@
             ],
             "properties": {
               "operation": {
-                "enum": ["install-skill", "install-plugin", "reuse-skill"]
+                "enum": [
+                  "install-skill",
+                  "install-plugin",
+                  "reuse-skill",
+                  "replace-plugin"
+                ]
               },
               "assignments": {
                 "type": "array",

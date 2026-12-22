@@ -1,3 +1,11 @@
+import { createExecutionModule } from "../../src/execution/index.js";
+import {
+  createQuarantineModule,
+  nodeQuarantineFileSystem,
+} from "../../src/quarantine/index.js";
+import { plan, planUpdate } from "../../src/planning/index.js";
+import { PassThrough } from "node:stream";
+import { createNodeTuiTerminal } from "../../src/tui/index.js";
 import { pluginSource } from "../../src/execution/catalog-github.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -9,6 +17,7 @@ import { createInventoryScanner } from "../../src/inventory/index.js";
 import { systemCommandRunner } from "../../src/inventory/process.js";
 import { importCommand } from "../../src/catalog-import-cli.js";
 import {
+  catalogItemId,
   openCatalogSession,
   type CatalogExecution,
   type CatalogPreviewDependencies,
@@ -128,6 +137,7 @@ async function fixture(names = ["review"], scope = "user") {
             plugins: {
               ...old.plugins,
               [key]: [
+                ...(old.plugins?.[key] ?? []),
                 {
                   scope,
                   installPath: cache,
@@ -152,7 +162,14 @@ async function fixture(names = ["review"], scope = "user") {
   const deps: CatalogPreviewDependencies & { execution: CatalogExecution } = {
     environment,
     execution,
-    runner: systemCommandRunner,
+    runner: {
+      run: async (command) =>
+        command.executable === "claude"
+          ? { exitCode: 0, stdout: "2.1.337 (Claude Code)\n" }
+          : command.executable === "git"
+            ? systemCommandRunner.run(command)
+            : { exitCode: 1, stdout: "" },
+    },
     executablePresent,
     listDisabled: async () => [],
     scan: (_, commandRunner) =>
@@ -192,6 +209,8 @@ async function fixture(names = ["review"], scope = "user") {
     );
   return {
     env,
+    file,
+    deps,
     root,
     settings,
     known,
@@ -383,4 +402,257 @@ it("checks nested Skills and command files but excludes unrelated docs from GitH
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+const previous = "b".repeat(40);
+async function revisionFixture(mixed = false) {
+  const t = await fixture(mixed ? ["review", "tools"] : ["review"], "project");
+  await json(t.manifest, {
+    name: "team",
+    plugins: ["review", "tools"].map((name) => ({
+      name,
+      source: {
+        source: "url",
+        url: "https://github.com/org/" + name + ".git",
+        ref: "main",
+      },
+    })),
+  });
+  await json(t.known, {
+    team: {
+      source: { source: "directory", path: t.root },
+      installLocation: t.root,
+    },
+  });
+  const cache = join(
+    t.env.home,
+    ".claude",
+    "plugins",
+    "cache",
+    "team",
+    "review",
+    "1.0.0",
+  );
+  await json(join(cache, ".claude-plugin", "plugin.json"), {
+    name: "review",
+    version: "1.0.0",
+  });
+  await json(join(t.env.home, ".claude", "settings.json"), {
+    enabledPlugins: { "review@team": true },
+  });
+  await json(t.registry, {
+    version: 2,
+    plugins: {
+      "review@team": [
+        {
+          scope: "user",
+          version: "1.0.0",
+          installPath: cache,
+          gitCommitSha: previous,
+        },
+      ],
+    },
+  });
+  const fail = { afterWrite: false };
+  const update = vi.fn(async () => {
+    const doc = await read(t.registry);
+    doc.plugins["review@team"][0].gitCommitSha = commit;
+    await json(t.registry, doc);
+    return { exitCode: fail.afterWrite ? 1 : 0, stdout: "", stderr: "" };
+  });
+  const stateRoot = join(t.env.state, "lampwright");
+  t.execution.update = async (approved) =>
+    createExecutionModule({
+      scan: () => t.deps.scan(t.env.workspace, t.deps.runner),
+      replan: plan,
+      replanUpdate: planUpdate,
+      quarantine: createQuarantineModule({
+        stateRoot,
+        now: () => new Date(0),
+        createId: () => "unused",
+        fileSystem: nodeQuarantineFileSystem,
+        inspectGitProtection: async () => ({ kind: "outside-worktree" }),
+      }),
+      processRunner: { run: update },
+      inspectGitProtection: async () => ({ kind: "outside-worktree" }),
+      auditWriter: { write: vi.fn() },
+      updateAuditWriter: { write: vi.fn() },
+      packageTrustStore: { isTrusted: async () => false, trust: vi.fn() },
+      now: () => new Date(0),
+      stateRoot,
+    }).executeUpdate(approved, { grants: [{ kind: "confirmation" }] });
+  const args = (await t.grants()).flatMap((id) => ["--approve", id]);
+  const resolved = await t.invoke("--resolve", ...args);
+  const decision = (resolved.output as { revisions: { approvalId: string }[] })
+    .revisions[0]!;
+  return {
+    ...t,
+    update,
+    fail,
+    decision,
+    confirm: () => t.invoke("--yes", ...args, "--approve", decision.approvalId),
+  };
+}
+it("resolves current and intended commits, verifies an Owner update and retries only the missing assignment after a failure", async () => {
+  const t = await revisionFixture();
+  expect(t.decision).toMatchObject({
+    operation: "upgrade",
+    current: [{ target: "claude-code", scope: "user", commit: previous }],
+    proposed: commit,
+  });
+  t.fail.afterWrite = true;
+  const result = await t.confirm();
+  expect(result.output).toMatchObject({
+    results: [{ reason: "upgrade-failed" }],
+    revisions: [{ observed: [{ commit }] }],
+  });
+  expect(t.calls).toEqual([]);
+  expect((await t.apply()).exitCode).toBe(0);
+  expect(t.update).toHaveBeenCalledTimes(1);
+});
+it("does not accept a different proposed revision after review", async () => {
+  const t = await revisionFixture();
+  t.execution.resolve = async () => "c".repeat(40);
+  expect((await t.confirm()).exitCode).toBe(3);
+  expect(t.calls).toEqual([]);
+  expect(t.update).not.toHaveBeenCalled();
+});
+it("applies the same verified upgrade through CLI and TUI after independent decisions", async () => {
+  const cli = await revisionFixture();
+  const tui = await revisionFixture();
+  expect((await cli.confirm()).output).toMatchObject({ verified: true });
+  await tui.controller.start();
+  for (const key of ["return", "l", "u", "a", "y"]) {
+    if (key === "return") await tui.key("a", true);
+    await tui.key(key);
+  }
+  await tui.controller.waitForImport();
+  expect(tui.controller.state).toMatchObject({
+    stage: "report",
+    report: { verified: true },
+  });
+  expect(tui.calls).toEqual(cli.calls);
+  expect(tui.update).toHaveBeenCalledTimes(1);
+});
+it("discards buffered upgrade decisions and keeps independent work visible after a decline", async () => {
+  const t = await revisionFixture(true);
+  await t.controller.start();
+  await t.key("a", true);
+  await t.key("return");
+  const input = Object.assign(new PassThrough(), {
+    isTTY: true,
+    setRawMode: () => {},
+  });
+  const output = Object.assign(new PassThrough(), {
+    isTTY: true,
+    rows: 30,
+    columns: 100,
+  });
+  const terminal = createNodeTuiTerminal(
+    input as unknown as NodeJS.ReadStream,
+    output as unknown as NodeJS.WriteStream,
+  );
+  try {
+    terminal.render(t.controller.state);
+    input.write("luay");
+    await t.controller.dispatch(await terminal.readAction(t.controller.state));
+    terminal.render(t.controller.state);
+    input.write("n");
+    await t.controller.dispatch(await terminal.readAction(t.controller.state));
+    const frame = renderTui(t.controller.state, plainTuiTheme);
+    expect(frame).toContain("Skipped");
+    expect(frame).toContain("tools");
+    await t.key("a");
+    await t.key("y");
+    await t.controller.waitForImport();
+    expect(t.calls.map((args) => args[2])).toEqual(["tools@team"]);
+    expect(t.update).not.toHaveBeenCalled();
+  } finally {
+    terminal.close();
+  }
+});
+
+it("requires an explicit matching-source replacement grant and never changes the commit through it", async () => {
+  const t = await revisionFixture();
+  const doc = await read(t.file);
+  doc.items[0].targets = { user: ["claude-code"] };
+  await json(t.file, doc);
+  const args = [
+    "import",
+    t.file,
+    "--select",
+    catalogItemId(doc.items[0]),
+    "--replace",
+  ];
+  const run = (...extra: string[]) =>
+    importCommand([...args, ...extra], t.deps);
+  const preview = await run("--dry-run");
+  const lookup = (
+    preview.output as { actions: { approvals: string[] }[] }
+  ).actions[0]!.approvals.find((a) => a.startsWith("lookup-"))!;
+  const allowed = ["--approve", lookup];
+  const resolve = async () =>
+    (
+      (await run("--resolve", ...allowed)).output as {
+        revisions: { reason: string; approvalId: string }[];
+      }
+    ).revisions[0]!;
+  expect((await resolve()).reason).toBe("unsupported-replacement");
+  t.execution.resolve = async () => previous;
+  const decision = await resolve();
+  expect(decision.approvalId).toMatch(/^replace-/);
+  expect((await run("--yes", ...allowed)).exitCode).toBe(3);
+  expect(t.update).not.toHaveBeenCalled();
+  t.update.mockImplementation(async () => ({
+    exitCode: 0,
+    stdout: "",
+    stderr: "",
+  }));
+  expect(
+    (await run("--yes", ...allowed, "--approve", decision.approvalId)).output,
+  ).toMatchObject({ results: [{ status: "completed" }] });
+  expect(t.update).toHaveBeenCalledTimes(1);
+});
+it("holds every selected target of an unsupported pin and completes an independent Plugin", async () => {
+  const t = await fixture(["review", "tools"]);
+  const doc = await read(t.file);
+  doc.items[0].targets.user.push("antigravity");
+  doc.items[0].revision = { commit };
+  await json(t.file, doc);
+  const result = await t.apply();
+  expect(result.output).toMatchObject({
+    results: [
+      { status: "skipped" },
+      { status: "skipped" },
+      { status: "completed" },
+    ],
+  });
+  expect(
+    (await read(t.manifest)).plugins.map((p: { name: string }) => p.name),
+  ).toEqual(["tools"]);
+});
+it("never rewrites a moving definition to satisfy a commit pin", async () => {
+  const t = await fixture();
+  const doc = await read(t.file);
+  doc.items[0].revision = { commit };
+  await json(t.file, doc);
+  const original = {
+    name: "team",
+    plugins: [
+      {
+        name: "review",
+        source: {
+          source: "url",
+          url: "https://github.com/org/review.git",
+          ref: "main",
+        },
+      },
+    ],
+  };
+  await json(t.manifest, original);
+  expect((await t.apply()).output).toMatchObject({
+    results: [{ reason: "pin-conflict" }],
+  });
+  expect(await read(t.manifest)).toEqual(original);
+  expect(t.calls).toEqual([]);
 });

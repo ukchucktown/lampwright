@@ -61,6 +61,9 @@ export async function ensureMarketplaceEntry(
   agent: "claude-code" | "codex" | "antigravity" = "claude-code",
 ) {
   const name = item.source.marketplace!;
+  const pinned =
+    item.revision && "commit" in item.revision ? item.revision.commit : null;
+  checkPlugin(!pinned || pinned === commit, "unverified-pin");
   const existing = await marketplaceDocument(path);
   const manifest = existing ?? { name, owner: { name: "Local" }, plugins: [] };
   checkPlugin(
@@ -79,6 +82,11 @@ export async function ensureMarketplaceEntry(
     checkPlugin(
       !declaredDependencies(entry.dependencies),
       "plugin-dependencies",
+    );
+    checkPlugin(
+      !pinned ||
+        (entry.source.sha === pinned && entry.source.ref === undefined),
+      "pin-conflict",
     );
     checkPlugin(
       (!entry.source.sha || entry.source.sha === commit) &&
@@ -100,7 +108,7 @@ export async function ensureMarketplaceEntry(
     ...(manifestless ? { strict: false } : {}),
     source: {
       source: "url",
-      ...(main ? { ref: "main" } : {}),
+      ...(pinned ? { sha: pinned } : main ? { ref: "main" } : {}),
       url: "https://github.com/" + item.source.repository + ".git",
     },
   };

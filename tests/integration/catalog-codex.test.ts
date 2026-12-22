@@ -54,7 +54,7 @@ async function fixture(mixed = false, layout = "codex", agy = false) {
     ...manifest,
     $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   };
-  if (layout === "codex")
+  if (layout === "codex" || layout === "pin")
     await write(join(source, ".codex-plugin", "plugin.json"), manifest);
   if (layout === "root") await write(join(source, "plugin.json"), rootManifest);
   if (mixed || layout === "claude")
@@ -76,6 +76,20 @@ async function fixture(mixed = false, layout = "codex", agy = false) {
     "Fixture",
   );
   const sha = await git(source, "rev-parse", "HEAD");
+  if (layout === "pin") {
+    await write(join(source, "later.txt"), "only on main");
+    await git(source, "add", ".");
+    await git(
+      source,
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-qm",
+      "Later",
+    );
+  }
   const file = join(env.root, "catalog.yaml");
   await write(file, {
     schemaVersion: 1,
@@ -84,6 +98,7 @@ async function fixture(mixed = false, layout = "codex", agy = false) {
         kind: "plugin",
         name: "review",
         source: { repository: "org/review", marketplace: "team" },
+        ...(layout === "pin" ? { revision: { commit: sha } } : {}),
         targets: {
           user: mixed
             ? ["codex", "claude-code", ...(agy ? ["antigravity"] : [])]
@@ -112,7 +127,7 @@ async function fixture(mixed = false, layout = "codex", agy = false) {
         layout === "root"
           ? { ...rootManifest, name: fault.wrongName ? "other" : "review" }
           : null,
-      codex: layout === "codex" ? manifest : null,
+      codex: layout === "codex" || layout === "pin" ? manifest : null,
       resources: [],
       main: true,
     }),
@@ -234,6 +249,7 @@ async function fixture(mixed = false, layout = "codex", agy = false) {
           "origin",
           fault.wrong ? "https://github.com/org/wrong.git" : url,
         );
+        if (layout === "pin") await git(cache, "checkout", "--detach", sha);
         if (fault.dirty) await write(join(cache, "local.md"), "local");
         if (fault.stale) {
           await write(join(cache, "behind.md"), "revision");
@@ -305,6 +321,7 @@ async function fixture(mixed = false, layout = "codex", agy = false) {
   });
   return {
     env,
+    sha,
     config,
     cache,
     market,
@@ -492,4 +509,21 @@ it("shares an Antigravity-first definition with Claude and Codex and performs no
     verified: true,
   });
   expect(t.commands).toEqual(calls);
+}, 30000);
+
+it("verifies a detached Codex commit without granting Update authority or advancing it on repeat", async () => {
+  const t = await fixture(false, "pin");
+  const result = await t.apply();
+  expect(result.output).toMatchObject({
+    verified: true,
+    results: [{ status: "completed", commit: t.sha }],
+  });
+  expect(
+    JSON.parse(await readFile(t.definition, "utf8")).plugins[0].source,
+  ).toEqual({ source: "url", url, sha: t.sha });
+  expect((await t.apply()).output).toMatchObject({
+    actions: [],
+    results: [{ status: "unchanged" }],
+  });
+  expect(t.commands).toHaveLength(2);
 }, 30000);

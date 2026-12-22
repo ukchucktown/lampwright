@@ -27,10 +27,14 @@ export function createCatalogPreview(
   return {
     catalog,
     workspace,
-    async preview(selected: readonly CatalogImportAssignment[]) {
+    async preview(
+      selected: readonly CatalogImportAssignment[],
+      replace = false,
+    ) {
       const inventory = await deps.scan(workspace, runner);
       const plan = await previewCatalogImport(catalog, selected, {
         environment,
+        replace,
         inventory,
         runner,
         entries: await deps.listDisabled(),

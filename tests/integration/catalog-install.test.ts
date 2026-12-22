@@ -668,3 +668,53 @@ it("distinguishes a failed lookup from a stale plan", async () => {
   expect(t.frame()).not.toContain("private details");
   expect(t.run).not.toHaveBeenCalled();
 });
+
+it("honors a full Skill commit pin and never substitutes HEAD", async () => {
+  const t = await fixture("user", ["universal"]);
+  const original = JSON.parse(await readFile(t.file, "utf8"));
+  original.items[0].revision = { commit };
+  await writeFile(t.file, JSON.stringify(original));
+  const preview = await t.invoke("--dry-run");
+  const id = (
+    preview.output as { actions: { approvals: string[] }[] }
+  ).actions[0]!.approvals.find((id) => id.startsWith("lookup-"))!;
+  expect((await t.invoke("--yes", "--approve", id)).exitCode).toBe(0);
+  expect(t.resolve).not.toHaveBeenCalled();
+  expect(t.run.mock.calls[1]![0].command.arguments[1]).toBe(
+    "example/repo/skills/lint#" + commit,
+  );
+  expect((await t.invoke("--yes")).output).toMatchObject({
+    results: [{ status: "unchanged" }],
+  });
+  original.items[0].revision = { commit: "b".repeat(40) };
+  await writeFile(t.file, JSON.stringify(original));
+  expect((await t.invoke("--yes")).output).toMatchObject({
+    results: [{ reason: "unverified-pin" }],
+  });
+  expect(t.run).toHaveBeenCalledTimes(2);
+});
+
+it("holds same-scope reuse before a mixed-scope install if the new revision would drift", async () => {
+  const t = await fixture("user", ["universal"]);
+  expect((await t.confirm()).exitCode).toBe(0);
+  const doc = JSON.parse(await readFile(t.file, "utf8"));
+  doc.items[0].targets = { user: ["claude-code"], project: ["universal"] };
+  await writeFile(t.file, JSON.stringify(doc));
+  t.tools.add("claude");
+  t.resolve.mockResolvedValue("b".repeat(40));
+  const plan = await t.invoke("--dry-run");
+  const actions = (plan.output as { actions: { approvals: string[] }[] })
+    .actions;
+  const id = actions
+    .flatMap((a) => a.approvals)
+    .find((a) => a.startsWith("lookup-"))!;
+  const result = await t.invoke("--yes", "--approve", id);
+  expect(result.output).toMatchObject({
+    results: [
+      { reason: "unsupported-upgrade" },
+      { reason: "unsupported-upgrade" },
+    ],
+  });
+  expect(await readdir(t.env.home)).toEqual([".agents"]);
+  expect(await readdir(t.env.workspace)).toEqual([]);
+});

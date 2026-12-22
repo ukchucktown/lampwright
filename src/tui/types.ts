@@ -547,6 +547,9 @@ export type TuiState =
   | TuiDoneState;
 
 export type TuiAction =
+  | { readonly kind: "import-replace" }
+  | { readonly kind: "import-decline" }
+  | { readonly kind: "import-upgrade" }
   | { readonly kind: "edit-targets" }
   | { readonly kind: "import-target"; readonly index: number }
   | { readonly kind: "import-scope" }

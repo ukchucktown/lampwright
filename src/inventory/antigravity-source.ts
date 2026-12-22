@@ -35,6 +35,10 @@ const binding = z.strictObject({
     }),
   ]),
   treeHash: z.string().regex(/^[a-f0-9]{64}$/),
+  commit: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
   marketplace: z
     .strictObject({
       id: z.string().min(1),

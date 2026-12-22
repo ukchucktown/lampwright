@@ -1,3 +1,12 @@
+import {
+  revisionPrefix,
+  installedRevisions,
+  resolveRevisions,
+  refreshCopies,
+  type RevisionDecision,
+} from "./revisions.js";
+import type { UpdatePlan, UpdateReport } from "../update/types.js";
+import { declaredDependencies } from "../inventory/catalog-marketplace.js";
 import { installAntigravityPlugin } from "../execution/catalog-antigravity.js";
 import { installCodexPlugin } from "../execution/catalog-codex.js";
 import { installClaudePlugin } from "../execution/catalog-claude.js";
@@ -40,9 +49,11 @@ export type CatalogGrants = {
   confirmed: boolean;
   approvals: readonly string[];
   packageTrust?: string | undefined;
+  decisions?: readonly RevisionDecision[];
 };
 export interface CatalogExecution {
   process: ExecutionProcessRunner;
+  update?: (plan: UpdatePlan, workspace: string) => Promise<UpdateReport>;
   pluginSource?: typeof pluginSource;
   resolve(repository: string): Promise<string>;
   addAgent(scan: () => Promise<Inventory>): AddAgentModule;
@@ -77,6 +88,11 @@ export async function executeCatalogImport(
   const browser = createCatalogPreview(catalog, deps);
 
   const runner = offlineInventoryRunner(deps.runner);
+  const replace = reviewed.actions.some(
+    (a) => a.operation === "replace-plugin",
+  );
+  const decisions = new Map<string, RevisionDecision>();
+  const held = new Map<string, string>();
   const outcomes = new Map<string, Outcome>();
   const commits = new Map<string, string>();
   const pluginSources = new Map<
@@ -145,7 +161,7 @@ export async function executeCatalogImport(
     if (session?.signal?.aborted) throw new HoldImport("cancelled");
     const current = await readCatalogSource(file).catch(() => null);
     if (current?.digest !== original) throw new HoldImport("catalog-changed");
-    const result = await browser.preview(selected);
+    const result = await browser.preview(selected, replace);
     if (
       newPrerequisites(result.plan) ||
       (!checkpoint && result.plan.planId !== expected) ||
@@ -188,13 +204,25 @@ export async function executeCatalogImport(
       block("cancelled");
       continue;
     }
-    if (!grants.confirmed || grants.approvals.some((id) => !ids.has(id))) {
+    if (
+      !grants.confirmed ||
+      grants.approvals.some(
+        (id) =>
+          !ids.has(id) &&
+          !id.startsWith("upgrade-") &&
+          !id.startsWith("replace-"),
+      )
+    ) {
       block("stale-or-unapproved");
       continue;
     }
     if (
       !item ||
-      item.revision ||
+      (item.revision &&
+        !(
+          "commit" in item.revision &&
+          !(item.kind === "plugin" && rows[0]!.target === "antigravity")
+        )) ||
       (item.kind === "plugin" &&
         (!["claude-code", "codex", "antigravity"].includes(rows[0]!.target) ||
           !execution.pluginSource))
@@ -202,23 +230,39 @@ export async function executeCatalogImport(
       block("unsupported-route");
       continue;
     }
+    const network = reviewed.actions.find(
+      (a) => a.network && a.assignments.some((r) => r.itemId === itemId),
+    );
+    const priorDecision = grants.decisions?.find((d) => d.itemId === itemId);
+    if (
+      priorDecision?.reason ||
+      (priorDecision?.approvalId &&
+        !grants.approvals.includes(priorDecision.approvalId))
+    ) {
+      decisions.set(itemId, { ...priorDecision });
+      block(
+        priorDecision.reason ?? priorDecision.operation + "-approval-required",
+      );
+      continue;
+    }
     const activation = action.approvals.find((id) =>
       id.startsWith("activate-"),
     );
     if (
       item.kind === "plugin" &&
+      action.operation !== "replace-plugin" &&
       (!activation || !grants.approvals.includes(activation))
     ) {
       block("activation-approval-required");
       continue;
     }
-    const lookup = action.approvals.find((id) => id.startsWith("lookup-"));
-    if (action.network && (!lookup || !grants.approvals.includes(lookup))) {
+    const lookup = network?.approvals.find((id) => id.startsWith("lookup-"));
+    if (network && (!lookup || !grants.approvals.includes(lookup))) {
       block("lookup-approval-required");
       continue;
     }
     if (
-      action.prerequisites.some((p) => p.startsWith("package-trust:")) &&
+      network?.prerequisites.some((p) => p.startsWith("package-trust:")) &&
       grants.packageTrust !== temporarySkillsPackage
     ) {
       block("package-trust-required");
@@ -231,17 +275,48 @@ export async function executeCatalogImport(
     try {
       const inventory = await fresh();
       const targets = rows.map((r) => r.target);
-      if (item.kind === "plugin") {
-        commit =
-          commits.get(itemId) ??
-          (await execution.resolve(item.source.repository).catch(() => {
-            throw new HoldImport("lookup-failed");
-          }));
-        if (!/^[0-9a-f]{40}$/.test(commit)) {
+      if (held.has(itemId)) {
+        block(held.get(itemId)!);
+        continue;
+      }
+      if (network && !decisions.has(itemId)) {
+        const [decision] = await resolveRevisions(
+          catalog,
+          reviewed,
+          grants.approvals,
+          execution,
+          false,
+          itemId,
+        );
+        if (!decision) {
           block("unverified-revision");
           continue;
         }
-        commits.set(itemId, commit);
+        decisions.set(itemId, decision);
+        const stale = grants.approvals.some(
+          (id) =>
+            (id.startsWith(revisionPrefix("upgrade", itemId)) ||
+              id.startsWith(revisionPrefix("replace", itemId))) &&
+            id !== decision.approvalId,
+        );
+        const issue =
+          stale ||
+          (priorDecision && priorDecision.proposed !== decision.proposed)
+            ? "revision-changed"
+            : (decision.reason ??
+              (decision.approvalId &&
+              !grants.approvals.includes(decision.approvalId)
+                ? decision.operation + "-approval-required"
+                : null));
+        if (issue || !decision.proposed) {
+          held.set(itemId, issue ?? "unverified-revision");
+          block(held.get(itemId)!);
+          continue;
+        }
+        commits.set(itemId, decision.proposed);
+      }
+      if (item.kind === "plugin") {
+        commit = commits.get(itemId)!;
         const needsCodex = reviewed.actions.some((a) =>
           a.assignments.some(
             (r) => r.itemId === itemId && r.target === "codex",
@@ -257,6 +332,40 @@ export async function executeCatalogImport(
             throw new HoldImport("lookup-failed");
           }));
         pluginSources.set(itemId, source);
+        const decision = decisions.get(itemId)!;
+        if (decision.approvalId && !completed.has("revision:" + itemId)) {
+          if (
+            [source.manifest, source.root, source.codex].some((m) =>
+              declaredDependencies(m?.dependencies),
+            )
+          ) {
+            held.set(itemId, "plugin-dependencies");
+            block("plugin-dependencies");
+            continue;
+          }
+          held.set(itemId, "upgrade-unverified");
+          const issue = await refreshCopies(
+            decision,
+            rows,
+            deps,
+            execution,
+            source,
+            fresh,
+          );
+          if (issue) {
+            held.set(itemId, issue);
+            if (issue === "upgrade-failed" || issue === "upgrade-unverified")
+              set({ status: "unresolved", reason: issue });
+            else block(issue);
+            continue;
+          }
+          held.delete(itemId);
+          completed.add("revision:" + itemId);
+          if (replace) {
+            set({ status: "completed", reason: "owner-refreshed", commit });
+            continue;
+          }
+        }
         attempted = true;
         const install =
           rows[0]!.target === "antigravity"
@@ -302,27 +411,7 @@ export async function executeCatalogImport(
         const report = await add.executeBatch(plan, true);
         success = report.status === "succeeded";
       } else {
-        if (
-          inventory.installations.some(
-            (i) =>
-              i.skill.name === item.name &&
-              i.scope.kind !== (scope === "project" ? "workspace" : "user"),
-          ) &&
-          !commits.has(itemId)
-        ) {
-          block("version-review-required");
-          continue;
-        }
-        commit =
-          commits.get(itemId) ??
-          (await execution.resolve(item.source.repository).catch(() => {
-            throw new HoldImport("lookup-failed");
-          }));
-        if (!/^[0-9a-f]{40}$/.test(commit)) {
-          block("unverified-revision");
-          continue;
-        }
-        commits.set(itemId, commit);
+        commit = commits.get(itemId)!;
         await installCatalogSkill(
           { ...deps, runner },
           execution.process,
@@ -414,6 +503,20 @@ export async function executeCatalogImport(
       set({ status: "unresolved", reason: "verification-failed" });
     }
   }
+  const observed = decisions.size
+    ? await deps
+        .scan(browser.workspace, runner)
+        .then((inv) =>
+          installedRevisions(inv, deps.environment, undefined, runner),
+        )
+        .catch(() => null)
+    : null;
+  for (const decision of decisions.values()) {
+    if (observed)
+      decision.observed = observed.filter(
+        (row) => row.itemId === decision.itemId,
+      );
+  }
   const results = reviewed.results.map((r) => ({
     ...r,
     ...outcomes.get(catalogAssignmentKey(r)),
@@ -421,6 +524,7 @@ export async function executeCatalogImport(
   return deepFreeze({
     ...reviewed,
     kind: "catalog-import-report" as const,
+    revisions: [...decisions.values()],
     results,
     ...(results.some((r) => r.reason === "cancelled")
       ? { cancelled: true }
@@ -434,6 +538,10 @@ export async function executeCatalogImport(
 export interface CatalogSession extends ReturnType<
   typeof createCatalogPreview
 > {
+  resolve(
+    plan: Plan,
+    approvals: readonly string[],
+  ): Promise<RevisionDecision[]>;
   revise(
     itemId: string,
     targets: Catalog["items"][number]["targets"],
@@ -456,6 +564,8 @@ export async function openCatalogSession(
   function session(catalog: Catalog): CatalogSession {
     return {
       ...createCatalogPreview(catalog, deps),
+      resolve: (plan, approvals) =>
+        resolveRevisions(catalog, plan, approvals, execution, true),
       revise(itemId, targets) {
         const items = catalog.items.map((item) => {
           if (catalogItemId(item) !== itemId) return item;

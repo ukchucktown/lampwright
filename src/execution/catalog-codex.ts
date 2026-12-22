@@ -16,7 +16,10 @@ import {
   readPluginManifest,
   supplementalConfigIssue,
 } from "../inventory/codex-plugins.js";
-import { directClone } from "../inventory/codex-direct.js";
+import {
+  directClone,
+  catalogCheckoutCommit,
+} from "../inventory/codex-direct.js";
 import { hasCode } from "../inventory/agent-destination.js";
 import { digest, pathKey } from "../inventory/evidence.js";
 import { isRecord } from "../model/json.js";
@@ -97,7 +100,8 @@ export async function installCodexPlugin(
   const cache = join(home, "plugins", "cache", market, name);
   const origin = "https://github.com/" + item.source.repository + ".git";
   checkPlugin(
-    assignment.scope === "user" && source.main,
+    assignment.scope === "user" &&
+      (source.main || (item.revision && "commit" in item.revision)),
     "unsupported-codex-source",
   );
   checkPlugin(
@@ -233,17 +237,26 @@ export async function installCodexPlugin(
       (await missing(shadow)),
     "verification-failed",
   );
-  const clone = await directClone(
-    reply.installedPath,
-    origin,
-    digest(Buffer.from(JSON.stringify(definition))).digest,
-    digest(Buffer.from(JSON.stringify(after))).digest,
-    runner,
-  ).catch(() => null);
-  checkPlugin(
-    clone && typeof clone !== "string" && clone.head === commit,
-    "verification-failed",
-  );
+  if (item.revision) {
+    checkPlugin(
+      (await catalogCheckoutCommit(reply.installedPath, origin, runner).catch(
+        () => null,
+      )) === commit,
+      "verification-failed",
+    );
+  } else {
+    const clone = await directClone(
+      reply.installedPath,
+      origin,
+      digest(Buffer.from(JSON.stringify(definition))).digest,
+      digest(Buffer.from(JSON.stringify(after))).digest,
+      runner,
+    ).catch(() => null);
+    checkPlugin(
+      clone && typeof clone !== "string" && clone.head === commit,
+      "verification-failed",
+    );
+  }
   const installed = await readPluginManifest(reply.installedPath, runner);
   checkPlugin(
     !installed.invalid &&
